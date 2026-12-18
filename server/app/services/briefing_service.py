@@ -119,7 +119,7 @@ async def generate_today_briefing(
         if m.role in ("user", "assistant")
     )
 
-    schedule_text = format_schedule_for_prompt(events)
+    schedule_text = format_schedule_for_prompt(events, tz_name=prefs.timezone)
     memories_text = format_memories_for_prompt(memories)
     provider = await resolve_provider_spec(db, provider_id=provider_id)
 

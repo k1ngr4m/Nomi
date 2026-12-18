@@ -113,7 +113,7 @@ async def stream_user_turn(
         user_name=prefs.user_name,
         now_local=now_local,
         memories_text=format_memories_for_prompt(relevant_memories),
-        schedule_text=format_schedule_for_prompt(upcoming_events),
+        schedule_text=format_schedule_for_prompt(upcoming_events, tz_name=tz_name),
         briefing_text=today_briefing.summary_markdown if today_briefing else "",
     )
 

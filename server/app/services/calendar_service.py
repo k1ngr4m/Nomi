@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -104,13 +105,23 @@ async def list_upcoming_events(
     return items
 
 
-def format_schedule_for_prompt(events: list[SyncedEventOut]) -> str:
+def format_schedule_for_prompt(
+    events: list[SyncedEventOut], tz_name: str = "Asia/Shanghai"
+) -> str:
     if not events:
         return ""
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = timezone.utc
     lines: list[str] = []
     for ev in events[:20]:
         tag = "待办" if ev.kind == "reminder" else "日程"
-        time_str = ev.start_at.strftime("%m-%d %H:%M") if ev.start_at else "未设时间"
+        if ev.start_at:
+            dt = ev.start_at if ev.start_at.tzinfo else ev.start_at.replace(tzinfo=timezone.utc)
+            time_str = dt.astimezone(tz).strftime("%m-%d %H:%M")
+        else:
+            time_str = "未设时间"
         loc = f" @ {ev.location}" if ev.location else ""
         lines.append(f"- [{tag}] {time_str} {ev.title}{loc}")
     return "\n".join(lines)

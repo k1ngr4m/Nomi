@@ -68,7 +68,7 @@ public final class NomiAppState {
                 hour: preferences.briefingHour,
                 minute: preferences.briefingMinute
             )
-            await syncSystemCalendar(requestPermissionIfNeeded: false)
+            await syncSystemCalendar(requestPermissionIfNeeded: true)
         } catch {
             isConnected = false
             errorBanner = error.localizedDescription
