@@ -36,6 +36,37 @@ async def test_providers_and_preferences_crud(client: AsyncClient) -> None:
     assert list_res.status_code == 200
     assert len(list_res.json()) == 1
 
+    # Edit provider without re-sending api_key (should preserve stored key)
+    edit_res = await client.put(
+        f"/api/settings/providers/{created['id']}",
+        json={
+            "name": "DeepSeek Pro",
+            "provider_type": "openai_compatible",
+            "base_url": "https://api.deepseek.com/v1",
+            "api_key": "",
+            "chat_model": "deepseek-reasoner",
+            "is_default": True,
+        },
+    )
+    assert edit_res.status_code == 200
+    edited = edit_res.json()
+    assert edited["name"] == "DeepSeek Pro"
+    assert edited["chat_model"] == "deepseek-reasoner"
+    assert edited["has_api_key"] is True
+
+    # Fetch models (falls back to curated preset when mock key fails upstream)
+    models_res = await client.post(
+        "/api/settings/providers/models",
+        json={
+            "provider_id": created["id"],
+            "provider_type": "openai_compatible",
+            "base_url": "https://api.deepseek.com/v1",
+            "api_key": "",
+        },
+    )
+    assert models_res.status_code == 200
+    assert "deepseek-chat" in models_res.json()["models"]
+
     # Preferences update
     pref_res = await client.put(
         "/api/settings/preferences",

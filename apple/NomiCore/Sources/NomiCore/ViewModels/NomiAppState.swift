@@ -228,17 +228,50 @@ public final class NomiAppState {
     public func saveProvider(_ draft: ModelProviderDraft) async {
         do {
             let saved = try await api.saveProvider(draft)
-            providers.removeAll { $0.id == saved.id }
-            if saved.isDefault {
-                for idx in providers.indices {
-                    providers[idx].isDefault = false
-                }
-            }
-            providers.insert(saved, at: 0)
+            mergeSavedProvider(saved)
             showToast("模型配置已保存：\(saved.name)")
         } catch {
             errorBanner = error.localizedDescription
         }
+    }
+
+    public func updateProvider(id: String, draft: ModelProviderDraft) async {
+        do {
+            let saved = try await api.updateProvider(id: id, draft: draft)
+            mergeSavedProvider(saved)
+            showToast("模型配置已更新：\(saved.name)")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func fetchAvailableModels(
+        providerID: String?,
+        providerType: String,
+        baseURL: String,
+        apiKey: String
+    ) async -> (models: [String], source: String) {
+        do {
+            return try await api.fetchProviderModels(
+                providerID: providerID,
+                providerType: providerType,
+                baseURL: baseURL,
+                apiKey: apiKey
+            )
+        } catch {
+            errorBanner = error.localizedDescription
+            return ([], "preset")
+        }
+    }
+
+    private func mergeSavedProvider(_ saved: ModelProvider) {
+        providers.removeAll { $0.id == saved.id }
+        if saved.isDefault {
+            for idx in providers.indices {
+                providers[idx].isDefault = false
+            }
+        }
+        providers.insert(saved, at: 0)
     }
 
     public func deleteProvider(_ provider: ModelProvider) async {

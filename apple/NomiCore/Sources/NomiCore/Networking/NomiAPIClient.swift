@@ -284,6 +284,36 @@ public actor NomiAPIClient {
         return try await send(req)
     }
 
+    public func updateProvider(id: String, draft: ModelProviderDraft) async throws -> ModelProvider {
+        let data = try NomiJSON.makeEncoder().encode(draft)
+        let req = try makeRequest(path: "/api/settings/providers/\(id)", method: "PUT", body: data)
+        return try await send(req)
+    }
+
+    public func fetchProviderModels(
+        providerID: String?,
+        providerType: String,
+        baseURL: String,
+        apiKey: String
+    ) async throws -> (models: [String], source: String) {
+        struct Body: Encodable {
+            let provider_id: String?
+            let provider_type: String
+            let base_url: String
+            let api_key: String
+        }
+        struct Resp: Decodable {
+            let models: [String]
+            let source: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(
+            Body(provider_id: providerID, provider_type: providerType, base_url: baseURL, api_key: apiKey)
+        )
+        let req = try makeRequest(path: "/api/settings/providers/models", method: "POST", body: data)
+        let resp: Resp = try await send(req)
+        return (resp.models, resp.source)
+    }
+
     public func deleteProvider(id: String) async throws {
         let req = try makeRequest(path: "/api/settings/providers/\(id)", method: "DELETE")
         let (_, response) = try await session.data(for: req)

@@ -4,6 +4,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import verify_token
 from app.db.database import get_db
 from app.schemas import (
+    FetchModelsRequest,
+    FetchModelsResponse,
     ModelProviderIn,
     ModelProviderOut,
     UserPreferencesIn,
@@ -11,6 +13,7 @@ from app.schemas import (
 )
 from app.services.settings_service import (
     delete_provider,
+    fetch_provider_models,
     get_preferences,
     list_providers,
     update_preferences,
@@ -56,6 +59,14 @@ async def remove_provider(
     ok = await delete_provider(db, provider_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Provider not found")
+
+
+@router.post("/providers/models", response_model=FetchModelsResponse)
+async def list_provider_models(
+    payload: FetchModelsRequest,
+    db: AsyncSession = Depends(get_db),
+) -> FetchModelsResponse:
+    return await fetch_provider_models(db, payload)
 
 
 @router.get("/preferences", response_model=UserPreferencesOut)

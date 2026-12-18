@@ -9,7 +9,9 @@ struct SettingsView: View {
     @State private var accessToken: String = ""
     @State private var isTestingConnection: Bool = false
     @State private var connectionMessage: String?
-    @State private var draft = ModelProviderDraft()
+
+    @State private var showAddProviderSheet: Bool = false
+    @State private var editingProvider: ModelProvider?
 
     var body: some View {
         NavigationStack {
@@ -83,31 +85,46 @@ struct SettingsView: View {
                     .tint(NomiTheme.accent)
                 }
 
-                Section("已配置的模型供应商") {
+                Section("模型供应商") {
                     if state.providers.isEmpty {
-                        Text("尚未配置模型 API Key，请在下方添加。")
+                        Text("尚未配置模型 API Key，点击下方按钮添加。")
                             .font(.caption)
                             .foregroundStyle(NomiTheme.inkSecondary)
                     } else {
                         ForEach(state.providers) { p in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
-                                        Text(p.name).font(.subheadline.weight(.medium))
-                                        if p.isDefault {
-                                            Text("默认")
-                                                .font(.caption2)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(NomiTheme.accentSoft, in: Capsule())
-                                                .foregroundStyle(NomiTheme.accent)
+                            HStack(spacing: 10) {
+                                Button {
+                                    editingProvider = p
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(p.name)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(NomiTheme.inkPrimary)
+                                            if p.isDefault {
+                                                Text("默认")
+                                                    .font(.caption2)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(NomiTheme.accentSoft, in: Capsule())
+                                                    .foregroundStyle(NomiTheme.accent)
+                                            }
                                         }
+                                        Text("\(p.chatModel) · \(p.apiKeyMasked)")
+                                            .font(.caption)
+                                            .foregroundStyle(NomiTheme.inkSecondary)
                                     }
-                                    Text("\(p.chatModel) · \(p.apiKeyMasked)")
-                                        .font(.caption)
-                                        .foregroundStyle(NomiTheme.inkSecondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                                 }
-                                Spacer()
+                                .buttonStyle(.plain)
+
+                                Button("编辑") {
+                                    editingProvider = p
+                                }
+                                .font(.caption)
+                                .tint(NomiTheme.accent)
+
                                 Button(role: .destructive) {
                                     Task { await state.deleteProvider(p) }
                                 } label: {
@@ -115,51 +132,16 @@ struct SettingsView: View {
                                 }
                                 .buttonStyle(.plain)
                             }
+                            .padding(.vertical, 2)
                         }
                     }
-                }
 
-                Section("添加大模型供应商") {
-                    HStack(spacing: 8) {
-                        presetButton("OpenAI", type: "openai_compatible", url: "https://api.openai.com/v1", model: "gpt-4o-mini")
-                        presetButton("DeepSeek", type: "openai_compatible", url: "https://api.deepseek.com/v1", model: "deepseek-chat")
-                        presetButton("Claude", type: "anthropic", url: "https://api.anthropic.com", model: "claude-3-5-sonnet-latest")
-                        presetButton("Gemini", type: "gemini", url: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-2.0-flash")
+                    Button {
+                        showAddProviderSheet = true
+                    } label: {
+                        Label("添加大模型供应商", systemImage: "plus.circle.fill")
+                            .foregroundStyle(NomiTheme.accent)
                     }
-
-                    TextField("名称", text: $draft.name)
-                    Picker("接口协议", selection: $draft.providerType) {
-                        Text("OpenAI 兼容").tag("openai_compatible")
-                        Text("Anthropic Claude").tag("anthropic")
-                        Text("Google Gemini").tag("gemini")
-                    }
-                    TextField("Base URL", text: $draft.baseURL)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                    SecureField("API Key", text: $draft.apiKey)
-                    TextField("对话模型名称", text: $draft.chatModel)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                    TextField("向量模型（可选，如 text-embedding-3-small）", text: $draft.embeddingModel)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                    Toggle("设为默认模型", isOn: $draft.isDefault)
-
-                    Button("保存模型配置") {
-                        Task {
-                            await state.saveProvider(draft)
-                            draft.apiKey = ""
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(NomiTheme.accent)
-                    .disabled(draft.apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
             .formStyle(.grouped)
@@ -173,8 +155,196 @@ struct SettingsView: View {
                 serverURL = state.connectionConfig.serverURL
                 accessToken = state.connectionConfig.accessToken
             }
+            .sheet(isPresented: $showAddProviderSheet) {
+                ProviderEditorSheet(state: state, editingProvider: nil)
+            }
+            .sheet(item: $editingProvider) { provider in
+                ProviderEditorSheet(state: state, editingProvider: provider)
+            }
         }
         .frame(minWidth: 460, minHeight: 560)
+    }
+}
+
+private struct ProviderEditorSheet: View {
+    @Bindable var state: NomiAppState
+    let editingProvider: ModelProvider?
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var draft = ModelProviderDraft()
+    @State private var availableModels: [String] = []
+    @State private var isLoadingModels: Bool = false
+    @State private var modelsSourceNote: String?
+    @State private var useCustomModelInput: Bool = false
+    @State private var isSaving: Bool = false
+
+    private static let customSentinel = "__custom_model__"
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if editingProvider == nil {
+                    Section("快捷预设") {
+                        HStack(spacing: 8) {
+                            presetButton("OpenAI", type: "openai_compatible", url: "https://api.openai.com/v1", model: "gpt-4o-mini")
+                            presetButton("DeepSeek", type: "openai_compatible", url: "https://api.deepseek.com/v1", model: "deepseek-chat")
+                            presetButton("Claude", type: "anthropic", url: "https://api.anthropic.com", model: "claude-3-5-sonnet-latest")
+                            presetButton("Gemini", type: "gemini", url: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-2.0-flash")
+                        }
+                    }
+                }
+
+                Section("供应商信息") {
+                    TextField("名称", text: $draft.name)
+                    Picker("接口协议", selection: $draft.providerType) {
+                        Text("OpenAI 兼容").tag("openai_compatible")
+                        Text("Anthropic Claude").tag("anthropic")
+                        Text("Google Gemini").tag("gemini")
+                    }
+                    .onChange(of: draft.providerType) { _, _ in
+                        availableModels = curatedModels(for: draft.providerType, baseURL: draft.baseURL)
+                        if !availableModels.contains(draft.chatModel), let first = availableModels.first, !useCustomModelInput {
+                            draft.chatModel = first
+                        }
+                    }
+
+                    TextField("Base URL", text: $draft.baseURL)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        #endif
+
+                    SecureField(
+                        editingProvider == nil ? "API Key" : "API Key（留空则保持原 Key 不变）",
+                        text: $draft.apiKey
+                    )
+                }
+
+                Section("模型选择") {
+                    Picker("对话模型", selection: modelPickerBinding) {
+                        ForEach(displayedModels, id: \.self) { model in
+                            Text(model).tag(model)
+                        }
+                        Divider()
+                        Text("自定义输入...").tag(Self.customSentinel)
+                    }
+
+                    if useCustomModelInput {
+                        TextField("输入自定义模型 ID", text: $draft.chatModel)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                    }
+
+                    HStack {
+                        Button {
+                            Task { await loadLiveModels() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isLoadingModels {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                }
+                                Text(isLoadingModels ? "正在拉取模型列表..." : "从供应商拉取可用模型")
+                            }
+                        }
+                        .disabled(isLoadingModels)
+                        .tint(NomiTheme.accent)
+
+                        Spacer()
+
+                        if let note = modelsSourceNote {
+                            Text(note)
+                                .font(.caption2)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+                    }
+
+                    TextField("向量模型（可选，如 text-embedding-3-small）", text: $draft.embeddingModel)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+
+                    Toggle("设为默认模型", isOn: $draft.isDefault)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(editingProvider == nil ? "添加模型供应商" : "编辑模型供应商")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "保存中..." : "保存") {
+                        Task { await saveAndDismiss() }
+                    }
+                    .disabled(!canSave || isSaving)
+                    .tint(NomiTheme.accent)
+                }
+            }
+            .onAppear {
+                if let p = editingProvider {
+                    draft = ModelProviderDraft(
+                        name: p.name,
+                        providerType: p.providerType,
+                        baseURL: p.baseURL,
+                        apiKey: "",
+                        chatModel: p.chatModel,
+                        embeddingModel: p.embeddingModel,
+                        isDefault: p.isDefault
+                    )
+                }
+                let presets = curatedModels(for: draft.providerType, baseURL: draft.baseURL)
+                availableModels = presets
+                if !draft.chatModel.isEmpty && !presets.contains(draft.chatModel) {
+                    availableModels.insert(draft.chatModel, at: 0)
+                }
+            }
+            .task {
+                // Automatically fetch live models when editing an existing provider
+                if editingProvider != nil {
+                    await loadLiveModels()
+                }
+            }
+        }
+        .frame(minWidth: 420, minHeight: 500)
+    }
+
+    private var displayedModels: [String] {
+        var list = availableModels
+        if !draft.chatModel.isEmpty && !list.contains(draft.chatModel) && !useCustomModelInput {
+            list.insert(draft.chatModel, at: 0)
+        }
+        return list
+    }
+
+    private var modelPickerBinding: Binding<String> {
+        Binding(
+            get: {
+                useCustomModelInput ? Self.customSentinel : draft.chatModel
+            },
+            set: { newValue in
+                if newValue == Self.customSentinel {
+                    useCustomModelInput = true
+                } else {
+                    useCustomModelInput = false
+                    draft.chatModel = newValue
+                }
+            }
+        )
+    }
+
+    private var canSave: Bool {
+        let hasName = !draft.name.trimmingCharacters(in: .whitespaces).isEmpty
+        let hasModel = !draft.chatModel.trimmingCharacters(in: .whitespaces).isEmpty
+        if editingProvider != nil {
+            return hasName && hasModel
+        }
+        return hasName && hasModel && !draft.apiKey.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     private func presetButton(_ name: String, type: String, url: String, model: String) -> some View {
@@ -183,8 +353,81 @@ struct SettingsView: View {
             draft.providerType = type
             draft.baseURL = url
             draft.chatModel = model
+            useCustomModelInput = false
+            availableModels = curatedModels(for: type, baseURL: url)
         }
         .font(.caption)
         .buttonStyle(.bordered)
+    }
+
+    private func curatedModels(for providerType: String, baseURL: String) -> [String] {
+        switch providerType {
+        case "anthropic":
+            return [
+                "claude-sonnet-4-20250514",
+                "claude-3-7-sonnet-latest",
+                "claude-3-5-sonnet-latest",
+                "claude-3-5-haiku-latest",
+            ]
+        case "gemini":
+            return [
+                "gemini-2.5-pro",
+                "gemini-2.5-flash",
+                "gemini-2.0-flash",
+            ]
+        default:
+            if baseURL.lowercased().contains("deepseek") {
+                return ["deepseek-chat", "deepseek-reasoner", "gpt-4o", "gpt-4o-mini"]
+            }
+            return [
+                "gpt-4o-mini",
+                "gpt-4o",
+                "gpt-4.1",
+                "gpt-4.1-mini",
+                "o3-mini",
+                "deepseek-chat",
+                "deepseek-reasoner",
+                "qwen-max",
+                "qwen-plus",
+            ]
+        }
+    }
+
+    private func loadLiveModels() async {
+        isLoadingModels = true
+        defer { isLoadingModels = false }
+
+        let result = await state.fetchAvailableModels(
+            providerID: editingProvider?.id,
+            providerType: draft.providerType,
+            baseURL: draft.baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            apiKey: draft.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        if !result.models.isEmpty {
+            var merged = result.models
+            if !draft.chatModel.isEmpty && !merged.contains(draft.chatModel) {
+                merged.insert(draft.chatModel, at: 0)
+            }
+            availableModels = merged
+            modelsSourceNote = result.source == "live" ? "已拉取 \(result.models.count) 个在线模型" : "已加载预设列表"
+        }
+    }
+
+    private func saveAndDismiss() async {
+        isSaving = true
+        defer { isSaving = false }
+
+        draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.baseURL = draft.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.apiKey = draft.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.chatModel = draft.chatModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.embeddingModel = draft.embeddingModel.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if let editing = editingProvider {
+            await state.updateProvider(id: editing.id, draft: draft)
+        } else {
+            await state.saveProvider(draft)
+        }
+        dismiss()
     }
 }

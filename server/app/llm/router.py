@@ -92,6 +92,55 @@ class LLMRouter:
             logger.warning("Embedding request failed, falling back to FTS5: %s", exc)
             return None
 
+    async def list_models(self, provider: ProviderSpec) -> list[str]:
+        """Fetch live model IDs from the provider's models endpoint."""
+        if not provider.api_key.strip():
+            return []
+
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            if provider.provider_type == "anthropic":
+                base = provider.base_url.rstrip("/") or "https://api.anthropic.com"
+                url = f"{base}/v1/models" if not base.endswith("/v1") else f"{base}/models"
+                resp = await client.get(
+                    url,
+                    headers={
+                        "x-api-key": provider.api_key,
+                        "anthropic-version": "2023-06-01",
+                    },
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                return sorted(
+                    {str(item["id"]) for item in data.get("data", []) if isinstance(item, dict) and item.get("id")}
+                )
+
+            if provider.provider_type == "gemini":
+                base = provider.base_url.rstrip("/") or "https://generativelanguage.googleapis.com/v1beta"
+                url = f"{base}/models?key={provider.api_key}"
+                resp = await client.get(url)
+                resp.raise_for_status()
+                data = resp.json()
+                models: list[str] = []
+                for item in data.get("models", []):
+                    name = str(item.get("name", ""))
+                    methods = item.get("supportedGenerationMethods", [])
+                    if "generateContent" in methods and name:
+                        models.append(name.removeprefix("models/"))
+                return sorted(set(models))
+
+            # openai_compatible
+            base = provider.base_url.rstrip("/") or "https://api.openai.com/v1"
+            url = f"{base}/models"
+            resp = await client.get(
+                url,
+                headers={"Authorization": f"Bearer {provider.api_key}"},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return sorted(
+                {str(item["id"]) for item in data.get("data", []) if isinstance(item, dict) and item.get("id")}
+            )
+
     async def _stream_openai_compatible(
         self,
         provider: ProviderSpec,

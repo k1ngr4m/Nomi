@@ -6,10 +6,42 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.models import AppSetting, ModelProvider
-from app.llm.router import ProviderSpec
-from app.schemas import ModelProviderIn, ModelProviderOut, UserPreferencesIn, UserPreferencesOut
+from app.llm.router import LLMRouter, ProviderSpec, llm_router
+from app.schemas import (
+    FetchModelsRequest,
+    FetchModelsResponse,
+    ModelProviderIn,
+    ModelProviderOut,
+    UserPreferencesIn,
+    UserPreferencesOut,
+)
 
 PREFERENCES_KEY = "user_preferences"
+
+PRESET_MODELS: dict[str, list[str]] = {
+    "openai_compatible": [
+        "gpt-4o",
+        "gpt-4o-mini",
+        "gpt-4.1",
+        "gpt-4.1-mini",
+        "o3-mini",
+        "deepseek-chat",
+        "deepseek-reasoner",
+        "qwen-max",
+        "qwen-plus",
+    ],
+    "anthropic": [
+        "claude-sonnet-4-20250514",
+        "claude-3-7-sonnet-latest",
+        "claude-3-5-sonnet-latest",
+        "claude-3-5-haiku-latest",
+    ],
+    "gemini": [
+        "gemini-2.5-pro",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+    ],
+}
 
 
 def mask_api_key(key: str) -> str:
@@ -105,6 +137,45 @@ async def delete_provider(db: AsyncSession, provider_id: str) -> bool:
     await db.delete(provider)
     await db.commit()
     return True
+
+
+async def fetch_provider_models(
+    db: AsyncSession,
+    payload: FetchModelsRequest,
+    router: LLMRouter = llm_router,
+) -> FetchModelsResponse:
+    provider_type = payload.provider_type
+    base_url = payload.base_url.strip()
+    api_key = payload.api_key.strip()
+
+    if payload.provider_id:
+        res = await db.execute(select(ModelProvider).where(ModelProvider.id == payload.provider_id))
+        saved = res.scalar_one_or_none()
+        if saved is not None:
+            provider_type = saved.provider_type  # type: ignore[assignment]
+            if not base_url:
+                base_url = saved.base_url
+            if not api_key:
+                api_key = saved.api_key
+
+    if api_key:
+        spec = ProviderSpec(
+            provider_type=provider_type,
+            base_url=base_url,
+            api_key=api_key,
+            chat_model="",
+        )
+        try:
+            live = await router.list_models(spec)
+            if live:
+                return FetchModelsResponse(models=live, source="live")
+        except Exception:
+            pass
+
+    presets = list(PRESET_MODELS.get(provider_type, PRESET_MODELS["openai_compatible"]))
+    if "deepseek" in base_url.lower():
+        presets = ["deepseek-chat", "deepseek-reasoner"] + [m for m in presets if not m.startswith("deepseek")]
+    return FetchModelsResponse(models=presets, source="preset")
 
 
 async def resolve_provider_spec(

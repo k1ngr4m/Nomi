@@ -105,6 +105,18 @@ class ModelProviderOut(BaseModel):
     is_default: bool
 
 
+class FetchModelsRequest(BaseModel):
+    provider_id: str | None = None
+    provider_type: Literal["openai_compatible", "anthropic", "gemini"] = "openai_compatible"
+    base_url: str = ""
+    api_key: str = ""
+
+
+class FetchModelsResponse(BaseModel):
+    models: list[str] = Field(default_factory=list)
+    source: Literal["live", "preset"] = "preset"
+
+
 class UserPreferencesIn(BaseModel):
     user_name: str | None = None
     timezone: str | None = None
