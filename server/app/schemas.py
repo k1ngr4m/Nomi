@@ -132,3 +132,53 @@ class UserPreferencesOut(BaseModel):
     briefing_hour: int = 8
     briefing_minute: int = 0
     push_webhook_url: str = ""
+
+
+class EmailAccountIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    email_address: str = Field(..., min_length=3, max_length=160)
+    imap_host: str = Field(..., min_length=3, max_length=160)
+    imap_port: int = Field(default=993, ge=1, le=65535)
+    username: str = ""
+    password: str = ""
+    use_ssl: bool = True
+    folder: str = "INBOX"
+    is_enabled: bool = True
+
+
+class EmailAccountOut(BaseModel):
+    id: str
+    name: str
+    email_address: str
+    imap_host: str
+    imap_port: int
+    username: str
+    has_password: bool
+    use_ssl: bool
+    folder: str
+    is_enabled: bool
+    last_synced_at: datetime | None = None
+    last_error: str = ""
+
+
+class SyncedEmailOut(BaseModel):
+    id: str
+    account_id: str
+    subject: str
+    sender: str
+    received_at: datetime | None = None
+    snippet: str
+    is_unread: bool
+    synced_at: datetime
+
+
+class EmailTestResponse(BaseModel):
+    ok: bool
+    message: str
+    total_messages: int = 0
+
+
+class EmailSyncResponse(BaseModel):
+    synced_accounts: int
+    fetched_emails: int
+    errors: list[str] = Field(default_factory=list)

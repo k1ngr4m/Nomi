@@ -103,6 +103,34 @@ struct BriefingCardView: View {
                     }
                 }
 
+                if !state.recentEmails.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        let unreadCount = state.recentEmails.filter(\.isUnread).count
+                        Text(unreadCount > 0 ? "近期邮件（\(unreadCount) 封未读）" : "近期邮件")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .padding(.top, 4)
+
+                        ForEach(state.recentEmails.prefix(3)) { mail in
+                            HStack(spacing: 8) {
+                                Image(systemName: mail.isUnread ? "envelope.badge.fill" : "envelope")
+                                    .font(.caption2)
+                                    .foregroundStyle(mail.isUnread ? NomiTheme.accent : NomiTheme.inkSecondary)
+                                Text(mail.subject)
+                                    .font(.caption)
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                if let received = mail.receivedAt {
+                                    Text(received.formatted(date: .omitted, time: .shortened))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(NomiTheme.inkSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 HStack(spacing: 12) {
                     if state.todayBriefing != nil {
                         Button("阅读完整简报") {

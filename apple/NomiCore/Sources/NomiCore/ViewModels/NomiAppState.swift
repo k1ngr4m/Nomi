@@ -31,6 +31,11 @@ public final class NomiAppState {
     public var providers: [ModelProvider] = []
     public var preferences: UserPreferences = UserPreferences()
 
+    // Emails
+    public var emailAccounts: [EmailAccount] = []
+    public var recentEmails: [SyncedEmail] = []
+    public var isSyncingEmails: Bool = false
+
     private let configStore: ServerConfigStore
     private let api: NomiAPIClient
     private let eventKit = EventKitManager()
@@ -57,12 +62,16 @@ public final class NomiAppState {
             async let memoriesTask = api.fetchMemories()
             async let providersTask = api.fetchProviders()
             async let prefsTask = api.fetchPreferences()
+            async let emailAccTask = api.fetchEmailAccounts()
+            async let recentEmailTask = api.fetchRecentEmails(limit: 20)
 
             self.messages = try await msgsTask
             self.todayBriefing = try await briefingTask
             self.memories = try await memoriesTask
             self.providers = try await providersTask
             self.preferences = try await prefsTask
+            self.emailAccounts = (try? await emailAccTask) ?? []
+            self.recentEmails = (try? await recentEmailTask) ?? []
 
             await notifications.scheduleDailyBriefingReminder(
                 hour: preferences.briefingHour,
@@ -291,6 +300,71 @@ public final class NomiAppState {
                 minute: preferences.briefingMinute
             )
             showToast("个人偏好已保存")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - Emails (IMAP)
+
+    public func saveEmailAccount(_ draft: EmailAccountDraft) async -> EmailAccount? {
+        do {
+            let saved = try await api.createEmailAccount(draft)
+            emailAccounts.append(saved)
+            showToast("邮箱已添加：\(saved.name)")
+            return saved
+        } catch {
+            errorBanner = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func updateEmailAccount(id: String, draft: EmailAccountDraft) async -> EmailAccount? {
+        do {
+            let updated = try await api.updateEmailAccount(id: id, draft: draft)
+            if let idx = emailAccounts.firstIndex(where: { $0.id == id }) {
+                emailAccounts[idx] = updated
+            } else {
+                emailAccounts.append(updated)
+            }
+            showToast("邮箱已更新：\(updated.name)")
+            return updated
+        } catch {
+            errorBanner = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func deleteEmailAccount(_ account: EmailAccount) async {
+        do {
+            try await api.deleteEmailAccount(id: account.id)
+            emailAccounts.removeAll { $0.id == account.id }
+            recentEmails.removeAll { $0.accountID == account.id }
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func testEmailAccount(id: String) async -> EmailTestResult {
+        do {
+            return try await api.testEmailAccount(id: id)
+        } catch {
+            return EmailTestResult(ok: false, message: error.localizedDescription, totalMessages: 0)
+        }
+    }
+
+    public func syncEmailsNow(accountID: String? = nil) async {
+        isSyncingEmails = true
+        defer { isSyncingEmails = false }
+        do {
+            let res = try await api.syncEmails(accountID: accountID)
+            emailAccounts = (try? await api.fetchEmailAccounts()) ?? emailAccounts
+            recentEmails = (try? await api.fetchRecentEmails(limit: 20)) ?? recentEmails
+            if !res.errors.isEmpty {
+                errorBanner = res.errors.joined(separator: "；")
+            } else {
+                showToast("已同步 \(res.fetchedEmails) 封近期邮件")
+            }
         } catch {
             errorBanner = error.localizedDescription
         }

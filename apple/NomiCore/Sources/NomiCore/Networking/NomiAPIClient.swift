@@ -347,4 +347,50 @@ public actor NomiAPIClient {
         let req = try makeRequest(path: "/api/settings/preferences", method: "PUT", body: data)
         return try await send(req)
     }
+
+    // MARK: - Emails (IMAP)
+
+    public func fetchEmailAccounts() async throws -> [EmailAccount] {
+        let req = try makeRequest(path: "/api/emails/accounts")
+        return try await send(req)
+    }
+
+    public func createEmailAccount(_ draft: EmailAccountDraft) async throws -> EmailAccount {
+        let data = try NomiJSON.makeEncoder().encode(draft)
+        let req = try makeRequest(path: "/api/emails/accounts", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func updateEmailAccount(id: String, draft: EmailAccountDraft) async throws -> EmailAccount {
+        let data = try NomiJSON.makeEncoder().encode(draft)
+        let req = try makeRequest(path: "/api/emails/accounts/\(id)", method: "PUT", body: data)
+        return try await send(req)
+    }
+
+    public func deleteEmailAccount(id: String) async throws {
+        let req = try makeRequest(path: "/api/emails/accounts/\(id)", method: "DELETE")
+        let (_, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw NomiAPIError.serverError(statusCode: 500, message: "Failed to delete email account")
+        }
+    }
+
+    public func testEmailAccount(id: String) async throws -> EmailTestResult {
+        let req = try makeRequest(path: "/api/emails/accounts/\(id)/test", method: "POST")
+        return try await send(req)
+    }
+
+    public func syncEmails(accountID: String? = nil) async throws -> EmailSyncResult {
+        var path = "/api/emails/sync"
+        if let accountID {
+            path += "?account_id=\(accountID)"
+        }
+        let req = try makeRequest(path: path, method: "POST")
+        return try await send(req)
+    }
+
+    public func fetchRecentEmails(limit: Int = 20) async throws -> [SyncedEmail] {
+        let req = try makeRequest(path: "/api/emails/recent?limit=\(limit)")
+        return try await send(req)
+    }
 }

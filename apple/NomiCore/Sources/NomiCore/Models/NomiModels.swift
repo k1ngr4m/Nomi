@@ -289,3 +289,125 @@ public struct HealthStatus: Codable, Sendable {
         case serverTime = "server_time"
     }
 }
+
+public struct EmailAccount: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public var name: String
+    public var emailAddress: String
+    public var imapHost: String
+    public var imapPort: Int
+    public var username: String
+    public var hasPassword: Bool
+    public var useSSL: Bool
+    public var folder: String
+    public var isEnabled: Bool
+    public var lastSyncedAt: Date?
+    public var lastError: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case emailAddress = "email_address"
+        case imapHost = "imap_host"
+        case imapPort = "imap_port"
+        case username
+        case hasPassword = "has_password"
+        case useSSL = "use_ssl"
+        case folder
+        case isEnabled = "is_enabled"
+        case lastSyncedAt = "last_synced_at"
+        case lastError = "last_error"
+    }
+}
+
+public struct EmailAccountDraft: Codable, Sendable {
+    public var name: String
+    public var emailAddress: String
+    public var imapHost: String
+    public var imapPort: Int
+    public var username: String
+    public var password: String
+    public var useSSL: Bool
+    public var folder: String
+    public var isEnabled: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case emailAddress = "email_address"
+        case imapHost = "imap_host"
+        case imapPort = "imap_port"
+        case username
+        case password
+        case useSSL = "use_ssl"
+        case folder
+        case isEnabled = "is_enabled"
+    }
+
+    public init(
+        name: String = "QQ 邮箱",
+        emailAddress: String = "",
+        imapHost: String = "imap.qq.com",
+        imapPort: Int = 993,
+        username: String = "",
+        password: String = "",
+        useSSL: Bool = true,
+        folder: String = "INBOX",
+        isEnabled: Bool = true
+    ) {
+        self.name = name
+        self.emailAddress = emailAddress
+        self.imapHost = imapHost
+        self.imapPort = imapPort
+        self.username = username
+        self.password = password
+        self.useSSL = useSSL
+        self.folder = folder
+        self.isEnabled = isEnabled
+    }
+}
+
+public struct SyncedEmail: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public let accountID: String
+    public let subject: String
+    public let sender: String
+    public let receivedAt: Date?
+    public let snippet: String
+    public let isUnread: Bool
+    public let syncedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case accountID = "account_id"
+        case subject
+        case sender
+        case receivedAt = "received_at"
+        case snippet
+        case isUnread = "is_unread"
+        case syncedAt = "synced_at"
+    }
+}
+
+public struct EmailTestResult: Codable, Sendable {
+    public let ok: Bool
+    public let message: String
+    public let totalMessages: Int
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case message
+        case totalMessages = "total_messages"
+    }
+}
+
+public struct EmailSyncResult: Codable, Sendable {
+    public let syncedAccounts: Int
+    public let fetchedEmails: Int
+    public let errors: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case syncedAccounts = "synced_accounts"
+        case fetchedEmails = "fetched_emails"
+        case errors
+    }
+}

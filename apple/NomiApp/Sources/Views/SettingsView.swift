@@ -12,6 +12,8 @@ struct SettingsView: View {
 
     @State private var showAddProviderSheet: Bool = false
     @State private var editingProvider: ModelProvider?
+    @State private var showAddEmailSheet: Bool = false
+    @State private var editingEmailAccount: EmailAccount?
 
     var body: some View {
         NavigationStack {
@@ -143,6 +145,87 @@ struct SettingsView: View {
                             .foregroundStyle(NomiTheme.accent)
                     }
                 }
+
+                Section("邮箱接入（IMAP）") {
+                    if state.emailAccounts.isEmpty {
+                        Text("接入 QQ / 163 / Gmail / iCloud / Outlook 邮箱后，Nomi 会每 15 分钟在后台同步，并融入对话和晨间简报。")
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    } else {
+                        ForEach(state.emailAccounts) { acc in
+                            HStack(spacing: 10) {
+                                Button {
+                                    editingEmailAccount = acc
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(acc.name)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(NomiTheme.inkPrimary)
+                                            if !acc.isEnabled {
+                                                Text("已暂停")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(NomiTheme.inkSecondary)
+                                            }
+                                        }
+                                        Text(acc.emailAddress)
+                                            .font(.caption)
+                                            .foregroundStyle(NomiTheme.inkSecondary)
+                                        if !acc.lastError.isEmpty {
+                                            Text("同步异常：\(acc.lastError)")
+                                                .font(.caption2)
+                                                .foregroundStyle(NomiTheme.accent)
+                                                .lineLimit(2)
+                                        } else if let syncedAt = acc.lastSyncedAt {
+                                            Text("上次同步：\(syncedAt.formatted(date: .omitted, time: .shortened))")
+                                                .font(.caption2)
+                                                .foregroundStyle(NomiTheme.inkSecondary)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button("编辑") {
+                                    editingEmailAccount = acc
+                                }
+                                .font(.caption)
+                                .tint(NomiTheme.accent)
+
+                                Button(role: .destructive) {
+                                    Task { await state.deleteEmailAccount(acc) }
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.vertical, 2)
+                        }
+
+                        Button {
+                            Task { await state.syncEmailsNow() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if state.isSyncingEmails {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                }
+                                Text(state.isSyncingEmails ? "正在同步邮件..." : "立即同步所有邮箱")
+                            }
+                            .foregroundStyle(NomiTheme.accent)
+                        }
+                        .disabled(state.isSyncingEmails)
+                    }
+
+                    Button {
+                        showAddEmailSheet = true
+                    } label: {
+                        Label("添加 IMAP 邮箱", systemImage: "envelope.badge.fill")
+                            .foregroundStyle(NomiTheme.accent)
+                    }
+                }
             }
             .formStyle(.grouped)
             .navigationTitle("设置")
@@ -160,6 +243,12 @@ struct SettingsView: View {
             }
             .sheet(item: $editingProvider) { provider in
                 ProviderEditorSheet(state: state, editingProvider: provider)
+            }
+            .sheet(isPresented: $showAddEmailSheet) {
+                EmailAccountEditorSheet(state: state, editingAccount: nil)
+            }
+            .sheet(item: $editingEmailAccount) { account in
+                EmailAccountEditorSheet(state: state, editingAccount: account)
             }
         }
         .frame(minWidth: 460, minHeight: 560)
@@ -433,6 +522,187 @@ private struct ProviderEditorSheet: View {
             await state.updateProvider(id: editing.id, draft: draft)
         } else {
             await state.saveProvider(draft)
+        }
+        dismiss()
+    }
+}
+
+private struct EmailAccountEditorSheet: View {
+    @Bindable var state: NomiAppState
+    let editingAccount: EmailAccount?
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var draft = EmailAccountDraft()
+    @State private var portText: String = "993"
+    @State private var isSaving: Bool = false
+    @State private var isTesting: Bool = false
+    @State private var testFeedback: String?
+    @State private var testOK: Bool = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if editingAccount == nil {
+                    Section("常用邮箱预设") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                preset("QQ 邮箱", host: "imap.qq.com", port: 993)
+                                preset("163 邮箱", host: "imap.163.com", port: 993)
+                                preset("Gmail", host: "imap.gmail.com", port: 993)
+                                preset("iCloud", host: "imap.mail.me.com", port: 993)
+                                preset("Outlook", host: "outlook.office365.com", port: 993)
+                            }
+                        }
+                    }
+                }
+
+                Section("账号信息") {
+                    TextField("备注名称（如 个人 QQ 邮箱）", text: $draft.name)
+                    TextField("邮箱地址", text: $draft.emailAddress)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.emailAddress)
+                        #endif
+
+                    SecureField(
+                        editingAccount == nil ? "IMAP 授权码 / 应用专用密码" : "授权码（留空则保持原授权码不变）",
+                        text: $draft.password
+                    )
+                }
+
+                Section("IMAP 服务器设置") {
+                    TextField("IMAP 主机（如 imap.qq.com）", text: $draft.imapHost)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                    TextField("端口（默认 993）", text: $portText)
+                        #if os(iOS)
+                        .keyboardType(.numberPad)
+                        #endif
+                    TextField("登录用户名（留空则同邮箱地址）", text: $draft.username)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                    TextField("同步文件夹（默认 INBOX）", text: $draft.folder)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                    Toggle("启用 SSL 加密", isOn: $draft.useSSL)
+                    Toggle("启用后台自动同步", isOn: $draft.isEnabled)
+                }
+
+                if let existing = editingAccount {
+                    Section {
+                        Button {
+                            Task {
+                                isTesting = true
+                                let res = await state.testEmailAccount(id: existing.id)
+                                isTesting = false
+                                testOK = res.ok
+                                testFeedback = res.message
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isTesting {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "network")
+                                }
+                                Text(isTesting ? "正在测试 IMAP 登录..." : "测试邮箱连接")
+                            }
+                        }
+                        .disabled(isTesting)
+                        .tint(NomiTheme.accent)
+
+                        if let msg = testFeedback {
+                            Text(msg)
+                                .font(.caption)
+                                .foregroundStyle(testOK ? Color.green : NomiTheme.accent)
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(editingAccount == nil ? "添加 IMAP 邮箱" : "编辑邮箱")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "保存中..." : "保存并同步") {
+                        Task { await saveAndSync() }
+                    }
+                    .disabled(!canSave || isSaving)
+                    .tint(NomiTheme.accent)
+                }
+            }
+            .onAppear {
+                if let acc = editingAccount {
+                    draft = EmailAccountDraft(
+                        name: acc.name,
+                        emailAddress: acc.emailAddress,
+                        imapHost: acc.imapHost,
+                        imapPort: acc.imapPort,
+                        username: acc.username,
+                        password: "",
+                        useSSL: acc.useSSL,
+                        folder: acc.folder,
+                        isEnabled: acc.isEnabled
+                    )
+                    portText = String(acc.imapPort)
+                }
+            }
+        }
+        .frame(minWidth: 420, minHeight: 520)
+    }
+
+    private var canSave: Bool {
+        let hasEmail = !draft.emailAddress.trimmingCharacters(in: .whitespaces).isEmpty
+        let hasHost = !draft.imapHost.trimmingCharacters(in: .whitespaces).isEmpty
+        if editingAccount != nil {
+            return hasEmail && hasHost
+        }
+        return hasEmail && hasHost && !draft.password.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private func preset(_ name: String, host: String, port: Int) -> some View {
+        Button(name) {
+            draft.name = name
+            draft.imapHost = host
+            draft.imapPort = port
+            portText = String(port)
+            draft.useSSL = true
+        }
+        .font(.caption)
+        .buttonStyle(.bordered)
+    }
+
+    private func saveAndSync() async {
+        isSaving = true
+        defer { isSaving = false }
+
+        draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.name.isEmpty { draft.name = draft.emailAddress }
+        draft.emailAddress = draft.emailAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.imapHost = draft.imapHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.imapPort = Int(portText.trimmingCharacters(in: .whitespaces)) ?? 993
+        draft.username = draft.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.password = draft.password.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.folder = draft.folder.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.folder.isEmpty { draft.folder = "INBOX" }
+
+        let saved: EmailAccount?
+        if let existing = editingAccount {
+            saved = await state.updateEmailAccount(id: existing.id, draft: draft)
+        } else {
+            saved = await state.saveEmailAccount(draft)
+        }
+        if let saved {
+            await state.syncEmailsNow(accountID: saved.id)
         }
         dismiss()
     }
