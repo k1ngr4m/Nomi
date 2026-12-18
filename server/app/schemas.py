@@ -115,6 +115,7 @@ class FetchModelsRequest(BaseModel):
 class FetchModelsResponse(BaseModel):
     models: list[str] = Field(default_factory=list)
     source: Literal["live", "preset"] = "preset"
+    error: str | None = None
 
 
 class UserPreferencesIn(BaseModel):

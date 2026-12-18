@@ -295,7 +295,7 @@ public actor NomiAPIClient {
         providerType: String,
         baseURL: String,
         apiKey: String
-    ) async throws -> (models: [String], source: String) {
+    ) async throws -> (models: [String], source: String, error: String?) {
         struct Body: Encodable {
             let provider_id: String?
             let provider_type: String
@@ -305,13 +305,14 @@ public actor NomiAPIClient {
         struct Resp: Decodable {
             let models: [String]
             let source: String
+            let error: String?
         }
         let data = try NomiJSON.makeEncoder().encode(
             Body(provider_id: providerID, provider_type: providerType, base_url: baseURL, api_key: apiKey)
         )
         let req = try makeRequest(path: "/api/settings/providers/models", method: "POST", body: data)
         let resp: Resp = try await send(req)
-        return (resp.models, resp.source)
+        return (resp.models, resp.source, resp.error)
     }
 
     public func deleteProvider(id: String) async throws {

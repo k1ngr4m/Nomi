@@ -250,7 +250,7 @@ public final class NomiAppState {
         providerType: String,
         baseURL: String,
         apiKey: String
-    ) async -> (models: [String], source: String) {
+    ) async -> (models: [String], source: String, error: String?) {
         do {
             return try await api.fetchProviderModels(
                 providerID: providerID,
@@ -260,7 +260,7 @@ public final class NomiAppState {
             )
         } catch {
             errorBanner = error.localizedDescription
-            return ([], "preset")
+            return ([], "preset", error.localizedDescription)
         }
     }
 

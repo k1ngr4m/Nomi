@@ -158,6 +158,7 @@ async def fetch_provider_models(
             if not api_key:
                 api_key = saved.api_key
 
+    fetch_error: str | None = None
     if api_key:
         spec = ProviderSpec(
             provider_type=provider_type,
@@ -169,13 +170,14 @@ async def fetch_provider_models(
             live = await router.list_models(spec)
             if live:
                 return FetchModelsResponse(models=live, source="live")
-        except Exception:
-            pass
+            fetch_error = "供应商返回了空模型列表"
+        except Exception as exc:
+            fetch_error = str(exc)
 
     presets = list(PRESET_MODELS.get(provider_type, PRESET_MODELS["openai_compatible"]))
     if "deepseek" in base_url.lower():
         presets = ["deepseek-chat", "deepseek-reasoner"] + [m for m in presets if not m.startswith("deepseek")]
-    return FetchModelsResponse(models=presets, source="preset")
+    return FetchModelsResponse(models=presets, source="preset", error=fetch_error)
 
 
 async def resolve_provider_spec(

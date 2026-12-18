@@ -409,7 +409,13 @@ private struct ProviderEditorSheet: View {
                 merged.insert(draft.chatModel, at: 0)
             }
             availableModels = merged
-            modelsSourceNote = result.source == "live" ? "已拉取 \(result.models.count) 个在线模型" : "已加载预设列表"
+            if result.source == "live" {
+                modelsSourceNote = "已拉取 \(result.models.count) 个在线模型"
+            } else if let err = result.error, !err.isEmpty {
+                modelsSourceNote = "拉取失败（已回退预设）：\(err)"
+            } else {
+                modelsSourceNote = "已加载预设列表"
+            }
         }
     }
 
