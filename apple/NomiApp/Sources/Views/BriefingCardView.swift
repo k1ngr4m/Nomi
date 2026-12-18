@@ -131,6 +131,31 @@ struct BriefingCardView: View {
                     }
                 }
 
+                if !state.recentSMS.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("近期短信")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .padding(.top, 4)
+
+                        ForEach(state.recentSMS.prefix(3)) { sms in
+                            HStack(spacing: 8) {
+                                Image(systemName: "message.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(Color.green)
+                                Text("\(sms.sender)：\(sms.body)")
+                                    .font(.caption)
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(sms.receivedAt.formatted(date: .omitted, time: .shortened))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                            }
+                        }
+                    }
+                }
+
                 HStack(spacing: 12) {
                     if state.todayBriefing != nil {
                         Button("阅读完整简报") {

@@ -36,6 +36,9 @@ public final class NomiAppState {
     public var recentEmails: [SyncedEmail] = []
     public var isSyncingEmails: Bool = false
 
+    // SMS (iOS Shortcuts)
+    public var recentSMS: [SyncedSMS] = []
+
     private let configStore: ServerConfigStore
     private let api: NomiAPIClient
     private let eventKit = EventKitManager()
@@ -64,6 +67,7 @@ public final class NomiAppState {
             async let prefsTask = api.fetchPreferences()
             async let emailAccTask = api.fetchEmailAccounts()
             async let recentEmailTask = api.fetchRecentEmails(limit: 20)
+            async let recentSMSTask = api.fetchRecentSMS(limit: 30)
 
             self.messages = try await msgsTask
             self.todayBriefing = try await briefingTask
@@ -72,6 +76,7 @@ public final class NomiAppState {
             self.preferences = try await prefsTask
             self.emailAccounts = (try? await emailAccTask) ?? []
             self.recentEmails = (try? await recentEmailTask) ?? []
+            self.recentSMS = (try? await recentSMSTask) ?? []
 
             await notifications.scheduleDailyBriefingReminder(
                 hour: preferences.briefingHour,
@@ -365,6 +370,47 @@ public final class NomiAppState {
             } else {
                 showToast("已同步 \(res.fetchedEmails) 封近期邮件")
             }
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - SMS (iOS Shortcuts)
+
+    public var smsWebhookURL: String {
+        let base = connectionConfig.serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = base.hasSuffix("/") ? String(base.dropLast()) : base
+        let token = connectionConfig.accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if token.isEmpty {
+            return "\(normalized)/api/sms/ingest"
+        }
+        return "\(normalized)/api/sms/ingest?token=\(token)"
+    }
+
+    public func reloadSMS() async {
+        if let fetched = try? await api.fetchRecentSMS(limit: 30) {
+            recentSMS = fetched
+        }
+    }
+
+    public func sendTestSMS() async {
+        do {
+            let created = try await api.ingestTestSMS(
+                sender: "Nomi 测试",
+                body: "【顺丰速运】您的快件已放至丰巢快递柜，取件码 829104（此为测试短信）。"
+            )
+            recentSMS.removeAll { $0.id == created.id }
+            recentSMS.insert(created, at: 0)
+            showToast("测试短信已成功写入后端")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func deleteSMS(_ item: SyncedSMS) async {
+        do {
+            try await api.deleteSMS(id: item.id)
+            recentSMS.removeAll { $0.id == item.id }
         } catch {
             errorBanner = error.localizedDescription
         }

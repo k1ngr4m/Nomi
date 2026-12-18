@@ -393,4 +393,30 @@ public actor NomiAPIClient {
         let req = try makeRequest(path: "/api/emails/recent?limit=\(limit)")
         return try await send(req)
     }
+
+    // MARK: - SMS (iOS Shortcuts Webhook)
+
+    public func fetchRecentSMS(limit: Int = 30) async throws -> [SyncedSMS] {
+        let req = try makeRequest(path: "/api/sms/recent?limit=\(limit)")
+        return try await send(req)
+    }
+
+    public func ingestTestSMS(sender: String, body: String) async throws -> SyncedSMS {
+        struct Body: Encodable {
+            let sender: String
+            let body: String
+            let source: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(sender: sender, body: body, source: "app_test"))
+        let req = try makeRequest(path: "/api/sms/ingest", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func deleteSMS(id: String) async throws {
+        let req = try makeRequest(path: "/api/sms/\(id)", method: "DELETE")
+        let (_, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw NomiAPIError.serverError(statusCode: 500, message: "Failed to delete SMS")
+        }
+    }
 }

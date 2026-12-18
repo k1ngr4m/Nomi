@@ -16,6 +16,7 @@ from app.llm.router import LLMRouter, llm_router
 from app.schemas import BriefingOut
 from app.services.calendar_service import format_schedule_for_prompt, list_upcoming_events
 from app.services.email_service import format_emails_for_prompt, list_recent_emails
+from app.services.sms_service import format_sms_for_prompt, list_recent_sms
 from app.services.memory_service import format_memories_for_prompt, list_memories
 from app.services.settings_service import get_preferences, resolve_provider_spec
 
@@ -110,6 +111,7 @@ async def generate_today_briefing(
 
     events = await list_upcoming_events(db, days_ahead=2)
     recent_emails = await list_recent_emails(db, limit=10)
+    recent_sms = await list_recent_sms(db, limit=10)
     memories = await list_memories(db, limit=12)
     recent_res = await db.execute(
         select(StreamMessage).order_by(StreamMessage.created_at.desc()).limit(8)
@@ -123,6 +125,7 @@ async def generate_today_briefing(
 
     schedule_text = format_schedule_for_prompt(events, tz_name=prefs.timezone)
     emails_text = format_emails_for_prompt(recent_emails, tz_name=prefs.timezone)
+    sms_text = format_sms_for_prompt(recent_sms, tz_name=prefs.timezone)
     memories_text = format_memories_for_prompt(memories)
     provider = await resolve_provider_spec(db, provider_id=provider_id)
 
@@ -138,6 +141,7 @@ async def generate_today_briefing(
             memories_text=memories_text,
             recent_chat_text=recent_chat_text,
             emails_text=emails_text,
+            sms_text=sms_text,
         )
         try:
             raw = await router.complete_chat(

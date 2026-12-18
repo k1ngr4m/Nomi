@@ -17,6 +17,7 @@ from app.schemas import StreamMessageOut
 from app.services.briefing_service import get_today_briefing
 from app.services.calendar_service import format_schedule_for_prompt, list_upcoming_events
 from app.services.email_service import format_emails_for_prompt, list_recent_emails
+from app.services.sms_service import format_sms_for_prompt, list_recent_sms
 from app.services.memory_service import (
     extract_memories_from_turn,
     format_memories_for_prompt,
@@ -109,6 +110,7 @@ async def stream_user_turn(
     relevant_memories = await search_memories(db, query=content, limit=8, provider=provider, router=router)
     upcoming_events = await list_upcoming_events(db, days_ahead=7)
     recent_emails = await list_recent_emails(db, limit=12)
+    recent_sms = await list_recent_sms(db, limit=12)
     today_briefing = await get_today_briefing(db)
 
     system_prompt = build_stream_system_prompt(
@@ -118,6 +120,7 @@ async def stream_user_turn(
         schedule_text=format_schedule_for_prompt(upcoming_events, tz_name=tz_name),
         briefing_text=today_briefing.summary_markdown if today_briefing else "",
         emails_text=format_emails_for_prompt(recent_emails, tz_name=tz_name),
+        sms_text=format_sms_for_prompt(recent_sms, tz_name=tz_name),
     )
 
     recent_res = await db.execute(

@@ -1,5 +1,5 @@
 import secrets
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import Settings, get_settings
@@ -22,3 +22,21 @@ async def verify_token(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return credentials.credentials
+
+
+async def verify_token_or_query(
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
+    token: str | None = Query(default=None),
+    settings: Settings = Depends(get_settings),
+) -> str:
+    """Allows either Authorization: Bearer <token> or ?token=<token> (convenient for iOS Shortcuts)."""
+    if not settings.access_token:
+        return "anonymous"
+    candidate = credentials.credentials if credentials is not None else (token or "")
+    if not candidate or not secrets.compare_digest(candidate, settings.access_token):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing access token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return candidate

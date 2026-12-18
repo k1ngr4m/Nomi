@@ -135,3 +135,16 @@ class SyncedEmail(Base):
     snippet: Mapped[str] = mapped_column(Text, default="")
     is_unread: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SyncedSMS(Base):
+    __tablename__ = "synced_sms"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    sender: Mapped[str] = mapped_column(String(160), default="未知发件人")
+    body: Mapped[str] = mapped_column(Text)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    source: Mapped[str] = mapped_column(String(40), default="ios_shortcut")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

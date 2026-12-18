@@ -411,3 +411,21 @@ public struct EmailSyncResult: Codable, Sendable {
         case errors
     }
 }
+
+public struct SyncedSMS: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public let sender: String
+    public let body: String
+    public let receivedAt: Date
+    public let source: String
+    public let createdAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case sender
+        case body
+        case receivedAt = "received_at"
+        case source
+        case createdAt = "created_at"
+    }
+}

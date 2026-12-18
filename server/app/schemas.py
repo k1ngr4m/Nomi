@@ -182,3 +182,19 @@ class EmailSyncResponse(BaseModel):
     synced_accounts: int
     fetched_emails: int
     errors: list[str] = Field(default_factory=list)
+
+
+class SMSIngestRequest(BaseModel):
+    sender: str = ""
+    body: str = Field(..., min_length=1, max_length=5000)
+    received_at: datetime | None = None
+    source: str = "ios_shortcut"
+
+
+class SyncedSMSOut(BaseModel):
+    id: str
+    sender: str
+    body: str
+    received_at: datetime
+    source: str
+    created_at: datetime
