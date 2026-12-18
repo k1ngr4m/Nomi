@@ -26,32 +26,30 @@ struct RootView: View {
     }
 
     #if !os(macOS)
-    // MARK: - iOS Single Continuous Stream Layout
+    // MARK: - iOS Bottom Tab Navigation Layout
 
     private var iOSLayout: some View {
-        NavigationStack {
-            StreamView(state: state, showInlineBriefingCard: true)
-                .navigationTitle("Nomi")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            showMemories = true
-                        } label: {
-                            Image(systemName: "brain")
-                                .foregroundStyle(NomiTheme.inkPrimary)
-                        }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            showSettings = true
-                        } label: {
-                            Image(systemName: "slider.horizontal.3")
-                                .foregroundStyle(NomiTheme.inkPrimary)
-                        }
-                    }
+        TabView {
+            NavigationStack {
+                StreamView(state: state, showInlineBriefingCard: true)
+                    .navigationTitle("Nomi")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+            .tabItem {
+                Label("对话", systemImage: "sparkles")
+            }
+
+            MemoryDrawerView(state: state, isEmbedded: true)
+                .tabItem {
+                    Label("记忆", systemImage: "brain")
+                }
+
+            SettingsView(state: state, isEmbedded: true)
+                .tabItem {
+                    Label("我的", systemImage: "person.crop.circle")
                 }
         }
+        .tint(NomiTheme.accent)
     }
     #endif
 

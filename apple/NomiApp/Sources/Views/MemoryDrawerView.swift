@@ -3,6 +3,7 @@ import NomiCore
 
 struct MemoryDrawerView: View {
     @Bindable var state: NomiAppState
+    var isEmbedded: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedCategory: MemoryCategory? = nil
@@ -103,12 +104,16 @@ struct MemoryDrawerView: View {
                 Task { await state.reloadMemories() }
             }
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                if !isEmbedded {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { dismiss() }
+                    }
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 420, minHeight: 480)
+        #endif
     }
 
     private var filteredMemories: [MemoryItem] {

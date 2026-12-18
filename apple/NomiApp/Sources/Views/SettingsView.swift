@@ -3,6 +3,7 @@ import NomiCore
 
 struct SettingsView: View {
     @Bindable var state: NomiAppState
+    var isEmbedded: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     @State private var serverURL: String = ""
@@ -18,6 +19,75 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if isEmbedded {
+                    Section("连接与集成概览") {
+                        HStack(spacing: 12) {
+                            Image(systemName: state.isConnected ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(state.isConnected ? Color.green : Color.orange)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(state.isConnected ? "Nomi 后端已连接" : "尚未连接后端")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                Text(state.connectionConfig.serverURL)
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 2)
+
+                        // Apple Calendar & Reminders integration row
+                        HStack {
+                            Label("系统日历与提醒事项", systemImage: "calendar")
+                                .font(.subheadline)
+                            Spacer()
+                            Text("\(state.upcomingEvents.count) 条")
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                            Button {
+                                Task { await state.syncSystemCalendar(requestPermissionIfNeeded: true) }
+                            } label: {
+                                if state.isSyncingCalendar {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Text("同步")
+                                        .font(.caption.weight(.medium))
+                                }
+                            }
+                            .tint(NomiTheme.accent)
+                            .disabled(state.isSyncingCalendar)
+                        }
+
+                        // IMAP Email integration row
+                        HStack {
+                            Label("邮箱集成（IMAP）", systemImage: "envelope")
+                                .font(.subheadline)
+                            Spacer()
+                            let unread = state.recentEmails.filter(\.isUnread).count
+                            Text(
+                                state.emailAccounts.isEmpty
+                                    ? "未接入"
+                                    : "\(state.emailAccounts.count) 个邮箱 · \(unread) 未读"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        // Active LLM integration row
+                        HStack {
+                            Label("当前默认模型", systemImage: "cpu")
+                                .font(.subheadline)
+                            Spacer()
+                            let defaultProvider = state.providers.first(where: \.isDefault) ?? state.providers.first
+                            Text(defaultProvider?.chatModel ?? "未配置")
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+                    }
+                }
+
                 Section("自部署服务器连接") {
                     TextField("服务器地址 (如 http://127.0.0.1:8000)", text: $serverURL)
                         .autocorrectionDisabled()
@@ -228,10 +298,12 @@ struct SettingsView: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("设置")
+            .navigationTitle(isEmbedded ? "我的" : "设置")
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                if !isEmbedded {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { dismiss() }
+                    }
                 }
             }
             .onAppear {
@@ -251,7 +323,9 @@ struct SettingsView: View {
                 EmailAccountEditorSheet(state: state, editingAccount: account)
             }
         }
+        #if os(macOS)
         .frame(minWidth: 460, minHeight: 560)
+        #endif
     }
 }
 
