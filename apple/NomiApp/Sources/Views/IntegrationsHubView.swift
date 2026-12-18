@@ -1,0 +1,596 @@
+import SwiftUI
+import NomiCore
+
+enum IntegrationCategory: String, CaseIterable, Identifiable {
+    case all = "全部"
+    case productivity = "办公协作"
+    case native = "系统原生"
+
+    var id: String { rawValue }
+}
+
+struct MailIntegrationSpec: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let subtitle: String
+    let iconName: String
+    let iconColors: [Color]
+    let imapHost: String
+    let imapPort: Int
+    let emailPlaceholder: String
+    let authCodeLabel: String
+    let authCodeSteps: [String]
+    let helpURL: String?
+
+    static let presets: [MailIntegrationSpec] = [
+        MailIntegrationSpec(
+            id: "qq",
+            name: "QQ 邮箱",
+            subtitle: "查找邮件，梳理重点",
+            iconName: "envelope.fill",
+            iconColors: [Color(red: 0.98, green: 0.72, blue: 0.14), Color(red: 0.95, green: 0.45, blue: 0.15)],
+            imapHost: "imap.qq.com",
+            imapPort: 993,
+            emailPlaceholder: "例如 123456@qq.com",
+            authCodeLabel: "16 位 IMAP 授权码",
+            authCodeSteps: [
+                "打开 QQ 邮箱网页版 → 顶部「设置」→「账号」",
+                "向下滚动找到「POP3/IMAP/SMTP 服务」，开启「IMAP/SMTP 服务」",
+                "按提示验证后复制生成的 16 位授权码粘贴到上方"
+            ],
+            helpURL: "https://mail.qq.com"
+        ),
+        MailIntegrationSpec(
+            id: "163",
+            name: "网易邮箱",
+            subtitle: "查找邮件，梳理重点",
+            iconName: "envelope.open.fill",
+            iconColors: [Color(red: 0.85, green: 0.18, blue: 0.18), Color(red: 0.68, green: 0.10, blue: 0.14)],
+            imapHost: "imap.163.com",
+            imapPort: 993,
+            emailPlaceholder: "例如 name@163.com",
+            authCodeLabel: "客户端授权密码",
+            authCodeSteps: [
+                "登录网易邮箱网页版 → 顶部「设置」→「POP3/SMTP/IMAP」",
+                "开启「IMAP/SMTP 服务」并新增客户端授权密码",
+                "复制生成的授权密码粘贴到上方（已内置 163 安全握手）"
+            ],
+            helpURL: "https://mail.163.com"
+        ),
+        MailIntegrationSpec(
+            id: "gmail",
+            name: "Gmail",
+            subtitle: "查找邮件，梳理重点",
+            iconName: "tray.full.fill",
+            iconColors: [Color(red: 0.92, green: 0.26, blue: 0.21), Color(red: 0.26, green: 0.52, blue: 0.96)],
+            imapHost: "imap.gmail.com",
+            imapPort: 993,
+            emailPlaceholder: "例如 you@gmail.com",
+            authCodeLabel: "Google 应用专用密码",
+            authCodeSteps: [
+                "前往 Google 账号「安全性」开启两步验证",
+                "搜索「应用专用密码」并为 Nomi 创建一个 16 位密码",
+                "将生成的 16 位密码粘贴到上方"
+            ],
+            helpURL: "https://myaccount.google.com/apppasswords"
+        ),
+        MailIntegrationSpec(
+            id: "icloud",
+            name: "iCloud 邮箱",
+            subtitle: "查找邮件，梳理重点",
+            iconName: "icloud.fill",
+            iconColors: [Color(red: 0.22, green: 0.58, blue: 0.98), Color(red: 0.12, green: 0.42, blue: 0.88)],
+            imapHost: "imap.mail.me.com",
+            imapPort: 993,
+            emailPlaceholder: "例如 you@icloud.com",
+            authCodeLabel: "Apple App 专用密码",
+            authCodeSteps: [
+                "登录 account.apple.com →「登录与安全性」→「App 专用密码」",
+                "生成一个新的 App 专用密码并粘贴到上方"
+            ],
+            helpURL: "https://account.apple.com"
+        ),
+        MailIntegrationSpec(
+            id: "outlook",
+            name: "Outlook",
+            subtitle: "查找邮件，梳理重点",
+            iconName: "paperplane.fill",
+            iconColors: [Color(red: 0.05, green: 0.45, blue: 0.82), Color(red: 0.02, green: 0.62, blue: 0.86)],
+            imapHost: "outlook.office365.com",
+            imapPort: 993,
+            emailPlaceholder: "例如 you@outlook.com",
+            authCodeLabel: "邮箱密码 / 应用密码",
+            authCodeSteps: [
+                "在 Outlook 网页版设置中确认已启用 IMAP 访问",
+                "如已开启双重验证，请使用 Microsoft 账号应用密码"
+            ],
+            helpURL: "https://outlook.live.com"
+        )
+    ]
+}
+
+struct IntegrationsHubView: View {
+    @Bindable var state: NomiAppState
+    @State private var searchText: String = ""
+    @State private var selectedCategory: IntegrationCategory = .all
+    @State private var selectedMailSpec: MailIntegrationSpec?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                // Category pills
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(IntegrationCategory.allCases) { cat in
+                            Button {
+                                selectedCategory = cat
+                            } label: {
+                                Text(cat.rawValue)
+                                    .font(.subheadline.weight(.medium))
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        selectedCategory == cat ? NomiTheme.inkPrimary : NomiTheme.surface,
+                                        in: Capsule()
+                                    )
+                                    .foregroundStyle(
+                                        selectedCategory == cat ? NomiTheme.canvas : NomiTheme.inkPrimary
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if selectedCategory == .all || selectedCategory == .productivity {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("办公协作")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .padding(.leading, 4)
+
+                        ForEach(filteredMailSpecs) { spec in
+                            let connected = connectedAccount(for: spec)
+                            integrationRow(
+                                title: spec.name,
+                                subtitle: connected != nil ? "已连接 · \(connected!.emailAddress)" : spec.subtitle,
+                                iconName: spec.iconName,
+                                iconColors: spec.iconColors,
+                                isConnected: connected != nil
+                            ) {
+                                selectedMailSpec = spec
+                            }
+                        }
+                    }
+                }
+
+                if selectedCategory == .all || selectedCategory == .native {
+                    if searchText.isEmpty || "日历提醒苹果系统".contains(searchText) || "apple".contains(searchText.lowercased()) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("系统原生")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .padding(.leading, 4)
+
+                            integrationRow(
+                                title: "Apple 日历与提醒事项",
+                                subtitle: state.upcomingEvents.isEmpty
+                                    ? "同步日程与待办，生成晨间简报"
+                                    : "已同步 \(state.upcomingEvents.count) 条近期日程与提醒",
+                                iconName: "calendar",
+                                iconColors: [NomiTheme.accent, Color(red: 0.85, green: 0.34, blue: 0.24)],
+                                isConnected: !state.upcomingEvents.isEmpty
+                            ) {
+                                Task { await state.syncSystemCalendar(requestPermissionIfNeeded: true) }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        .navigationTitle("应用与集成")
+        .searchable(text: $searchText, prompt: "搜索邮箱或集成...")
+        .sheet(item: $selectedMailSpec) { spec in
+            MailIntegrationFlowSheet(
+                state: state,
+                spec: spec,
+                existingAccount: connectedAccount(for: spec)
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var filteredMailSpecs: [MailIntegrationSpec] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return MailIntegrationSpec.presets }
+        return MailIntegrationSpec.presets.filter {
+            $0.name.lowercased().contains(q)
+                || $0.subtitle.lowercased().contains(q)
+                || $0.imapHost.lowercased().contains(q)
+                || "邮箱".contains(q)
+                || "mail".contains(q)
+        }
+    }
+
+    private func connectedAccount(for spec: MailIntegrationSpec) -> EmailAccount? {
+        state.emailAccounts.first {
+            $0.imapHost.lowercased() == spec.imapHost.lowercased()
+                || $0.name.localizedCaseInsensitiveContains(spec.name)
+        }
+    }
+
+    private func integrationRow(
+        title: String,
+        subtitle: String,
+        iconName: String,
+        iconColors: [Color],
+        isConnected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(LinearGradient(colors: iconColors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: iconName)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(Color.white)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                if isConnected {
+                    Text("已连接")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.green)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.green.opacity(0.14), in: Capsule())
+                } else {
+                    Image(systemName: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                        .frame(width: 32, height: 32)
+                        .background(NomiTheme.hairline.opacity(0.6), in: Circle())
+                }
+            }
+            .padding(14)
+            .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(NomiTheme.hairline, lineWidth: 0.6)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct MailIntegrationFlowSheet: View {
+    @Bindable var state: NomiAppState
+    let spec: MailIntegrationSpec
+    let existingAccount: EmailAccount?
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var step: Int = 0 // 0 = Today AI intro card, 1 = Quick connect form
+    @State private var emailAddress: String = ""
+    @State private var authCode: String = ""
+    @State private var showAdvanced: Bool = false
+    @State private var imapHost: String = ""
+    @State private var imapPort: String = "993"
+    @State private var folder: String = "INBOX"
+    @State private var isConnecting: Bool = false
+    @State private var statusMessage: String?
+    @State private var isError: Bool = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if step == 0 && existingAccount == nil {
+                    introStepView
+                } else {
+                    connectFormView
+                }
+            }
+            .background(NomiTheme.canvas)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+                }
+            }
+            .onAppear {
+                imapHost = existingAccount?.imapHost ?? spec.imapHost
+                imapPort = String(existingAccount?.imapPort ?? spec.imapPort)
+                folder = existingAccount?.folder ?? "INBOX"
+                emailAddress = existingAccount?.emailAddress ?? ""
+                if existingAccount != nil {
+                    step = 1
+                }
+            }
+        }
+    }
+
+    // MARK: - Step 0: Today AI-style Consent & Value Intro Card
+
+    private var introStepView: some View {
+        VStack(spacing: 24) {
+            Spacer(minLength: 8)
+
+            VStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(LinearGradient(colors: spec.iconColors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 64, height: 64)
+                    Image(systemName: spec.iconName)
+                        .font(.system(size: 28, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                }
+
+                Text(spec.name)
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                Text(spec.subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+            }
+
+            VStack(alignment: .leading, spacing: 18) {
+                trustRow(
+                    icon: "sparkles",
+                    title: "让 Nomi 更好地帮你",
+                    desc: "连接 \(spec.name) 后，Nomi 会在后台自动同步近期邮件、提炼重点，并融入对话和每日晨间简报（不会修改原邮件未读状态）。"
+                )
+                trustRow(
+                    icon: "lock.shield",
+                    title: "数据由你掌控",
+                    desc: "你的授权码仅保存在你自己的 Nomi 服务器中，绝不与任何第三方共享，随时可以断开连接。"
+                )
+                trustRow(
+                    icon: "eye",
+                    title: "需要保持关注",
+                    desc: "AI 可能会出错，重要邮件与通知请以原邮箱为准。"
+                )
+            }
+            .padding(.horizontal, 8)
+
+            Spacer()
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    step = 1
+                }
+            } label: {
+                Text("继续")
+                    .font(.headline)
+                    .foregroundStyle(NomiTheme.canvas)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(24)
+    }
+
+    private func trustRow(icon: String, title: String, desc: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .frame(width: 24, height: 24)
+                .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(desc)
+                    .font(.caption)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineSpacing(3)
+            }
+        }
+    }
+
+    // MARK: - Step 1: Zero-Jargon 2-Field Connect View
+
+    private var connectFormView: some View {
+        Form {
+            Section {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(LinearGradient(colors: spec.iconColors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 36, height: 36)
+                        Image(systemName: spec.iconName)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.white)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(spec.name)
+                            .font(.headline)
+                        Text("已自动预设 \(spec.imapHost):\(spec.imapPort) SSL")
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+                }
+                .padding(.vertical, 4)
+
+                TextField(spec.emailPlaceholder, text: $emailAddress)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.emailAddress)
+                    #endif
+
+                SecureField(
+                    existingAccount == nil ? spec.authCodeLabel : "\(spec.authCodeLabel)（留空保持不变）",
+                    text: $authCode
+                )
+            }
+
+            Section("如何获取授权码") {
+                ForEach(Array(spec.authCodeSteps.enumerated()), id: \.offset) { idx, line in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("\(idx + 1).")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(NomiTheme.accent)
+                        Text(line)
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+                }
+                if let urlStr = spec.helpURL, let url = URL(string: urlStr) {
+                    Link("打开 \(spec.name) 网页版获取授权码", destination: url)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(NomiTheme.accent)
+                }
+            }
+
+            Section {
+                DisclosureGroup("高级 IMAP 设置", isExpanded: $showAdvanced) {
+                    TextField("IMAP 主机", text: $imapHost)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                    TextField("端口", text: $imapPort)
+                        #if os(iOS)
+                        .keyboardType(.numberPad)
+                        #endif
+                    TextField("文件夹", text: $folder)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                }
+                .font(.caption)
+            }
+
+            if let msg = statusMessage {
+                Section {
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundStyle(isError ? NomiTheme.accent : Color.green)
+                }
+            }
+
+            Section {
+                Button {
+                    Task { await connectAndSync() }
+                } label: {
+                    HStack {
+                        Spacer()
+                        if isConnecting {
+                            ProgressView().controlSize(.small)
+                            Text("正在连接并同步邮件...")
+                        } else {
+                            Text(existingAccount == nil ? "连接 \(spec.name)" : "保存并立即同步")
+                                .font(.headline)
+                        }
+                        Spacer()
+                    }
+                }
+                .disabled(!canSubmit || isConnecting)
+                .tint(NomiTheme.accent)
+
+                if let existing = existingAccount {
+                    Button(role: .destructive) {
+                        Task {
+                            await state.deleteEmailAccount(existing)
+                            dismiss()
+                        }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("断开连接")
+                            Spacer()
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(existingAccount == nil ? "连接 \(spec.name)" : "\(spec.name) 设置")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private var canSubmit: Bool {
+        let emailOK = !emailAddress.trimmingCharacters(in: .whitespaces).isEmpty
+        if existingAccount != nil {
+            return emailOK
+        }
+        return emailOK && !authCode.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private func connectAndSync() async {
+        isConnecting = true
+        statusMessage = nil
+        isError = false
+        defer { isConnecting = false }
+
+        let cleanEmail = emailAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanCode = authCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanHost = imapHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanFolder = folder.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let draft = EmailAccountDraft(
+            name: spec.name,
+            emailAddress: cleanEmail,
+            imapHost: cleanHost.isEmpty ? spec.imapHost : cleanHost,
+            imapPort: Int(imapPort.trimmingCharacters(in: .whitespaces)) ?? spec.imapPort,
+            username: cleanEmail,
+            password: cleanCode,
+            useSSL: true,
+            folder: cleanFolder.isEmpty ? "INBOX" : cleanFolder,
+            isEnabled: true
+        )
+
+        let saved: EmailAccount?
+        if let existing = existingAccount {
+            saved = await state.updateEmailAccount(id: existing.id, draft: draft)
+        } else {
+            saved = await state.saveEmailAccount(draft)
+        }
+
+        guard let saved else {
+            isError = true
+            statusMessage = state.errorBanner ?? "保存失败，请检查网络连接。"
+            return
+        }
+
+        let test = await state.testEmailAccount(id: saved.id)
+        if !test.ok {
+            isError = true
+            statusMessage = "连接验证失败：\(test.message)"
+            return
+        }
+
+        await state.syncEmailsNow(accountID: saved.id)
+        isError = false
+        statusMessage = test.message
+        dismiss()
+    }
+}

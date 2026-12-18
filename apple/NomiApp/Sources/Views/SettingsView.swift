@@ -85,6 +85,20 @@ struct SettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(NomiTheme.inkSecondary)
                         }
+
+                        NavigationLink {
+                            IntegrationsHubView(state: state)
+                        } label: {
+                            HStack {
+                                Label("应用与集成中心", systemImage: "square.grid.2x2")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(NomiTheme.accent)
+                                Spacer()
+                                Text("QQ 邮箱 / 网易 / Gmail")
+                                    .font(.caption)
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                            }
+                        }
                     }
                 }
 
