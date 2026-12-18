@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     default_embedding_model: str = ""
 
     push_webhook_url: str = ""
+    vehicle_low_battery_percent: float = 20.0
+    vehicle_low_tire_pressure_bar: float = 2.0
     enable_scheduler: bool = True
 
 

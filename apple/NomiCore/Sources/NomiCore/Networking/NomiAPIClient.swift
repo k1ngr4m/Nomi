@@ -401,15 +401,19 @@ public actor NomiAPIClient {
         return try await send(req)
     }
 
-    public func ingestTestSMS(sender: String, body: String) async throws -> SyncedSMS {
+    public func ingestSMS(sender: String, body: String, source: String = "ios_shortcut") async throws -> SyncedSMS {
         struct Body: Encodable {
             let sender: String
             let body: String
             let source: String
         }
-        let data = try NomiJSON.makeEncoder().encode(Body(sender: sender, body: body, source: "app_test"))
+        let data = try NomiJSON.makeEncoder().encode(Body(sender: sender, body: body, source: source))
         let req = try makeRequest(path: "/api/sms/ingest", method: "POST", body: data)
         return try await send(req)
+    }
+
+    public func ingestTestSMS(sender: String, body: String) async throws -> SyncedSMS {
+        try await ingestSMS(sender: sender, body: body, source: "app_test")
     }
 
     public func deleteSMS(id: String) async throws {

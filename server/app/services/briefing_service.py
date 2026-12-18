@@ -6,7 +6,6 @@ import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,7 +17,9 @@ from app.services.calendar_service import format_schedule_for_prompt, list_upcom
 from app.services.email_service import format_emails_for_prompt, list_recent_emails
 from app.services.sms_service import format_sms_for_prompt, list_recent_sms
 from app.services.memory_service import format_memories_for_prompt, list_memories
+from app.services.push_service import send_push_webhook
 from app.services.settings_service import get_preferences, resolve_provider_spec
+from app.services.vehicle_service import format_vehicle_for_prompt, get_latest_vehicle_status
 
 logger = logging.getLogger(__name__)
 
@@ -82,19 +83,6 @@ async def mark_briefing_read(db: AsyncSession, briefing_id: str) -> BriefingOut 
     return briefing_to_out(row)
 
 
-async def _send_push_webhook(webhook_url: str, title: str, body: str) -> None:
-    if not webhook_url.strip():
-        return
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            await client.post(
-                webhook_url.strip(),
-                json={"title": title, "body": body[:500]},
-            )
-    except Exception as exc:
-        logger.warning("Push webhook failed: %s", exc)
-
-
 async def generate_today_briefing(
     db: AsyncSession,
     force: bool = True,
@@ -113,6 +101,7 @@ async def generate_today_briefing(
     recent_emails = await list_recent_emails(db, limit=10)
     recent_sms = await list_recent_sms(db, limit=10)
     memories = await list_memories(db, limit=12)
+    latest_vehicle = await get_latest_vehicle_status(db)
     recent_res = await db.execute(
         select(StreamMessage).order_by(StreamMessage.created_at.desc()).limit(8)
     )
@@ -127,6 +116,7 @@ async def generate_today_briefing(
     emails_text = format_emails_for_prompt(recent_emails, tz_name=prefs.timezone)
     sms_text = format_sms_for_prompt(recent_sms, tz_name=prefs.timezone)
     memories_text = format_memories_for_prompt(memories)
+    vehicle_text = format_vehicle_for_prompt(latest_vehicle, tz_name=prefs.timezone)
     provider = await resolve_provider_spec(db, provider_id=provider_id)
 
     title = f"早安，{prefs.user_name}"
@@ -142,6 +132,7 @@ async def generate_today_briefing(
             recent_chat_text=recent_chat_text,
             emails_text=emails_text,
             sms_text=sms_text,
+            vehicle_text=vehicle_text,
         )
         try:
             raw = await router.complete_chat(
@@ -180,6 +171,10 @@ async def generate_today_briefing(
                 "或在设置中开启系统日历同步。"
             )
 
+        if latest_vehicle is not None and latest_vehicle.alerts:
+            highlights = (highlights + [f"车辆：{a}" for a in latest_vehicle.alerts])[:5]
+            summary_markdown += f"\n\n### 车辆状态\n\n{vehicle_text}"
+
     now = datetime.now(timezone.utc)
     if existing is None:
         existing = Briefing(
@@ -202,7 +197,7 @@ async def generate_today_briefing(
     await db.refresh(existing)
 
     if prefs.push_webhook_url:
-        await _send_push_webhook(
+        await send_push_webhook(
             prefs.push_webhook_url,
             title=title,
             body=" / ".join(highlights) if highlights else summary_markdown[:180],

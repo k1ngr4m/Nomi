@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from uuid import uuid4
-from sqlalchemy import Boolean, DateTime, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.database import Base
@@ -147,4 +147,32 @@ class SyncedSMS(Base):
         DateTime(timezone=True), default=utcnow, index=True
     )
     source: Mapped[str] = mapped_column(String(40), default="ios_shortcut")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class VehicleSnapshot(Base):
+    """A point-in-time vehicle status pushed from a legitimate source (iOS Shortcuts, manual, etc.)."""
+
+    __tablename__ = "vehicle_snapshots"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    vehicle_name: Mapped[str] = mapped_column(String(80), default="我的车", index=True)
+    battery_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    range_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    is_charging: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    is_locked: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    doors_open: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    windows_open: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    cabin_temp_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    odometer_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    tire_pressure_json: Mapped[str] = mapped_column(Text, default="{}")  # {"fl": 2.5, ...} bar
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    location_text: Mapped[str] = mapped_column(String(256), default="")
+    extra_json: Mapped[str] = mapped_column(Text, default="{}")
+    alerts_json: Mapped[str] = mapped_column(Text, default="[]")
+    source: Mapped[str] = mapped_column(String(40), default="ios_shortcut")
+    reported_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

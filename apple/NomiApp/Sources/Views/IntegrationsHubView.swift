@@ -632,6 +632,7 @@ private struct SMSIntegrationFlowSheet: View {
 
     @State private var step: Int = 0
     @State private var copiedURL: Bool = false
+    @State private var showWebhookFallback: Bool = false
     @State private var isSendingTest: Bool = false
 
     var body: some View {
@@ -747,36 +748,22 @@ private struct SMSIntegrationFlowSheet: View {
 
     private var setupView: some View {
         Form {
-            Section("专属接收地址（已含 Token，免填请求头）") {
-                Text(state.smsWebhookURL)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(NomiTheme.inkSecondary)
-                    .textSelection(.enabled)
-
-                Button {
-                    copyToClipboard(state.smsWebhookURL)
-                    copiedURL = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(2))
-                        copiedURL = false
-                    }
-                } label: {
-                    Label(copiedURL ? "已复制 Webhook 地址" : "一键复制 Webhook 地址", systemImage: copiedURL ? "checkmark" : "doc.on.doc")
-                        .foregroundStyle(copiedURL ? Color.green : NomiTheme.accent)
-                }
-            }
-
-            Section("iPhone 快捷指令 4 步配置") {
-                stepLine(1, "打开系统自带「快捷指令」App → 底部「自动化」→ 右上角「+」→ 选择「信息」。")
-                stepLine(2, "设置触发条件（可选发件人或「信息包含」关键词，如 快递/航班/账单），勾选「立即运行」。")
-                stepLine(3, "新建空白自动化 → 添加操作「获取 URL 内容」，URL 粘贴上方复制的地址，方法选「POST」。")
-                stepLine(4, "请求体选「JSON」，添加两个文本字段：键 `sender` 选「快捷指令输入 → 发件人」，键 `body` 选「快捷指令输入 → 内容」。")
+            Section("极简 3 步配置（原生动作，免填 URL / Token）") {
+                stepLine(1, "打开系统「快捷指令」App → 底部「自动化」→ 右上角「+」→ 选择「信息」。")
+                stepLine(2, "设置过滤条件（如发件人或关键词：快递 / 航班 / 账单），勾选「立即运行」→ 点「下一步」。")
+                stepLine(3, "点「新建空白自动化」→ 搜索并添加「同步短信到 Nomi」→ 分别填入「快捷指令输入 → 发件人」和「内容」即可！")
 
                 #if os(iOS)
                 if let shortcutsURL = URL(string: "shortcuts://") {
-                    Link("打开「快捷指令」App", destination: shortcutsURL)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(NomiTheme.accent)
+                    Link(destination: shortcutsURL) {
+                        HStack {
+                            Spacer()
+                            Label("立即打开「快捷指令」配置", systemImage: "arrow.up.forward.app.fill")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                        }
+                    }
+                    .foregroundStyle(NomiTheme.accent)
                 }
                 #endif
             }
@@ -800,6 +787,29 @@ private struct SMSIntegrationFlowSheet: View {
                     .foregroundStyle(NomiTheme.accent)
                 }
                 .disabled(isSendingTest)
+            }
+
+            Section {
+                DisclosureGroup("高级：使用 Webhook URL 手动配置", isExpanded: $showWebhookFallback) {
+                    Text(state.smsWebhookURL)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .textSelection(.enabled)
+
+                    Button {
+                        copyToClipboard(state.smsWebhookURL)
+                        copiedURL = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(2))
+                            copiedURL = false
+                        }
+                    } label: {
+                        Label(copiedURL ? "已复制 Webhook 地址" : "复制 Webhook 地址", systemImage: copiedURL ? "checkmark" : "doc.on.doc")
+                            .font(.caption)
+                            .foregroundStyle(copiedURL ? Color.green : NomiTheme.accent)
+                    }
+                }
+                .font(.caption)
             }
 
             if !state.recentSMS.isEmpty {
