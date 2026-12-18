@@ -7,7 +7,12 @@ services:
     restart: unless-stopped
     ports:
       - "${NOMI_PORT:-8000}:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
+      - HTTP_PROXY=${NOMI_HTTP_PROXY:-}
+      - HTTPS_PROXY=${NOMI_HTTPS_PROXY:-}
+      - NO_PROXY=localhost,127.0.0.1,host.docker.internal
       - NOMI_ACCESS_TOKEN=${NOMI_ACCESS_TOKEN:-nomi-dev-token}
       - NOMI_DATABASE_URL=sqlite+aiosqlite:////app/data/nomi.db
       - NOMI_TIMEZONE=${NOMI_TIMEZONE:-Asia/Shanghai}
