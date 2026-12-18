@@ -39,4 +39,21 @@ public struct SSELineParser: Sendable {
         }
         return nil
     }
+
+    /// Feeds raw UTF-8 bytes incrementally, preserving empty lines (unlike Foundation's `AsyncBytes.lines`).
+    public mutating func feedBytes(_ bytes: [UInt8], buffer: inout [UInt8]) -> [SSEEvent] {
+        var events: [SSEEvent] = []
+        for byte in bytes {
+            if byte == 0x0A { // '\n'
+                let line = String(decoding: buffer, as: UTF8.self)
+                buffer.removeAll(keepingCapacity: true)
+                if let ev = feed(line: line) {
+                    events.append(ev)
+                }
+            } else if byte != 0x0D { // ignore '\r'
+                buffer.append(byte)
+            }
+        }
+        return events
+    }
 }

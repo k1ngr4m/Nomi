@@ -19,6 +19,17 @@ struct NomiCoreTests {
         #expect(ev2 == SSEEvent(event: "done", data: "{\"id\":\"1\"}"))
     }
 
+    @Test("SSELineParser raw byte feeding preserves empty-line delimiters")
+    func testSSEByteFeeding() {
+        var parser = SSELineParser()
+        var buffer: [UInt8] = []
+        let payload = "event: delta\ndata: {\"text\":\"你好\"}\n\nevent: delta\ndata: {\"text\":\"世界\"}\n\n"
+        let events = parser.feedBytes(Array(payload.utf8), buffer: &buffer)
+        #expect(events.count == 2)
+        #expect(events[0] == SSEEvent(event: "delta", data: "{\"text\":\"你好\"}"))
+        #expect(events[1] == SSEEvent(event: "delta", data: "{\"text\":\"世界\"}"))
+    }
+
     @Test("NomiJSON decodes StreamMessage with fractional ISO8601 date and client actions")
     func testStreamMessageDecoding() throws {
         let json = """

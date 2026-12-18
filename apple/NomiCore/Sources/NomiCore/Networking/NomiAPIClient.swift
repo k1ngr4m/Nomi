@@ -147,8 +147,22 @@ public actor NomiAPIClient {
 
                     let decoder = NomiJSON.makeDecoder()
                     var parser = SSELineParser()
+                    var lineBuffer: [UInt8] = []
 
-                    for try await line in bytes.lines {
+                    // Iterate raw bytes so empty lines (\n\n) separating SSE events are preserved.
+                    for try await byte in bytes {
+                        if byte == 0x0A { // '\n'
+                            let line = String(decoding: lineBuffer, as: UTF8.self)
+                            lineBuffer.removeAll(keepingCapacity: true)
+                            if let event = parser.feed(line: line) {
+                                Self.dispatchSSE(event: event, decoder: decoder, continuation: continuation)
+                            }
+                        } else if byte != 0x0D { // ignore '\r'
+                            lineBuffer.append(byte)
+                        }
+                    }
+                    if !lineBuffer.isEmpty {
+                        let line = String(decoding: lineBuffer, as: UTF8.self)
                         if let event = parser.feed(line: line) {
                             Self.dispatchSSE(event: event, decoder: decoder, continuation: continuation)
                         }
