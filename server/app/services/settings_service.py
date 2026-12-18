@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import json
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.db.models import AppSetting, ModelProvider
+from app.llm.router import ProviderSpec
+from app.schemas import ModelProviderIn, ModelProviderOut, UserPreferencesIn, UserPreferencesOut
+
+PREFERENCES_KEY = "user_preferences"
+
+
+def mask_api_key(key: str) -> str:
+    if not key:
+        return ""
+    if len(key) <= 8:
+        return "*" * len(key)
+    return f"{key[:4]}...{key[-4:]}"
+
+
+def provider_to_out(p: ModelProvider) -> ModelProviderOut:
+    return ModelProviderOut(
+        id=p.id,
+        name=p.name,
+        provider_type=p.provider_type,  # type: ignore[arg-type]
+        base_url=p.base_url,
+        api_key_masked=mask_api_key(p.api_key),
+        has_api_key=bool(p.api_key.strip()),
+        chat_model=p.chat_model,
+        embedding_model=p.embedding_model,
+        is_default=p.is_default,
+    )
+
+
+async def ensure_default_provider_from_env(db: AsyncSession) -> None:
+    result = await db.execute(select(ModelProvider).limit(1))
+    if result.scalar_one_or_none() is not None:
+        return
+    cfg = get_settings()
+    if cfg.default_api_key.strip():
+        provider = ModelProvider(
+            name="Default Provider",
+            provider_type=cfg.default_provider_type,
+            base_url=cfg.default_base_url,
+            api_key=cfg.default_api_key,
+            chat_model=cfg.default_chat_model,
+            embedding_model=cfg.default_embedding_model,
+            is_default=True,
+        )
+        db.add(provider)
+        await db.commit()
+
+
+async def list_providers(db: AsyncSession) -> list[ModelProviderOut]:
+    result = await db.execute(
+        select(ModelProvider).order_by(ModelProvider.is_default.desc(), ModelProvider.created_at.asc())
+    )
+    return [provider_to_out(p) for p in result.scalars().all()]
+
+
+async def upsert_provider(
+    db: AsyncSession, payload: ModelProviderIn, provider_id: str | None = None
+) -> ModelProviderOut:
+    if payload.is_default:
+        await db.execute(update(ModelProvider).values(is_default=False))
+
+    provider: ModelProvider | None = None
+    if provider_id:
+        result = await db.execute(select(ModelProvider).where(ModelProvider.id == provider_id))
+        provider = result.scalar_one_or_none()
+
+    if provider is None:
+        provider = ModelProvider(
+            name=payload.name,
+            provider_type=payload.provider_type,
+            base_url=payload.base_url,
+            api_key=payload.api_key,
+            chat_model=payload.chat_model,
+            embedding_model=payload.embedding_model,
+            is_default=payload.is_default,
+        )
+        db.add(provider)
+    else:
+        provider.name = payload.name
+        provider.provider_type = payload.provider_type
+        provider.base_url = payload.base_url
+        if payload.api_key:
+            provider.api_key = payload.api_key
+        provider.chat_model = payload.chat_model
+        provider.embedding_model = payload.embedding_model
+        provider.is_default = payload.is_default
+
+    await db.commit()
+    await db.refresh(provider)
+    return provider_to_out(provider)
+
+
+async def delete_provider(db: AsyncSession, provider_id: str) -> bool:
+    result = await db.execute(select(ModelProvider).where(ModelProvider.id == provider_id))
+    provider = result.scalar_one_or_none()
+    if provider is None:
+        return False
+    await db.delete(provider)
+    await db.commit()
+    return True
+
+
+async def resolve_provider_spec(
+    db: AsyncSession, provider_id: str | None = None
+) -> ProviderSpec | None:
+    provider: ModelProvider | None = None
+    if provider_id:
+        res = await db.execute(select(ModelProvider).where(ModelProvider.id == provider_id))
+        provider = res.scalar_one_or_none()
+    if provider is None:
+        res = await db.execute(
+            select(ModelProvider).order_by(ModelProvider.is_default.desc(), ModelProvider.updated_at.desc()).limit(1)
+        )
+        provider = res.scalar_one_or_none()
+
+    if provider is not None and provider.api_key.strip():
+        return ProviderSpec(
+            provider_type=provider.provider_type,
+            base_url=provider.base_url,
+            api_key=provider.api_key,
+            chat_model=provider.chat_model,
+            embedding_model=provider.embedding_model,
+        )
+
+    cfg = get_settings()
+    if cfg.default_api_key.strip():
+        return ProviderSpec(
+            provider_type=cfg.default_provider_type,
+            base_url=cfg.default_base_url,
+            api_key=cfg.default_api_key,
+            chat_model=cfg.default_chat_model,
+            embedding_model=cfg.default_embedding_model,
+        )
+    return None
+
+
+async def get_preferences(db: AsyncSession) -> UserPreferencesOut:
+    cfg = get_settings()
+    defaults = UserPreferencesOut(
+        user_name="朋友",
+        timezone=cfg.timezone,
+        briefing_hour=cfg.briefing_hour,
+        briefing_minute=cfg.briefing_minute,
+        push_webhook_url=cfg.push_webhook_url,
+    )
+    res = await db.execute(select(AppSetting).where(AppSetting.key == PREFERENCES_KEY))
+    row = res.scalar_one_or_none()
+    if row is None:
+        return defaults
+    try:
+        stored = json.loads(row.value_json)
+        return UserPreferencesOut(**{**defaults.model_dump(), **stored})
+    except Exception:
+        return defaults
+
+
+async def update_preferences(
+    db: AsyncSession, patch: UserPreferencesIn
+) -> UserPreferencesOut:
+    current = await get_preferences(db)
+    updated_data = current.model_dump()
+    for field, value in patch.model_dump(exclude_none=True).items():
+        updated_data[field] = value
+    result_model = UserPreferencesOut(**updated_data)
+
+    res = await db.execute(select(AppSetting).where(AppSetting.key == PREFERENCES_KEY))
+    row = res.scalar_one_or_none()
+    if row is None:
+        row = AppSetting(key=PREFERENCES_KEY, value_json=result_model.model_dump_json())
+        db.add(row)
+    else:
+        row.value_json = result_model.model_dump_json()
+    await db.commit()
+    return result_model

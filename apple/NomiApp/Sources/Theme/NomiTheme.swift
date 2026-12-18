@@ -1,0 +1,42 @@
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+enum NomiTheme {
+    // Warm Minimalist Paper Palette (Light / Dark adaptive)
+    static let canvas = adaptiveColor(light: (0.980, 0.973, 0.961), dark: (0.086, 0.082, 0.078))       // #FAF8F5 / #161514
+    static let surface = adaptiveColor(light: (0.953, 0.937, 0.918), dark: (0.129, 0.122, 0.114))      // #F3EFEA / #211F1D
+    static let elevated = adaptiveColor(light: (1.000, 0.996, 0.988), dark: (0.165, 0.157, 0.145))     // #FFFEFC / #2A2825
+    static let inkPrimary = adaptiveColor(light: (0.122, 0.114, 0.102), dark: (0.937, 0.925, 0.902))   // #1F1D1A / #EFECE6
+    static let inkSecondary = adaptiveColor(light: (0.471, 0.447, 0.416), dark: (0.620, 0.592, 0.557)) // #78726A / #9E978E
+    static let hairline = adaptiveColor(light: (0.894, 0.871, 0.843), dark: (0.220, 0.208, 0.192))     // #E4DDD7 / #383531
+    static let accent = adaptiveColor(light: (0.761, 0.427, 0.290), dark: (0.835, 0.506, 0.369))       // #C26D4A / #D5815E
+    static let accentSoft = adaptiveColor(light: (0.961, 0.910, 0.882), dark: (0.247, 0.173, 0.141))
+    static let userPill = adaptiveColor(light: (0.929, 0.906, 0.878), dark: (0.192, 0.180, 0.169))
+
+    static let cornerRadiusCard: CGFloat = 16
+    static let cornerRadiusInput: CGFloat = 22
+
+    private static func adaptiveColor(
+        light: (Double, Double, Double),
+        dark: (Double, Double, Double)
+    ) -> Color {
+        #if canImport(UIKit)
+        return Color(UIColor { traits in
+            let c = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1.0)
+        })
+        #elseif canImport(AppKit)
+        return Color(NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let c = isDark ? dark : light
+            return NSColor(red: c.0, green: c.1, blue: c.2, alpha: 1.0)
+        })
+        #else
+        return Color(red: light.0, green: light.1, blue: light.2)
+        #endif
+    }
+}

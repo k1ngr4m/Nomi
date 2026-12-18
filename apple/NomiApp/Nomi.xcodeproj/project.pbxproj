@@ -1,0 +1,306 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA000101 /* Sources/NomiApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000101 /* Sources/NomiApp.swift */; };
+		AA000102 /* Sources/Theme/NomiTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000102 /* Sources/Theme/NomiTheme.swift */; };
+		AA000103 /* Sources/Views/RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000103 /* Sources/Views/RootView.swift */; };
+		AA000104 /* Sources/Views/StreamView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000104 /* Sources/Views/StreamView.swift */; };
+		AA000105 /* Sources/Views/BriefingCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000105 /* Sources/Views/BriefingCardView.swift */; };
+		AA000106 /* Sources/Views/MessageRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000106 /* Sources/Views/MessageRowView.swift */; };
+		AA000107 /* Sources/Views/MemoryDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000107 /* Sources/Views/MemoryDrawerView.swift */; };
+		AA000108 /* Sources/Views/SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000108 /* Sources/Views/SettingsView.swift */; };
+		AA000201 /* NomiCore in Frameworks */ = {isa = PBXBuildFile; productRef = CC000201 /* NomiCore */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		BB000001 /* Nomi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nomi.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB000101 /* Sources/NomiApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/NomiApp.swift; sourceTree = "<group>"; };
+		BB000102 /* Sources/Theme/NomiTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Theme/NomiTheme.swift; sourceTree = "<group>"; };
+		BB000103 /* Sources/Views/RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/RootView.swift; sourceTree = "<group>"; };
+		BB000104 /* Sources/Views/StreamView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/StreamView.swift; sourceTree = "<group>"; };
+		BB000105 /* Sources/Views/BriefingCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/BriefingCardView.swift; sourceTree = "<group>"; };
+		BB000106 /* Sources/Views/MessageRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MessageRowView.swift; sourceTree = "<group>"; };
+		BB000107 /* Sources/Views/MemoryDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MemoryDrawerView.swift; sourceTree = "<group>"; };
+		BB000108 /* Sources/Views/SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/SettingsView.swift; sourceTree = "<group>"; };
+		BB000109 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB000110 /* Nomi.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Nomi.entitlements; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		DD000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA000201 /* NomiCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		EE000001 = {
+			isa = PBXGroup;
+			children = (
+				EE000002 /* Sources */,
+				BB000109 /* Info.plist */,
+				BB000110 /* Nomi.entitlements */,
+				EE000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		EE000002 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				BB000101 /* Sources/NomiApp.swift */,
+				BB000102 /* Sources/Theme/NomiTheme.swift */,
+				BB000103 /* Sources/Views/RootView.swift */,
+				BB000104 /* Sources/Views/StreamView.swift */,
+				BB000105 /* Sources/Views/BriefingCardView.swift */,
+				BB000106 /* Sources/Views/MessageRowView.swift */,
+				BB000107 /* Sources/Views/MemoryDrawerView.swift */,
+				BB000108 /* Sources/Views/SettingsView.swift */,
+			);
+			name = Sources;
+			sourceTree = "<group>";
+		};
+		EE000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BB000001 /* Nomi.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		FF000001 /* Nomi */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = GG000002 /* Build configuration list for PBXNativeTarget "Nomi" */;
+			buildPhases = (
+				HH000001 /* Sources */,
+				DD000001 /* Frameworks */,
+				HH000002 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Nomi;
+			packageProductDependencies = (
+				CC000201 /* NomiCore */,
+			);
+			productName = Nomi;
+			productReference = BB000001 /* Nomi.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		PP000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = GG000001 /* Build configuration list for PBXProject "Nomi" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				zh_CN,
+				Base,
+			);
+			mainGroup = EE000001;
+			packageReferences = (
+				CC000101 /* XCLocalSwiftPackageReference "../NomiCore" */,
+			);
+			productRefGroup = EE000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				FF000001 /* Nomi */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		HH000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		HH000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA000101 /* Sources/NomiApp.swift in Sources */,
+				AA000102 /* Sources/Theme/NomiTheme.swift in Sources */,
+				AA000103 /* Sources/Views/RootView.swift in Sources */,
+				AA000104 /* Sources/Views/StreamView.swift in Sources */,
+				AA000105 /* Sources/Views/BriefingCardView.swift in Sources */,
+				AA000106 /* Sources/Views/MessageRowView.swift in Sources */,
+				AA000107 /* Sources/Views/MemoryDrawerView.swift in Sources */,
+				AA000108 /* Sources/Views/SettingsView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		II000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = auto;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		II000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = auto;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		II000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Nomi.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = WA7U45K5KU;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Nomi;
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Nomi 需要访问你的系统日历，以生成晨间简报并在对话中为你创建日程。";
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Nomi 需要访问你的提醒事项，以汇总未完成待办并在对话中为你添加提醒。";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.nomi.assistant;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		II000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Nomi.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = WA7U45K5KU;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Nomi;
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Nomi 需要访问你的系统日历，以生成晨间简报并在对话中为你创建日程。";
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Nomi 需要访问你的提醒事项，以汇总未完成待办并在对话中为你添加提醒。";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.nomi.assistant;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		GG000001 /* Build configuration list for PBXProject "Nomi" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				II000001 /* Debug */,
+				II000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		GG000002 /* Build configuration list for PBXNativeTarget "Nomi" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				II000003 /* Debug */,
+				II000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		CC000101 /* XCLocalSwiftPackageReference "../NomiCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../NomiCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		CC000201 /* NomiCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = CC000101 /* XCLocalSwiftPackageReference "../NomiCore" */;
+			productName = NomiCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = PP000001 /* Project object */;
+}

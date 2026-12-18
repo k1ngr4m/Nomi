@@ -1,0 +1,275 @@
+import Foundation
+import Observation
+
+@Observable
+@MainActor
+public final class NomiAppState {
+    // Connection & Status
+    public var connectionConfig: ServerConnectionConfig
+    public var isConnected: Bool = false
+    public var isLoadingInitial: Bool = false
+    public var errorBanner: String?
+    public var toastMessage: String?
+
+    // Continuous Stream
+    public var messages: [StreamMessage] = []
+    public var composerText: String = ""
+    public var isStreaming: Bool = false
+    public var executedActionIDs: Set<String> = []
+
+    // Briefing & Schedule
+    public var todayBriefing: Briefing?
+    public var isGeneratingBriefing: Bool = false
+    public var upcomingEvents: [SyncedEventPayload] = []
+    public var isSyncingCalendar: Bool = false
+
+    // Memories
+    public var memories: [MemoryItem] = []
+    public var memorySearchQuery: String = ""
+
+    // Settings
+    public var providers: [ModelProvider] = []
+    public var preferences: UserPreferences = UserPreferences()
+
+    private let configStore: ServerConfigStore
+    private let api: NomiAPIClient
+    private let eventKit = EventKitManager()
+    private let notifications = LocalNotificationManager()
+
+    public init(configStore: ServerConfigStore = ServerConfigStore()) {
+        self.configStore = configStore
+        let loaded = configStore.load()
+        self.connectionConfig = loaded
+        self.api = NomiAPIClient(baseURL: loaded.serverURL, accessToken: loaded.accessToken)
+    }
+
+    public func bootstrap() async {
+        isLoadingInitial = true
+        defer { isLoadingInitial = false }
+
+        do {
+            _ = try await api.checkHealth()
+            isConnected = true
+            errorBanner = nil
+
+            async let msgsTask = api.fetchMessages(limit: 80)
+            async let briefingTask = api.fetchTodayBriefing()
+            async let memoriesTask = api.fetchMemories()
+            async let providersTask = api.fetchProviders()
+            async let prefsTask = api.fetchPreferences()
+
+            self.messages = try await msgsTask
+            self.todayBriefing = try await briefingTask
+            self.memories = try await memoriesTask
+            self.providers = try await providersTask
+            self.preferences = try await prefsTask
+
+            await notifications.scheduleDailyBriefingReminder(
+                hour: preferences.briefingHour,
+                minute: preferences.briefingMinute
+            )
+            await syncSystemCalendar(requestPermissionIfNeeded: false)
+        } catch {
+            isConnected = false
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func saveConnection(serverURL: String, accessToken: String) async {
+        let updated = ServerConnectionConfig(serverURL: serverURL, accessToken: accessToken)
+        connectionConfig = updated
+        configStore.save(updated)
+        await api.updateCredentials(baseURL: serverURL, accessToken: accessToken)
+        await bootstrap()
+    }
+
+    // MARK: - Continuous Stream
+
+    public func sendCurrentMessage() async {
+        let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isStreaming else { return }
+
+        composerText = ""
+        isStreaming = true
+        errorBanner = nil
+
+        let optimisticUser = StreamMessage(role: .user, content: trimmed)
+        let placeholderAssistantID = "streaming-\(UUID().uuidString)"
+        let placeholderAssistant = StreamMessage(id: placeholderAssistantID, role: .assistant, content: "")
+
+        messages.append(optimisticUser)
+        messages.append(placeholderAssistant)
+
+        do {
+            let stream = await api.sendMessageStream(content: trimmed)
+            for try await chunk in stream {
+                switch chunk {
+                case let .userMessage(confirmedUser):
+                    if let idx = messages.firstIndex(where: { $0.id == optimisticUser.id }) {
+                        messages[idx] = confirmedUser
+                    }
+                case let .delta(text):
+                    if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
+                        messages[idx].content += text
+                    }
+                case let .memoriesExtracted(newMemories):
+                    for mem in newMemories {
+                        if !memories.contains(where: { $0.id == mem.id }) {
+                            memories.insert(mem, at: 0)
+                        }
+                    }
+                    if !newMemories.isEmpty {
+                        showToast("已记住 \(newMemories.count) 条新偏好/事实")
+                    }
+                case let .done(finalAssistant):
+                    if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
+                        messages[idx] = finalAssistant
+                    }
+                }
+            }
+        } catch {
+            errorBanner = error.localizedDescription
+            if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }),
+               messages[idx].content.isEmpty {
+                messages.remove(at: idx)
+            }
+        }
+
+        isStreaming = false
+    }
+
+    // MARK: - Briefing
+
+    public func generateBriefing() async {
+        isGeneratingBriefing = true
+        defer { isGeneratingBriefing = false }
+        do {
+            let briefing = try await api.generateTodayBriefing(force: true)
+            todayBriefing = briefing
+            showToast("今日简报已更新")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func markCurrentBriefingRead() async {
+        guard let briefing = todayBriefing, !briefing.isRead else { return }
+        if let updated = try? await api.markBriefingRead(id: briefing.id) {
+            todayBriefing = updated
+        }
+    }
+
+    // MARK: - EventKit Calendar & Reminders
+
+    public func syncSystemCalendar(requestPermissionIfNeeded: Bool = true) async {
+        isSyncingCalendar = true
+        defer { isSyncingCalendar = false }
+
+        if requestPermissionIfNeeded {
+            _ = await eventKit.requestAccess()
+        }
+        let fetched = await eventKit.fetchUpcomingEvents(daysAhead: 7)
+        upcomingEvents = fetched
+        guard isConnected else { return }
+        do {
+            try await api.syncCalendarEvents(fetched, replaceMissing: true)
+            if requestPermissionIfNeeded {
+                showToast("已同步 \(fetched.count) 条系统日程与提醒")
+            }
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func executeClientAction(_ action: NomiClientAction) async {
+        do {
+            try await eventKit.executeAction(action)
+            executedActionIDs.insert(action.id)
+            showToast("已写入系统：\(action.title)")
+            await syncSystemCalendar(requestPermissionIfNeeded: false)
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - Memories
+
+    public func reloadMemories() async {
+        do {
+            memories = try await api.fetchMemories(query: memorySearchQuery)
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func addMemory(category: MemoryCategory, content: String, importance: Int = 3) async {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            let created = try await api.createMemory(category: category, content: trimmed, importance: importance)
+            memories.insert(created, at: 0)
+            showToast("已保存记忆")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func deleteMemory(_ item: MemoryItem) async {
+        do {
+            try await api.deleteMemory(id: item.id)
+            memories.removeAll { $0.id == item.id }
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - Settings
+
+    public func saveProvider(_ draft: ModelProviderDraft) async {
+        do {
+            let saved = try await api.saveProvider(draft)
+            providers.removeAll { $0.id == saved.id }
+            if saved.isDefault {
+                for idx in providers.indices {
+                    providers[idx].isDefault = false
+                }
+            }
+            providers.insert(saved, at: 0)
+            showToast("模型配置已保存：\(saved.name)")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func deleteProvider(_ provider: ModelProvider) async {
+        do {
+            try await api.deleteProvider(id: provider.id)
+            providers.removeAll { $0.id == provider.id }
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func savePreferences() async {
+        do {
+            preferences = try await api.updatePreferences(preferences)
+            await notifications.scheduleDailyBriefingReminder(
+                hour: preferences.briefingHour,
+                minute: preferences.briefingMinute
+            )
+            showToast("个人偏好已保存")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    private func showToast(_ text: String) {
+        toastMessage = text
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            if toastMessage == text {
+                toastMessage = nil
+            }
+        }
+    }
+}

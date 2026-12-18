@@ -1,0 +1,26 @@
+services:
+  nomi-server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: nomi-server
+    restart: unless-stopped
+    ports:
+      - "${NOMI_PORT:-8000}:8000"
+    environment:
+      - NOMI_ACCESS_TOKEN=${NOMI_ACCESS_TOKEN:-nomi-dev-token}
+      - NOMI_DATABASE_URL=sqlite+aiosqlite:////app/data/nomi.db
+      - NOMI_TIMEZONE=${NOMI_TIMEZONE:-Asia/Shanghai}
+      - NOMI_BRIEFING_HOUR=${NOMI_BRIEFING_HOUR:-8}
+      - NOMI_BRIEFING_MINUTE=${NOMI_BRIEFING_MINUTE:-0}
+      - NOMI_DEFAULT_PROVIDER_TYPE=${NOMI_DEFAULT_PROVIDER_TYPE:-openai_compatible}
+      - NOMI_DEFAULT_BASE_URL=${NOMI_DEFAULT_BASE_URL:-https://api.openai.com/v1}
+      - NOMI_DEFAULT_API_KEY=${NOMI_DEFAULT_API_KEY:-}
+      - NOMI_DEFAULT_CHAT_MODEL=${NOMI_DEFAULT_CHAT_MODEL:-gpt-4o-mini}
+      - NOMI_DEFAULT_EMBEDDING_MODEL=${NOMI_DEFAULT_EMBEDDING_MODEL:-}
+      - NOMI_PUSH_WEBHOOK_URL=${NOMI_PUSH_WEBHOOK_URL:-}
+    volumes:
+      - nomi_data:/app/data
+
+volumes:
+  nomi_data:

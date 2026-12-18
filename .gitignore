@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+server/data/
+*.db
+*.db-shm
+*.db-wal
+.env
+
+# Swift / Xcode
+.build/
+.swiftpm/
+**/xcuserdata/
+*.xcuserstate
+DerivedData/
+.DS_Store
