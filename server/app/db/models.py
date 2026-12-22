@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
+import secrets
 from uuid import uuid4
-from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.database import Base
@@ -14,10 +15,47 @@ def new_uuid() -> str:
     return str(uuid4())
 
 
+def new_shortcut_token() -> str:
+    return f"nomi_sc_{secrets.token_urlsafe(24)}"
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    email: Mapped[str | None] = mapped_column(String(160), unique=True, nullable=True, index=True)
+    username: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
+    password_hash: Mapped[str] = mapped_column(Text, default="")
+    apple_sub: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(80), default="朋友")
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    shortcut_token: Mapped[str] = mapped_column(
+        String(96), unique=True, index=True, default=new_shortcut_token
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    device_name: Mapped[str] = mapped_column(String(120), default="")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class StreamMessage(Base):
     __tablename__ = "stream_messages"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     role: Mapped[str] = mapped_column(String(24), index=True)  # user, assistant, system, briefing
     content: Mapped[str] = mapped_column(Text, default="")
     metadata_json: Mapped[str] = mapped_column(Text, default="{}")
@@ -30,6 +68,7 @@ class MemoryItem(Base):
     __tablename__ = "memory_items"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     category: Mapped[str] = mapped_column(
         String(32), index=True, default="fact"
     )  # preference, fact, person, project
@@ -46,9 +85,13 @@ class MemoryItem(Base):
 
 class Briefing(Base):
     __tablename__ = "briefings"
+    __table_args__ = (
+        UniqueConstraint("user_id", "briefing_date", name="uq_briefings_user_date"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    briefing_date: Mapped[str] = mapped_column(String(10), unique=True, index=True)  # YYYY-MM-DD
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    briefing_date: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD
     title: Mapped[str] = mapped_column(String(120), default="今日简报")
     summary_markdown: Mapped[str] = mapped_column(Text)
     highlights_json: Mapped[str] = mapped_column(Text, default="[]")
@@ -58,9 +101,13 @@ class Briefing(Base):
 
 class SyncedEvent(Base):
     __tablename__ = "synced_events"
+    __table_args__ = (
+        UniqueConstraint("user_id", "external_id", name="uq_synced_events_user_ext"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    external_id: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    external_id: Mapped[str] = mapped_column(String(128), index=True)
     kind: Mapped[str] = mapped_column(String(24), index=True)  # calendar, reminder
     title: Mapped[str] = mapped_column(String(256))
     notes: Mapped[str] = mapped_column(Text, default="")
@@ -77,6 +124,7 @@ class ModelProvider(Base):
     __tablename__ = "model_providers"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(80))
     provider_type: Mapped[str] = mapped_column(
         String(32), default="openai_compatible"
@@ -94,8 +142,13 @@ class ModelProvider(Base):
 
 class AppSetting(Base):
     __tablename__ = "app_settings"
+    __table_args__ = (
+        UniqueConstraint("user_id", "key", name="uq_app_settings_user_key"),
+    )
 
-    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    key: Mapped[str] = mapped_column(String(80), index=True)
     value_json: Mapped[str] = mapped_column(Text, default="{}")
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
@@ -106,6 +159,7 @@ class EmailAccount(Base):
     __tablename__ = "email_accounts"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(80))
     email_address: Mapped[str] = mapped_column(String(160), index=True)
     imap_host: Mapped[str] = mapped_column(String(160))
@@ -127,6 +181,7 @@ class SyncedEmail(Base):
     __tablename__ = "synced_emails"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     account_id: Mapped[str] = mapped_column(String(36), index=True)
     message_uid: Mapped[str] = mapped_column(String(160), index=True)
     subject: Mapped[str] = mapped_column(String(300), default="")
@@ -141,6 +196,7 @@ class SyncedSMS(Base):
     __tablename__ = "synced_sms"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     sender: Mapped[str] = mapped_column(String(160), default="未知发件人")
     body: Mapped[str] = mapped_column(Text)
     received_at: Mapped[datetime] = mapped_column(
@@ -156,6 +212,7 @@ class LocationSnapshot(Base):
     __tablename__ = "location_snapshots"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     latitude: Mapped[float] = mapped_column(Float)
     longitude: Mapped[float] = mapped_column(Float)
     horizontal_accuracy: Mapped[float | None] = mapped_column(Float, nullable=True)

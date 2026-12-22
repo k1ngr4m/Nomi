@@ -1,7 +1,9 @@
 from collections.abc import AsyncGenerator
 from pathlib import Path
+from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
@@ -57,12 +59,169 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
     return _session_factory
 
 
+async def _sqlite_table_columns(conn: AsyncConnection, table_name: str) -> set[str]:
+    res = await conn.execute(text(f"PRAGMA table_info('{table_name}')"))
+    return {row[1] for row in res.fetchall()}
+
+
+async def _run_sqlite_migrations(conn: AsyncConnection) -> None:
+    """Idempotently migrate pre-multi-user SQLite tables to include user_id and composite constraints."""
+    simple_tables = [
+        "stream_messages",
+        "memory_items",
+        "model_providers",
+        "email_accounts",
+        "synced_emails",
+        "synced_sms",
+        "location_snapshots",
+    ]
+    for tbl in simple_tables:
+        cols = await _sqlite_table_columns(conn, tbl)
+        if cols and "user_id" not in cols:
+            await conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN user_id VARCHAR(36)"))
+            await conn.execute(
+                text(f"CREATE INDEX IF NOT EXISTS ix_{tbl}_user_id ON {tbl} (user_id)")
+            )
+
+    # Rebuild briefings if missing user_id (to replace single-column UNIQUE on briefing_date)
+    briefing_cols = await _sqlite_table_columns(conn, "briefings")
+    if briefing_cols and "user_id" not in briefing_cols:
+        await conn.execute(
+            text(
+                """
+                CREATE TABLE briefings_new (
+                    id VARCHAR(36) NOT NULL PRIMARY KEY,
+                    user_id VARCHAR(36),
+                    briefing_date VARCHAR(10) NOT NULL,
+                    title VARCHAR(120) NOT NULL,
+                    summary_markdown TEXT NOT NULL,
+                    highlights_json TEXT NOT NULL,
+                    is_read BOOLEAN NOT NULL,
+                    generated_at DATETIME NOT NULL,
+                    CONSTRAINT uq_briefings_user_date UNIQUE (user_id, briefing_date)
+                )
+                """
+            )
+        )
+        await conn.execute(
+            text(
+                """
+                INSERT INTO briefings_new (
+                    id, user_id, briefing_date, title, summary_markdown, highlights_json, is_read, generated_at
+                )
+                SELECT id, NULL, briefing_date, title, summary_markdown, highlights_json, is_read, generated_at
+                FROM briefings
+                """
+            )
+        )
+        await conn.execute(text("DROP TABLE briefings"))
+        await conn.execute(text("ALTER TABLE briefings_new RENAME TO briefings"))
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_briefings_user_id ON briefings (user_id)")
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_briefings_briefing_date ON briefings (briefing_date)")
+        )
+
+    # Rebuild synced_events if missing user_id (to replace single-column UNIQUE on external_id)
+    event_cols = await _sqlite_table_columns(conn, "synced_events")
+    if event_cols and "user_id" not in event_cols:
+        await conn.execute(
+            text(
+                """
+                CREATE TABLE synced_events_new (
+                    id VARCHAR(36) NOT NULL PRIMARY KEY,
+                    user_id VARCHAR(36),
+                    external_id VARCHAR(128) NOT NULL,
+                    kind VARCHAR(24) NOT NULL,
+                    title VARCHAR(256) NOT NULL,
+                    notes TEXT NOT NULL,
+                    location VARCHAR(256) NOT NULL,
+                    start_at DATETIME,
+                    end_at DATETIME,
+                    is_all_day BOOLEAN NOT NULL,
+                    is_completed BOOLEAN NOT NULL,
+                    calendar_name VARCHAR(120) NOT NULL,
+                    synced_at DATETIME NOT NULL,
+                    CONSTRAINT uq_synced_events_user_ext UNIQUE (user_id, external_id)
+                )
+                """
+            )
+        )
+        await conn.execute(
+            text(
+                """
+                INSERT INTO synced_events_new (
+                    id, user_id, external_id, kind, title, notes, location,
+                    start_at, end_at, is_all_day, is_completed, calendar_name, synced_at
+                )
+                SELECT id, NULL, external_id, kind, title, notes, location,
+                    start_at, end_at, is_all_day, is_completed, calendar_name, synced_at
+                FROM synced_events
+                """
+            )
+        )
+        await conn.execute(text("DROP TABLE synced_events"))
+        await conn.execute(text("ALTER TABLE synced_events_new RENAME TO synced_events"))
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_synced_events_user_id ON synced_events (user_id)")
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_synced_events_external_id ON synced_events (external_id)")
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_synced_events_kind ON synced_events (kind)")
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_synced_events_start_at ON synced_events (start_at)")
+        )
+
+    # Rebuild app_settings if missing user_id or id
+    setting_cols = await _sqlite_table_columns(conn, "app_settings")
+    if setting_cols and ("user_id" not in setting_cols or "id" not in setting_cols):
+        old_rows_res = await conn.execute(
+            text("SELECT key, value_json, updated_at FROM app_settings")
+        )
+        old_rows = old_rows_res.fetchall()
+        await conn.execute(text("DROP TABLE app_settings"))
+        await conn.execute(
+            text(
+                """
+                CREATE TABLE app_settings (
+                    id VARCHAR(36) NOT NULL PRIMARY KEY,
+                    user_id VARCHAR(36),
+                    key VARCHAR(80) NOT NULL,
+                    value_json TEXT NOT NULL,
+                    updated_at DATETIME NOT NULL,
+                    CONSTRAINT uq_app_settings_user_key UNIQUE (user_id, key)
+                )
+                """
+            )
+        )
+        for row in old_rows:
+            await conn.execute(
+                text(
+                    "INSERT INTO app_settings (id, user_id, key, value_json, updated_at) "
+                    "VALUES (:id, NULL, :key, :val, :upd)"
+                ),
+                {"id": str(uuid4()), "key": row[0], "val": row[1], "upd": row[2]},
+            )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_app_settings_user_id ON app_settings (user_id)")
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_app_settings_key ON app_settings (key)")
+        )
+
+
 async def init_db(database_url: str | None = None) -> None:
     engine = init_engine(database_url)
     # Import models so metadata is populated
     from app.db import models  # noqa: F401
 
     async with engine.begin() as conn:
+        if engine.dialect.name == "sqlite":
+            await _run_sqlite_migrations(conn)
         await conn.run_sync(Base.metadata.create_all)
         if engine.dialect.name == "sqlite":
             # Enable WAL for concurrent reads/writes and create FTS5 table for memory search

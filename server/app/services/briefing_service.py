@@ -50,30 +50,50 @@ def _local_today_str(tz_name: str) -> str:
     return datetime.now(tz).strftime("%Y-%m-%d")
 
 
-async def get_today_briefing(db: AsyncSession) -> BriefingOut | None:
-    prefs = await get_preferences(db)
+async def get_today_briefing(db: AsyncSession, user_id: str) -> BriefingOut | None:
+    prefs = await get_preferences(db, user_id)
     today = _local_today_str(prefs.timezone)
-    res = await db.execute(select(Briefing).where(Briefing.briefing_date == today))
+    res = await db.execute(
+        select(Briefing).where(
+            Briefing.user_id == user_id,
+            Briefing.briefing_date == today,
+        )
+    )
     row = res.scalar_one_or_none()
     if row is not None:
         return briefing_to_out(row)
     # Fallback to latest briefing if none generated today yet
     latest_res = await db.execute(
-        select(Briefing).order_by(Briefing.briefing_date.desc()).limit(1)
+        select(Briefing)
+        .where(Briefing.user_id == user_id)
+        .order_by(Briefing.briefing_date.desc())
+        .limit(1)
     )
     latest = latest_res.scalar_one_or_none()
     return briefing_to_out(latest) if latest else None
 
 
-async def list_briefings(db: AsyncSession, limit: int = 14) -> list[BriefingOut]:
+async def list_briefings(
+    db: AsyncSession, user_id: str, limit: int = 14
+) -> list[BriefingOut]:
     res = await db.execute(
-        select(Briefing).order_by(Briefing.briefing_date.desc()).limit(limit)
+        select(Briefing)
+        .where(Briefing.user_id == user_id)
+        .order_by(Briefing.briefing_date.desc())
+        .limit(limit)
     )
     return [briefing_to_out(b) for b in res.scalars().all()]
 
 
-async def mark_briefing_read(db: AsyncSession, briefing_id: str) -> BriefingOut | None:
-    res = await db.execute(select(Briefing).where(Briefing.id == briefing_id))
+async def mark_briefing_read(
+    db: AsyncSession, user_id: str, briefing_id: str
+) -> BriefingOut | None:
+    res = await db.execute(
+        select(Briefing).where(
+            Briefing.id == briefing_id,
+            Briefing.user_id == user_id,
+        )
+    )
     row = res.scalar_one_or_none()
     if row is None:
         return None
@@ -85,25 +105,34 @@ async def mark_briefing_read(db: AsyncSession, briefing_id: str) -> BriefingOut 
 
 async def generate_today_briefing(
     db: AsyncSession,
+    user_id: str,
     force: bool = True,
     provider_id: str | None = None,
     router: LLMRouter = llm_router,
 ) -> BriefingOut:
-    prefs = await get_preferences(db)
+    prefs = await get_preferences(db, user_id)
     today = _local_today_str(prefs.timezone)
 
-    existing_res = await db.execute(select(Briefing).where(Briefing.briefing_date == today))
+    existing_res = await db.execute(
+        select(Briefing).where(
+            Briefing.user_id == user_id,
+            Briefing.briefing_date == today,
+        )
+    )
     existing = existing_res.scalar_one_or_none()
     if existing is not None and not force:
         return briefing_to_out(existing)
 
-    events = await list_upcoming_events(db, days_ahead=2)
-    recent_emails = await list_recent_emails(db, limit=10)
-    recent_sms = await list_recent_sms(db, limit=10)
-    memories = await list_memories(db, limit=12)
-    latest_location = await get_latest_location(db)
+    events = await list_upcoming_events(db, user_id, days_ahead=2)
+    recent_emails = await list_recent_emails(db, user_id, limit=10)
+    recent_sms = await list_recent_sms(db, user_id, limit=10)
+    memories = await list_memories(db, user_id, limit=12)
+    latest_location = await get_latest_location(db, user_id)
     recent_res = await db.execute(
-        select(StreamMessage).order_by(StreamMessage.created_at.desc()).limit(8)
+        select(StreamMessage)
+        .where(StreamMessage.user_id == user_id)
+        .order_by(StreamMessage.created_at.desc())
+        .limit(8)
     )
     recent_msgs = list(reversed(recent_res.scalars().all()))
     recent_chat_text = "\n".join(
@@ -117,7 +146,7 @@ async def generate_today_briefing(
     sms_text = format_sms_for_prompt(recent_sms, tz_name=prefs.timezone)
     memories_text = format_memories_for_prompt(memories)
     location_text = format_location_for_prompt(latest_location, tz_name=prefs.timezone)
-    provider = await resolve_provider_spec(db, provider_id=provider_id)
+    provider = await resolve_provider_spec(db, user_id, provider_id=provider_id)
 
     title = f"早安，{prefs.user_name}"
     highlights: list[str] = []
@@ -151,7 +180,6 @@ async def generate_today_briefing(
             logger.warning("LLM briefing generation failed, using structured fallback: %s", exc)
 
     if not summary_markdown:
-        # Deterministic offline fallback so briefing works even before configuring an API Key
         if events:
             highlights = [
                 f"{ev.start_at.strftime('%H:%M') + ' ' if ev.start_at else ''}{ev.title}"
@@ -174,6 +202,7 @@ async def generate_today_briefing(
     now = datetime.now(timezone.utc)
     if existing is None:
         existing = Briefing(
+            user_id=user_id,
             briefing_date=today,
             title=title,
             summary_markdown=summary_markdown,

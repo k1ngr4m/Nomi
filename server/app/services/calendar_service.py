@@ -27,7 +27,7 @@ def event_to_out(ev: SyncedEvent) -> SyncedEventOut:
 
 
 async def sync_events(
-    db: AsyncSession, payload: CalendarSyncRequest
+    db: AsyncSession, user_id: str, payload: CalendarSyncRequest
 ) -> CalendarSyncResponse:
     now = datetime.now(timezone.utc)
     incoming_ids: set[str] = set()
@@ -35,11 +35,15 @@ async def sync_events(
     for ev_in in payload.events:
         incoming_ids.add(ev_in.external_id)
         res = await db.execute(
-            select(SyncedEvent).where(SyncedEvent.external_id == ev_in.external_id)
+            select(SyncedEvent).where(
+                SyncedEvent.user_id == user_id,
+                SyncedEvent.external_id == ev_in.external_id,
+            )
         )
         existing = res.scalar_one_or_none()
         if existing is None:
             existing = SyncedEvent(
+                user_id=user_id,
                 external_id=ev_in.external_id,
                 kind=ev_in.kind,
                 title=ev_in.title,
@@ -68,27 +72,36 @@ async def sync_events(
     if payload.replace_missing:
         if incoming_ids:
             await db.execute(
-                delete(SyncedEvent).where(SyncedEvent.external_id.not_in(incoming_ids))
+                delete(SyncedEvent).where(
+                    SyncedEvent.user_id == user_id,
+                    SyncedEvent.external_id.not_in(incoming_ids),
+                )
             )
         else:
-            await db.execute(delete(SyncedEvent))
+            await db.execute(
+                delete(SyncedEvent).where(SyncedEvent.user_id == user_id)
+            )
 
     await db.commit()
 
-    total_res = await db.execute(select(SyncedEvent))
+    total_res = await db.execute(
+        select(SyncedEvent).where(SyncedEvent.user_id == user_id)
+    )
     total_active = len(total_res.scalars().all())
     return CalendarSyncResponse(synced_count=len(payload.events), total_active=total_active)
 
 
 async def list_upcoming_events(
-    db: AsyncSession, days_ahead: int = 7
+    db: AsyncSession, user_id: str, days_ahead: int = 7
 ) -> list[SyncedEventOut]:
     now = datetime.now(timezone.utc)
     window_start = now - timedelta(hours=12)
     window_end = now + timedelta(days=days_ahead)
 
     res = await db.execute(
-        select(SyncedEvent).order_by(SyncedEvent.start_at.asc().nulls_last(), SyncedEvent.title.asc())
+        select(SyncedEvent)
+        .where(SyncedEvent.user_id == user_id)
+        .order_by(SyncedEvent.start_at.asc().nulls_last(), SyncedEvent.title.asc())
     )
     items: list[SyncedEventOut] = []
     for ev in res.scalars().all():

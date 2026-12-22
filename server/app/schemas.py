@@ -252,3 +252,52 @@ class LocationSnapshotOut(BaseModel):
     source: str
     recorded_at: datetime
     created_at: datetime
+
+
+class UserOut(BaseModel):
+    id: str
+    email: str | None = None
+    username: str | None = None
+    display_name: str
+    is_admin: bool
+    has_password: bool
+    has_apple_linked: bool
+    shortcut_token: str
+    created_at: datetime
+
+
+class AuthResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_at: datetime
+    user: UserOut
+
+
+class RegisterRequest(BaseModel):
+    email: str | None = Field(default=None, max_length=160)
+    username: str | None = Field(default=None, max_length=64)
+    password: str = Field(..., min_length=6, max_length=128)
+    display_name: str = Field(default="", max_length=80)
+    device_name: str = Field(default="", max_length=120)
+
+
+class LoginRequest(BaseModel):
+    identifier: str = Field(..., min_length=1, max_length=160)
+    password: str = Field(..., min_length=1, max_length=128)
+    device_name: str = Field(default="", max_length=120)
+
+
+class AppleAuthRequest(BaseModel):
+    identity_token: str = Field(..., min_length=10)
+    full_name: str = Field(default="", max_length=80)
+    email: str | None = Field(default=None, max_length=160)
+    device_name: str = Field(default="", max_length=120)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(default="", max_length=128)
+    new_password: str = Field(..., min_length=6, max_length=128)
+
+
+class ShortcutTokenResponse(BaseModel):
+    shortcut_token: str

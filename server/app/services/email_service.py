@@ -234,22 +234,35 @@ def _fetch_recent_imap_sync(
     return items
 
 
-async def list_email_accounts(db: AsyncSession) -> list[EmailAccountOut]:
-    res = await db.execute(select(EmailAccount).order_by(EmailAccount.created_at.asc()))
+async def list_email_accounts(db: AsyncSession, user_id: str) -> list[EmailAccountOut]:
+    res = await db.execute(
+        select(EmailAccount)
+        .where(EmailAccount.user_id == user_id)
+        .order_by(EmailAccount.created_at.asc())
+    )
     return [account_to_out(a) for a in res.scalars().all()]
 
 
 async def upsert_email_account(
-    db: AsyncSession, payload: EmailAccountIn, account_id: str | None = None
+    db: AsyncSession,
+    user_id: str,
+    payload: EmailAccountIn,
+    account_id: str | None = None,
 ) -> EmailAccountOut:
     account: EmailAccount | None = None
     if account_id:
-        res = await db.execute(select(EmailAccount).where(EmailAccount.id == account_id))
+        res = await db.execute(
+            select(EmailAccount).where(
+                EmailAccount.id == account_id,
+                EmailAccount.user_id == user_id,
+            )
+        )
         account = res.scalar_one_or_none()
 
     username = payload.username.strip() or payload.email_address.strip()
     if account is None:
         account = EmailAccount(
+            user_id=user_id,
             name=payload.name.strip(),
             email_address=payload.email_address.strip(),
             imap_host=payload.imap_host.strip(),
@@ -278,19 +291,36 @@ async def upsert_email_account(
     return account_to_out(account)
 
 
-async def delete_email_account(db: AsyncSession, account_id: str) -> bool:
-    res = await db.execute(select(EmailAccount).where(EmailAccount.id == account_id))
+async def delete_email_account(db: AsyncSession, user_id: str, account_id: str) -> bool:
+    res = await db.execute(
+        select(EmailAccount).where(
+            EmailAccount.id == account_id,
+            EmailAccount.user_id == user_id,
+        )
+    )
     account = res.scalar_one_or_none()
     if account is None:
         return False
-    await db.execute(delete(SyncedEmail).where(SyncedEmail.account_id == account_id))
+    await db.execute(
+        delete(SyncedEmail).where(
+            SyncedEmail.account_id == account_id,
+            SyncedEmail.user_id == user_id,
+        )
+    )
     await db.delete(account)
     await db.commit()
     return True
 
 
-async def test_email_account(db: AsyncSession, account_id: str) -> EmailTestResponse | None:
-    res = await db.execute(select(EmailAccount).where(EmailAccount.id == account_id))
+async def test_email_account(
+    db: AsyncSession, user_id: str, account_id: str
+) -> EmailTestResponse | None:
+    res = await db.execute(
+        select(EmailAccount).where(
+            EmailAccount.id == account_id,
+            EmailAccount.user_id == user_id,
+        )
+    )
     acc = res.scalar_one_or_none()
     if acc is None:
         return None
@@ -308,11 +338,18 @@ async def test_email_account(db: AsyncSession, account_id: str) -> EmailTestResp
 
 
 async def sync_email_accounts(
-    db: AsyncSession, account_id: str | None = None, limit_per_account: int = 20
+    db: AsyncSession,
+    user_id: str | None = None,
+    account_id: str | None = None,
+    limit_per_account: int = 20,
 ) -> EmailSyncResponse:
-    stmt = select(EmailAccount).where(EmailAccount.is_enabled.is_(True))
+    stmt = select(EmailAccount)
+    if user_id is not None:
+        stmt = stmt.where(EmailAccount.user_id == user_id)
     if account_id:
-        stmt = select(EmailAccount).where(EmailAccount.id == account_id)
+        stmt = stmt.where(EmailAccount.id == account_id)
+    else:
+        stmt = stmt.where(EmailAccount.is_enabled.is_(True))
     res = await db.execute(stmt)
     accounts = list(res.scalars().all())
 
@@ -348,6 +385,7 @@ async def sync_email_accounts(
                 if existing is None:
                     db.add(
                         SyncedEmail(
+                            user_id=acc.user_id,
                             account_id=acc.id,
                             message_uid=item["message_uid"],
                             subject=item["subject"],
@@ -359,6 +397,7 @@ async def sync_email_accounts(
                         )
                     )
                 else:
+                    existing.user_id = acc.user_id
                     existing.subject = item["subject"]
                     existing.sender = item["sender"]
                     existing.received_at = item["received_at"]
@@ -383,9 +422,9 @@ async def sync_email_accounts(
 
 
 async def list_recent_emails(
-    db: AsyncSession, limit: int = 20, unread_only: bool = False
+    db: AsyncSession, user_id: str, limit: int = 20, unread_only: bool = False
 ) -> list[SyncedEmailOut]:
-    stmt = select(SyncedEmail)
+    stmt = select(SyncedEmail).where(SyncedEmail.user_id == user_id)
     if unread_only:
         stmt = stmt.where(SyncedEmail.is_unread.is_(True))
     stmt = stmt.order_by(

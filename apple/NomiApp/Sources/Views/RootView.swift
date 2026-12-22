@@ -8,11 +8,17 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            #if os(macOS)
-            macOSLayout
-            #else
-            iOSLayout
-            #endif
+            if state.isCheckingAuth && !state.isAuthenticated {
+                launchingView
+            } else if !state.isAuthenticated {
+                AuthView(state: state)
+            } else {
+                #if os(macOS)
+                macOSLayout
+                #else
+                iOSLayout
+                #endif
+            }
         }
         .sheet(isPresented: $showMemories) {
             MemoryDrawerView(state: state)
@@ -22,6 +28,19 @@ struct RootView: View {
         }
         .task {
             await state.bootstrap()
+        }
+    }
+
+    private var launchingView: some View {
+        ZStack {
+            NomiTheme.canvas.ignoresSafeArea()
+            VStack(spacing: 14) {
+                ProgressView()
+                    .tint(NomiTheme.accent)
+                Text("正在连接 Nomi...")
+                    .font(.subheadline)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+            }
         }
     }
 
@@ -61,9 +80,16 @@ struct RootView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
-                        Text("Nomi")
-                            .font(.system(.title3, design: .serif, weight: .semibold))
-                            .foregroundStyle(NomiTheme.inkPrimary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Nomi")
+                                .font(.system(.title3, design: .serif, weight: .semibold))
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                            if let user = state.currentUser {
+                                Text(user.displayName)
+                                    .font(.caption2)
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                            }
+                        }
                         Spacer()
                         Circle()
                             .fill(state.isConnected ? Color.green : Color.orange)

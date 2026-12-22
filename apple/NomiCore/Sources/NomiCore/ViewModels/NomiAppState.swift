@@ -1,11 +1,19 @@
 import Foundation
 import Observation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 @Observable
 @MainActor
 public final class NomiAppState {
-    // Connection & Status
-    public var connectionConfig: ServerConnectionConfig
+    // Authentication & Connection Status
+    public var currentUser: NomiUser?
+    public var isAuthenticated: Bool { currentUser != nil }
+    public var isCheckingAuth: Bool = true
+    public var isAuthenticating: Bool = false
+    public var authError: String?
+
     public var isConnected: Bool = false
     public var isLoadingInitial: Bool = false
     public var errorBanner: String?
@@ -45,20 +53,57 @@ public final class NomiAppState {
     public var isSyncingLocation: Bool = false
     public var locationAuthState: LocationAuthorizationState = .notDetermined
 
-    private let configStore: ServerConfigStore
+    private let sessionStore: AuthSessionStore
     private let api: NomiAPIClient
     private let eventKit = EventKitManager()
     private let locationManager = LocationManager()
     private let notifications = LocalNotificationManager()
 
-    public init(configStore: ServerConfigStore = ServerConfigStore()) {
-        self.configStore = configStore
-        let loaded = configStore.load()
-        self.connectionConfig = loaded
-        self.api = NomiAPIClient(baseURL: loaded.serverURL, accessToken: loaded.accessToken)
+    public init(
+        sessionStore: AuthSessionStore = AuthSessionStore(),
+        serverURL: String = NomiServerDefaults.serverURL
+    ) {
+        self.sessionStore = sessionStore
+        let token = sessionStore.loadToken() ?? ""
+        self.currentUser = token.isEmpty ? nil : sessionStore.loadCachedUser()
+        self.api = NomiAPIClient(baseURL: serverURL, accessToken: token)
+    }
+
+    private var currentDeviceName: String {
+        #if canImport(UIKit)
+        return UIDevice.current.name
+        #else
+        return Host.current().localizedName ?? "Mac"
+        #endif
     }
 
     public func bootstrap() async {
+        isCheckingAuth = true
+        defer { isCheckingAuth = false }
+
+        guard let token = sessionStore.loadToken(), !token.isEmpty else {
+            currentUser = nil
+            isConnected = false
+            return
+        }
+
+        await api.updateCredentials(baseURL: NomiServerDefaults.serverURL, accessToken: token)
+
+        do {
+            let user = try await api.fetchCurrentUser()
+            currentUser = user
+            sessionStore.saveCachedUser(user)
+            await loadAuthenticatedWorkspace()
+        } catch NomiAPIError.unauthorized {
+            await clearLocalSession()
+            authError = "登录状态已过期，请重新登录。"
+        } catch {
+            isConnected = false
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    private func loadAuthenticatedWorkspace() async {
         isLoadingInitial = true
         defer { isLoadingInitial = false }
 
@@ -93,18 +138,142 @@ public final class NomiAppState {
                 minute: preferences.briefingMinute
             )
             await syncSystemCalendar(requestPermissionIfNeeded: true)
+        } catch NomiAPIError.unauthorized {
+            await clearLocalSession()
+            authError = "登录状态已过期，请重新登录。"
         } catch {
             isConnected = false
             errorBanner = error.localizedDescription
         }
     }
 
-    public func saveConnection(serverURL: String, accessToken: String) async {
-        let updated = ServerConnectionConfig(serverURL: serverURL, accessToken: accessToken)
-        connectionConfig = updated
-        configStore.save(updated)
-        await api.updateCredentials(baseURL: serverURL, accessToken: accessToken)
-        await bootstrap()
+    // MARK: - Authentication
+
+    public func register(
+        email: String?,
+        username: String?,
+        password: String,
+        displayName: String = ""
+    ) async {
+        isAuthenticating = true
+        authError = nil
+        defer { isAuthenticating = false }
+
+        do {
+            let resp = try await api.register(
+                email: email?.trimmingCharacters(in: .whitespacesAndNewlines),
+                username: username?.trimmingCharacters(in: .whitespacesAndNewlines),
+                password: password,
+                displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+                deviceName: currentDeviceName
+            )
+            await applyAuthSuccess(resp)
+        } catch {
+            authError = error.localizedDescription
+        }
+    }
+
+    public func login(identifier: String, password: String) async {
+        isAuthenticating = true
+        authError = nil
+        defer { isAuthenticating = false }
+
+        do {
+            let resp = try await api.login(
+                identifier: identifier.trimmingCharacters(in: .whitespacesAndNewlines),
+                password: password,
+                deviceName: currentDeviceName
+            )
+            await applyAuthSuccess(resp)
+        } catch {
+            authError = error.localizedDescription
+        }
+    }
+
+    public func loginWithApple(
+        identityToken: String,
+        fullName: String = "",
+        email: String? = nil
+    ) async {
+        isAuthenticating = true
+        authError = nil
+        defer { isAuthenticating = false }
+
+        do {
+            let resp = try await api.loginWithApple(
+                identityToken: identityToken,
+                fullName: fullName.trimmingCharacters(in: .whitespacesAndNewlines),
+                email: email?.trimmingCharacters(in: .whitespacesAndNewlines),
+                deviceName: currentDeviceName
+            )
+            await applyAuthSuccess(resp)
+        } catch {
+            authError = error.localizedDescription
+        }
+    }
+
+    public func logout() async {
+        try? await api.logout()
+        await clearLocalSession()
+    }
+
+    public func changePassword(currentPassword: String, newPassword: String) async -> String? {
+        do {
+            let updated = try await api.changePassword(
+                currentPassword: currentPassword,
+                newPassword: newPassword
+            )
+            currentUser = updated
+            sessionStore.saveCachedUser(updated)
+            showToast(updated.hasPassword ? "密码已更新" : "密码已设置")
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    public func rotateShortcutToken() async {
+        do {
+            let newToken = try await api.rotateShortcutToken()
+            if var user = currentUser {
+                user.shortcutToken = newToken
+                currentUser = user
+                sessionStore.saveCachedUser(user)
+            }
+            showToast("已重置个人快捷指令 Token")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    private func applyAuthSuccess(_ resp: AuthResponse) async {
+        sessionStore.saveToken(resp.accessToken)
+        sessionStore.saveCachedUser(resp.user)
+        await api.updateCredentials(baseURL: NomiServerDefaults.serverURL, accessToken: resp.accessToken)
+        currentUser = resp.user
+        authError = nil
+        await loadAuthenticatedWorkspace()
+    }
+
+    private func clearLocalSession() async {
+        sessionStore.clearAll()
+        await api.updateCredentials(baseURL: NomiServerDefaults.serverURL, accessToken: "")
+        currentUser = nil
+        isConnected = false
+        errorBanner = nil
+        messages = []
+        composerText = ""
+        isStreaming = false
+        executedActionIDs = []
+        todayBriefing = nil
+        upcomingEvents = []
+        memories = []
+        providers = []
+        preferences = UserPreferences()
+        emailAccounts = []
+        recentEmails = []
+        recentSMS = []
+        locationHistory = []
     }
 
     // MARK: - Continuous Stream
@@ -413,13 +582,12 @@ public final class NomiAppState {
     // MARK: - SMS (iOS Shortcuts)
 
     public var smsWebhookURL: String {
-        let base = connectionConfig.serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalized = base.hasSuffix("/") ? String(base.dropLast()) : base
-        let token = connectionConfig.accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = NomiServerDefaults.serverURL
+        let token = currentUser?.shortcutToken.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if token.isEmpty {
-            return "\(normalized)/api/sms/ingest"
+            return "\(base)/api/sms/ingest"
         }
-        return "\(normalized)/api/sms/ingest?token=\(token)"
+        return "\(base)/api/sms/ingest?token=\(token)"
     }
 
     public func reloadSMS() async {

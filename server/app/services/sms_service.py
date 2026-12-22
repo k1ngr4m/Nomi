@@ -21,7 +21,9 @@ def sms_to_out(item: SyncedSMS) -> SyncedSMSOut:
     )
 
 
-async def ingest_sms(db: AsyncSession, payload: SMSIngestRequest) -> SyncedSMSOut:
+async def ingest_sms(
+    db: AsyncSession, user_id: str, payload: SMSIngestRequest
+) -> SyncedSMSOut:
     now = datetime.now(timezone.utc)
     sender = payload.sender.strip() or "未知发件人"
     body = payload.body.strip()
@@ -29,11 +31,12 @@ async def ingest_sms(db: AsyncSession, payload: SMSIngestRequest) -> SyncedSMSOu
     if received_at.tzinfo is None:
         received_at = received_at.replace(tzinfo=timezone.utc)
 
-    # Deduplicate identical sender + body within last 5 minutes
+    # Deduplicate identical sender + body within last 5 minutes for the same user
     cutoff = now - timedelta(minutes=5)
     dup_res = await db.execute(
         select(SyncedSMS)
         .where(
+            SyncedSMS.user_id == user_id,
             SyncedSMS.sender == sender,
             SyncedSMS.body == body,
             SyncedSMS.created_at >= cutoff,
@@ -46,6 +49,7 @@ async def ingest_sms(db: AsyncSession, payload: SMSIngestRequest) -> SyncedSMSOu
         return sms_to_out(existing)
 
     item = SyncedSMS(
+        user_id=user_id,
         sender=sender[:160],
         body=body,
         received_at=received_at,
@@ -58,15 +62,25 @@ async def ingest_sms(db: AsyncSession, payload: SMSIngestRequest) -> SyncedSMSOu
     return sms_to_out(item)
 
 
-async def list_recent_sms(db: AsyncSession, limit: int = 30) -> list[SyncedSMSOut]:
+async def list_recent_sms(
+    db: AsyncSession, user_id: str, limit: int = 30
+) -> list[SyncedSMSOut]:
     res = await db.execute(
-        select(SyncedSMS).order_by(SyncedSMS.received_at.desc()).limit(limit)
+        select(SyncedSMS)
+        .where(SyncedSMS.user_id == user_id)
+        .order_by(SyncedSMS.received_at.desc())
+        .limit(limit)
     )
     return [sms_to_out(m) for m in res.scalars().all()]
 
 
-async def delete_sms(db: AsyncSession, sms_id: str) -> bool:
-    res = await db.execute(select(SyncedSMS).where(SyncedSMS.id == sms_id))
+async def delete_sms(db: AsyncSession, user_id: str, sms_id: str) -> bool:
+    res = await db.execute(
+        select(SyncedSMS).where(
+            SyncedSMS.id == sms_id,
+            SyncedSMS.user_id == user_id,
+        )
+    )
     item = res.scalar_one_or_none()
     if item is None:
         return False

@@ -24,6 +24,9 @@ struct SyncSMSToNomiIntent: AppIntent {
         }
 
         let config = ServerConfigStore().load()
+        guard !config.accessToken.isEmpty else {
+            return .result(dialog: "请先打开 Nomi App 登录你的账号，然后再同步短信。")
+        }
         let client = NomiAPIClient(baseURL: config.serverURL, accessToken: config.accessToken)
         let saved = try await client.ingestSMS(
             sender: sender.trimmingCharacters(in: .whitespacesAndNewlines),

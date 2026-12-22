@@ -11,9 +11,9 @@ public enum NomiAPIError: LocalizedError, Sendable {
         case .invalidURL:
             return "服务器地址格式无效，请检查设置。"
         case .unauthorized:
-            return "Access Token 验证失败，请检查设置中的连接凭证。"
-        case let .serverError(code, msg):
-            return "服务器返回错误 (\(code))：\(msg)"
+            return "登录已失效或凭据无效，请重新登录。"
+        case let .serverError(_, msg):
+            return msg
         case let .decodingError(msg):
             return "数据解析失败：\(msg)"
         }
@@ -33,8 +33,8 @@ public actor NomiAPIClient {
     private let session: URLSession
 
     public init(
-        baseURL: String = "http://127.0.0.1:8000",
-        accessToken: String = "nomi-dev-token",
+        baseURL: String = NomiServerDefaults.serverURL,
+        accessToken: String = "",
         session: URLSession = .shared
     ) {
         self.baseURL = baseURL
@@ -65,16 +65,35 @@ public actor NomiAPIClient {
         return request
     }
 
+    private static func extractServerErrorMessage(data: Data, statusCode: Int) -> String {
+        struct ErrorDetail: Decodable {
+            let detail: String
+        }
+        if let parsed = try? JSONDecoder().decode(ErrorDetail.self, from: data),
+           !parsed.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return parsed.detail
+        }
+        if let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            return raw
+        }
+        return HTTPURLResponse.localizedString(forStatusCode: statusCode)
+    }
+
     private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
         }
         if http.statusCode == 401 {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: 401)
+            if request.url?.path.hasPrefix("/api/auth/") == true {
+                throw NomiAPIError.serverError(statusCode: 401, message: msg)
+            }
             throw NomiAPIError.unauthorized
         }
         guard (200...299).contains(http.statusCode) else {
-            let msg = String(data: data, encoding: .utf8) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
             throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
         }
         do {
@@ -82,6 +101,118 @@ public actor NomiAPIClient {
         } catch {
             throw NomiAPIError.decodingError(error.localizedDescription)
         }
+    }
+
+    // MARK: - Auth
+
+    public func register(
+        email: String?,
+        username: String?,
+        password: String,
+        displayName: String = "",
+        deviceName: String = ""
+    ) async throws -> AuthResponse {
+        struct Body: Encodable {
+            let email: String?
+            let username: String?
+            let password: String
+            let display_name: String
+            let device_name: String
+        }
+        let body = Body(
+            email: email?.isEmpty == true ? nil : email,
+            username: username?.isEmpty == true ? nil : username,
+            password: password,
+            display_name: displayName,
+            device_name: deviceName
+        )
+        let data = try NomiJSON.makeEncoder().encode(body)
+        let req = try makeRequest(path: "/api/auth/register", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func login(
+        identifier: String,
+        password: String,
+        deviceName: String = ""
+    ) async throws -> AuthResponse {
+        struct Body: Encodable {
+            let identifier: String
+            let password: String
+            let device_name: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(
+            Body(identifier: identifier, password: password, device_name: deviceName)
+        )
+        let req = try makeRequest(path: "/api/auth/login", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func loginWithApple(
+        identityToken: String,
+        fullName: String = "",
+        email: String? = nil,
+        deviceName: String = ""
+    ) async throws -> AuthResponse {
+        struct Body: Encodable {
+            let identity_token: String
+            let full_name: String
+            let email: String?
+            let device_name: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(
+            Body(
+                identity_token: identityToken,
+                full_name: fullName,
+                email: email?.isEmpty == true ? nil : email,
+                device_name: deviceName
+            )
+        )
+        let req = try makeRequest(path: "/api/auth/apple", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func fetchCurrentUser() async throws -> NomiUser {
+        let req = try makeRequest(path: "/api/auth/me")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 {
+            throw NomiAPIError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+        return try NomiJSON.makeDecoder().decode(NomiUser.self, from: data)
+    }
+
+    public func logout() async throws {
+        let req = try makeRequest(path: "/api/auth/logout", method: "POST")
+        let (_, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode) || http.statusCode == 401 else {
+            throw NomiAPIError.serverError(statusCode: 500, message: "退出登录失败")
+        }
+    }
+
+    public func changePassword(currentPassword: String, newPassword: String) async throws -> NomiUser {
+        struct Body: Encodable {
+            let current_password: String
+            let new_password: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(
+            Body(current_password: currentPassword, new_password: newPassword)
+        )
+        let req = try makeRequest(path: "/api/auth/change-password", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func rotateShortcutToken() async throws -> String {
+        let req = try makeRequest(path: "/api/auth/shortcut-token/rotate", method: "POST")
+        let resp: ShortcutTokenResponse = try await send(req)
+        return resp.shortcutToken
     }
 
     // MARK: - Health

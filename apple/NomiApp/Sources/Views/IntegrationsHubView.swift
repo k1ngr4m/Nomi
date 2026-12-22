@@ -837,6 +837,13 @@ private struct SMSIntegrationFlowSheet: View {
                             .font(.caption)
                             .foregroundStyle(copiedURL ? Color.green : NomiTheme.accent)
                     }
+
+                    Button(role: .destructive) {
+                        Task { await state.rotateShortcutToken() }
+                    } label: {
+                        Label("重置我的专属快捷指令 Token", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption)
+                    }
                 }
                 .font(.caption)
             }

@@ -59,14 +59,16 @@ async def _sync_fts_insert(db: AsyncSession, item: MemoryItem) -> None:
 
 async def create_memory(
     db: AsyncSession,
+    user_id: str,
     payload: MemoryCreateRequest,
     source_message_id: str | None = None,
     provider: ProviderSpec | None = None,
     router: LLMRouter = llm_router,
 ) -> MemoryItemOut:
-    # Avoid exact duplicates
+    # Avoid exact duplicates within the same user
     existing_res = await db.execute(
         select(MemoryItem).where(
+            MemoryItem.user_id == user_id,
             MemoryItem.is_active.is_(True),
             MemoryItem.content == payload.content.strip(),
         )
@@ -81,6 +83,7 @@ async def create_memory(
 
     embedding = await router.embed_text(provider, payload.content)
     item = MemoryItem(
+        user_id=user_id,
         category=payload.category,
         content=payload.content.strip(),
         importance=payload.importance,
@@ -98,14 +101,18 @@ async def create_memory(
 
 async def list_memories(
     db: AsyncSession,
+    user_id: str,
     category: str | None = None,
     query: str | None = None,
     limit: int = 50,
 ) -> list[MemoryItemOut]:
     if query and query.strip():
-        return await search_memories(db, query=query.strip(), limit=limit)
+        return await search_memories(db, user_id=user_id, query=query.strip(), limit=limit)
 
-    stmt = select(MemoryItem).where(MemoryItem.is_active.is_(True))
+    stmt = select(MemoryItem).where(
+        MemoryItem.user_id == user_id,
+        MemoryItem.is_active.is_(True),
+    )
     if category and category in VALID_CATEGORIES:
         stmt = stmt.where(MemoryItem.category == category)
     stmt = stmt.order_by(MemoryItem.importance.desc(), MemoryItem.updated_at.desc()).limit(limit)
@@ -114,10 +121,14 @@ async def list_memories(
 
 
 async def update_memory(
-    db: AsyncSession, memory_id: str, patch: MemoryUpdateRequest
+    db: AsyncSession, user_id: str, memory_id: str, patch: MemoryUpdateRequest
 ) -> MemoryItemOut | None:
     res = await db.execute(
-        select(MemoryItem).where(MemoryItem.id == memory_id, MemoryItem.is_active.is_(True))
+        select(MemoryItem).where(
+            MemoryItem.id == memory_id,
+            MemoryItem.user_id == user_id,
+            MemoryItem.is_active.is_(True),
+        )
     )
     item = res.scalar_one_or_none()
     if item is None:
@@ -135,8 +146,13 @@ async def update_memory(
     return memory_to_out(item)
 
 
-async def delete_memory(db: AsyncSession, memory_id: str) -> bool:
-    res = await db.execute(select(MemoryItem).where(MemoryItem.id == memory_id))
+async def delete_memory(db: AsyncSession, user_id: str, memory_id: str) -> bool:
+    res = await db.execute(
+        select(MemoryItem).where(
+            MemoryItem.id == memory_id,
+            MemoryItem.user_id == user_id,
+        )
+    )
     item = res.scalar_one_or_none()
     if item is None:
         return False
@@ -148,12 +164,18 @@ async def delete_memory(db: AsyncSession, memory_id: str) -> bool:
 
 async def search_memories(
     db: AsyncSession,
+    user_id: str,
     query: str,
     limit: int = 8,
     provider: ProviderSpec | None = None,
     router: LLMRouter = llm_router,
 ) -> list[MemoryItemOut]:
-    res = await db.execute(select(MemoryItem).where(MemoryItem.is_active.is_(True)))
+    res = await db.execute(
+        select(MemoryItem).where(
+            MemoryItem.user_id == user_id,
+            MemoryItem.is_active.is_(True),
+        )
+    )
     all_items = list(res.scalars().all())
     if not all_items:
         return []
@@ -216,6 +238,7 @@ def format_memories_for_prompt(memories: list[MemoryItemOut]) -> str:
 
 async def extract_memories_from_turn(
     db: AsyncSession,
+    user_id: str,
     user_text: str,
     assistant_text: str,
     source_message_id: str,
@@ -258,7 +281,8 @@ async def extract_memories_from_turn(
         importance = max(1, min(5, importance))
         mem = await create_memory(
             db,
-            MemoryCreateRequest(category=cat, content=content, importance=importance),  # type: ignore[arg-type]
+            user_id=user_id,
+            payload=MemoryCreateRequest(category=cat, content=content, importance=importance),  # type: ignore[arg-type]
             source_message_id=source_message_id,
             provider=provider,
             router=router,

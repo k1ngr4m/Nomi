@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     push_webhook_url: str = ""
     enable_scheduler: bool = True
 
+    apple_bundle_id: str = "com.kingram.nomi.assistant"
+    session_ttl_days: int = 180
+
 
 @lru_cache
 def get_settings() -> Settings:

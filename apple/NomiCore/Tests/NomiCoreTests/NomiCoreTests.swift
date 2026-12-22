@@ -130,4 +130,32 @@ struct NomiCoreTests {
         #expect(NomiAppState.messageNeedsLocation("我现在去机场怎么走") == true)
         #expect(NomiAppState.messageNeedsLocation("帮我润色一下这段周报") == false)
     }
+
+    @Test("NomiJSON decodes AuthResponse and NomiUser payload")
+    func testAuthResponseDecoding() throws {
+        let json = """
+        {
+          "access_token": "nomi_sess_abc123",
+          "token_type": "bearer",
+          "expires_at": "2027-06-20T00:00:00Z",
+          "user": {
+            "id": "user-1",
+            "email": "alice@example.com",
+            "username": "alice",
+            "display_name": "Alice",
+            "is_admin": true,
+            "has_password": true,
+            "has_apple_linked": false,
+            "shortcut_token": "nomi_sc_xyz789",
+            "created_at": "2026-12-22T05:00:00Z"
+          }
+        }
+        """
+        let data = try #require(json.data(using: .utf8))
+        let auth = try NomiJSON.makeDecoder().decode(AuthResponse.self, from: data)
+        #expect(auth.accessToken == "nomi_sess_abc123")
+        #expect(auth.user.accountLabel == "alice@example.com")
+        #expect(auth.user.shortcutToken == "nomi_sc_xyz789")
+        #expect(auth.user.isAdmin == true)
+    }
 }

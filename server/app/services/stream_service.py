@@ -47,11 +47,19 @@ def message_to_out(msg: StreamMessage) -> StreamMessageOut:
 
 
 async def list_stream_messages(
-    db: AsyncSession, limit: int = 50, before_id: str | None = None
+    db: AsyncSession,
+    user_id: str,
+    limit: int = 50,
+    before_id: str | None = None,
 ) -> list[StreamMessageOut]:
-    stmt = select(StreamMessage)
+    stmt = select(StreamMessage).where(StreamMessage.user_id == user_id)
     if before_id:
-        ref_res = await db.execute(select(StreamMessage).where(StreamMessage.id == before_id))
+        ref_res = await db.execute(
+            select(StreamMessage).where(
+                StreamMessage.id == before_id,
+                StreamMessage.user_id == user_id,
+            )
+        )
         ref_msg = ref_res.scalar_one_or_none()
         if ref_msg is not None:
             stmt = stmt.where(StreamMessage.created_at < ref_msg.created_at)
@@ -86,13 +94,19 @@ def _sse_event(event_type: str, data: dict) -> str:
 
 async def stream_user_turn(
     db: AsyncSession,
+    user_id: str,
     content: str,
     provider_id: str | None = None,
     client_timezone: str | None = None,
     router: LLMRouter = llm_router,
 ) -> AsyncGenerator[str, None]:
     # 1. Persist user message
-    user_msg = StreamMessage(role="user", content=content.strip(), metadata_json="{}")
+    user_msg = StreamMessage(
+        user_id=user_id,
+        role="user",
+        content=content.strip(),
+        metadata_json="{}",
+    )
     db.add(user_msg)
     await db.commit()
     await db.refresh(user_msg)
@@ -100,20 +114,22 @@ async def stream_user_turn(
     yield _sse_event("user_message", message_to_out(user_msg).model_dump(mode="json"))
 
     # 2. Assemble context (preferences, memories, schedule, today's briefing, recent stream)
-    prefs = await get_preferences(db)
+    prefs = await get_preferences(db, user_id)
     tz_name = client_timezone or prefs.timezone
     try:
         now_local = datetime.now(ZoneInfo(tz_name))
     except Exception:
         now_local = datetime.now(timezone.utc)
 
-    provider = await resolve_provider_spec(db, provider_id=provider_id)
-    relevant_memories = await search_memories(db, query=content, limit=8, provider=provider, router=router)
-    upcoming_events = await list_upcoming_events(db, days_ahead=7)
-    recent_emails = await list_recent_emails(db, limit=12)
-    recent_sms = await list_recent_sms(db, limit=12)
-    today_briefing = await get_today_briefing(db)
-    latest_location = await get_latest_location(db)
+    provider = await resolve_provider_spec(db, user_id, provider_id=provider_id)
+    relevant_memories = await search_memories(
+        db, user_id=user_id, query=content, limit=8, provider=provider, router=router
+    )
+    upcoming_events = await list_upcoming_events(db, user_id, days_ahead=7)
+    recent_emails = await list_recent_emails(db, user_id, limit=12)
+    recent_sms = await list_recent_sms(db, user_id, limit=12)
+    today_briefing = await get_today_briefing(db, user_id)
+    latest_location = await get_latest_location(db, user_id)
 
     system_prompt = build_stream_system_prompt(
         user_name=prefs.user_name,
@@ -128,7 +144,10 @@ async def stream_user_turn(
 
     recent_res = await db.execute(
         select(StreamMessage)
-        .where(StreamMessage.id != user_msg.id)
+        .where(
+            StreamMessage.user_id == user_id,
+            StreamMessage.id != user_msg.id,
+        )
         .order_by(StreamMessage.created_at.desc())
         .limit(18)
     )
@@ -161,6 +180,7 @@ async def stream_user_turn(
     }
 
     assistant_msg = StreamMessage(
+        user_id=user_id,
         role="assistant",
         content=cleaned_text or full_raw,
         metadata_json=json.dumps(metadata, ensure_ascii=False),
@@ -172,6 +192,7 @@ async def stream_user_turn(
     # 4. Extract new long-term memories from this turn
     extracted = await extract_memories_from_turn(
         db=db,
+        user_id=user_id,
         user_text=user_msg.content,
         assistant_text=assistant_msg.content,
         source_message_id=user_msg.id,

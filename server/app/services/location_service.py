@@ -40,15 +40,18 @@ def location_to_out(item: LocationSnapshot) -> LocationSnapshotOut:
     )
 
 
-async def _latest_row(db: AsyncSession) -> LocationSnapshot | None:
+async def _latest_row(db: AsyncSession, user_id: str) -> LocationSnapshot | None:
     res = await db.execute(
-        select(LocationSnapshot).order_by(LocationSnapshot.recorded_at.desc()).limit(1)
+        select(LocationSnapshot)
+        .where(LocationSnapshot.user_id == user_id)
+        .order_by(LocationSnapshot.recorded_at.desc())
+        .limit(1)
     )
     return res.scalar_one_or_none()
 
 
 async def ingest_location(
-    db: AsyncSession, payload: LocationUpdateRequest
+    db: AsyncSession, user_id: str, payload: LocationUpdateRequest
 ) -> LocationSnapshotOut:
     now = datetime.now(timezone.utc)
     recorded_at = payload.recorded_at or now
@@ -56,6 +59,7 @@ async def ingest_location(
         recorded_at = recorded_at.replace(tzinfo=timezone.utc)
 
     item = LocationSnapshot(
+        user_id=user_id,
         latitude=payload.latitude,
         longitude=payload.longitude,
         horizontal_accuracy=payload.horizontal_accuracy,
@@ -76,25 +80,31 @@ async def ingest_location(
     return location_to_out(item)
 
 
-async def get_latest_location(db: AsyncSession) -> LocationSnapshotOut | None:
-    row = await _latest_row(db)
+async def get_latest_location(db: AsyncSession, user_id: str) -> LocationSnapshotOut | None:
+    row = await _latest_row(db, user_id)
     return location_to_out(row) if row is not None else None
 
 
 async def list_location_history(
-    db: AsyncSession, limit: int = 30
+    db: AsyncSession, user_id: str, limit: int = 30
 ) -> list[LocationSnapshotOut]:
     res = await db.execute(
         select(LocationSnapshot)
+        .where(LocationSnapshot.user_id == user_id)
         .order_by(LocationSnapshot.recorded_at.desc())
         .limit(limit)
     )
     return [location_to_out(r) for r in res.scalars().all()]
 
 
-async def delete_location_snapshot(db: AsyncSession, snapshot_id: str) -> bool:
+async def delete_location_snapshot(
+    db: AsyncSession, user_id: str, snapshot_id: str
+) -> bool:
     res = await db.execute(
-        select(LocationSnapshot).where(LocationSnapshot.id == snapshot_id)
+        select(LocationSnapshot).where(
+            LocationSnapshot.id == snapshot_id,
+            LocationSnapshot.user_id == user_id,
+        )
     )
     item = res.scalar_one_or_none()
     if item is None:

@@ -567,3 +567,59 @@ public struct LocationUpdateDraft: Encodable, Sendable {
         case recordedAt = "recorded_at"
     }
 }
+
+public struct NomiUser: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public var email: String?
+    public var username: String?
+    public var displayName: String
+    public var isAdmin: Bool
+    public var hasPassword: Bool
+    public var hasAppleLinked: Bool
+    public var shortcutToken: String
+    public let createdAt: Date
+
+    public var accountLabel: String {
+        if let email, !email.isEmpty {
+            return email
+        }
+        if let username, !username.isEmpty {
+            return "@\(username)"
+        }
+        return displayName
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case email
+        case username
+        case displayName = "display_name"
+        case isAdmin = "is_admin"
+        case hasPassword = "has_password"
+        case hasAppleLinked = "has_apple_linked"
+        case shortcutToken = "shortcut_token"
+        case createdAt = "created_at"
+    }
+}
+
+public struct AuthResponse: Codable, Sendable, Equatable {
+    public let accessToken: String
+    public let tokenType: String
+    public let expiresAt: Date
+    public let user: NomiUser
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token"
+        case tokenType = "token_type"
+        case expiresAt = "expires_at"
+        case user
+    }
+}
+
+public struct ShortcutTokenResponse: Codable, Sendable, Equatable {
+    public let shortcutToken: String
+
+    enum CodingKeys: String, CodingKey {
+        case shortcutToken = "shortcut_token"
+    }
+}

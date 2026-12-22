@@ -66,45 +66,41 @@ def provider_to_out(p: ModelProvider) -> ModelProviderOut:
     )
 
 
-async def ensure_default_provider_from_env(db: AsyncSession) -> None:
-    result = await db.execute(select(ModelProvider).limit(1))
-    if result.scalar_one_or_none() is not None:
-        return
-    cfg = get_settings()
-    if cfg.default_api_key.strip():
-        provider = ModelProvider(
-            name="Default Provider",
-            provider_type=cfg.default_provider_type,
-            base_url=cfg.default_base_url,
-            api_key=cfg.default_api_key,
-            chat_model=cfg.default_chat_model,
-            embedding_model=cfg.default_embedding_model,
-            is_default=True,
-        )
-        db.add(provider)
-        await db.commit()
-
-
-async def list_providers(db: AsyncSession) -> list[ModelProviderOut]:
+async def list_providers(db: AsyncSession, user_id: str) -> list[ModelProviderOut]:
     result = await db.execute(
-        select(ModelProvider).order_by(ModelProvider.is_default.desc(), ModelProvider.created_at.asc())
+        select(ModelProvider)
+        .where(ModelProvider.user_id == user_id)
+        .order_by(ModelProvider.is_default.desc(), ModelProvider.created_at.asc())
     )
     return [provider_to_out(p) for p in result.scalars().all()]
 
 
 async def upsert_provider(
-    db: AsyncSession, payload: ModelProviderIn, provider_id: str | None = None
+    db: AsyncSession,
+    user_id: str,
+    payload: ModelProviderIn,
+    provider_id: str | None = None,
 ) -> ModelProviderOut:
     if payload.is_default:
-        await db.execute(update(ModelProvider).values(is_default=False))
+        await db.execute(
+            update(ModelProvider)
+            .where(ModelProvider.user_id == user_id)
+            .values(is_default=False)
+        )
 
     provider: ModelProvider | None = None
     if provider_id:
-        result = await db.execute(select(ModelProvider).where(ModelProvider.id == provider_id))
+        result = await db.execute(
+            select(ModelProvider).where(
+                ModelProvider.id == provider_id,
+                ModelProvider.user_id == user_id,
+            )
+        )
         provider = result.scalar_one_or_none()
 
     if provider is None:
         provider = ModelProvider(
+            user_id=user_id,
             name=payload.name,
             provider_type=payload.provider_type,
             base_url=payload.base_url,
@@ -129,8 +125,13 @@ async def upsert_provider(
     return provider_to_out(provider)
 
 
-async def delete_provider(db: AsyncSession, provider_id: str) -> bool:
-    result = await db.execute(select(ModelProvider).where(ModelProvider.id == provider_id))
+async def delete_provider(db: AsyncSession, user_id: str, provider_id: str) -> bool:
+    result = await db.execute(
+        select(ModelProvider).where(
+            ModelProvider.id == provider_id,
+            ModelProvider.user_id == user_id,
+        )
+    )
     provider = result.scalar_one_or_none()
     if provider is None:
         return False
@@ -141,6 +142,7 @@ async def delete_provider(db: AsyncSession, provider_id: str) -> bool:
 
 async def fetch_provider_models(
     db: AsyncSession,
+    user_id: str,
     payload: FetchModelsRequest,
     router: LLMRouter = llm_router,
 ) -> FetchModelsResponse:
@@ -149,7 +151,12 @@ async def fetch_provider_models(
     api_key = payload.api_key.strip()
 
     if payload.provider_id:
-        res = await db.execute(select(ModelProvider).where(ModelProvider.id == payload.provider_id))
+        res = await db.execute(
+            select(ModelProvider).where(
+                ModelProvider.id == payload.provider_id,
+                ModelProvider.user_id == user_id,
+            )
+        )
         saved = res.scalar_one_or_none()
         if saved is not None:
             provider_type = saved.provider_type  # type: ignore[assignment]
@@ -176,20 +183,30 @@ async def fetch_provider_models(
 
     presets = list(PRESET_MODELS.get(provider_type, PRESET_MODELS["openai_compatible"]))
     if "deepseek" in base_url.lower():
-        presets = ["deepseek-chat", "deepseek-reasoner"] + [m for m in presets if not m.startswith("deepseek")]
+        presets = ["deepseek-chat", "deepseek-reasoner"] + [
+            m for m in presets if not m.startswith("deepseek")
+        ]
     return FetchModelsResponse(models=presets, source="preset", error=fetch_error)
 
 
 async def resolve_provider_spec(
-    db: AsyncSession, provider_id: str | None = None
+    db: AsyncSession, user_id: str, provider_id: str | None = None
 ) -> ProviderSpec | None:
     provider: ModelProvider | None = None
     if provider_id:
-        res = await db.execute(select(ModelProvider).where(ModelProvider.id == provider_id))
+        res = await db.execute(
+            select(ModelProvider).where(
+                ModelProvider.id == provider_id,
+                ModelProvider.user_id == user_id,
+            )
+        )
         provider = res.scalar_one_or_none()
     if provider is None:
         res = await db.execute(
-            select(ModelProvider).order_by(ModelProvider.is_default.desc(), ModelProvider.updated_at.desc()).limit(1)
+            select(ModelProvider)
+            .where(ModelProvider.user_id == user_id)
+            .order_by(ModelProvider.is_default.desc(), ModelProvider.updated_at.desc())
+            .limit(1)
         )
         provider = res.scalar_one_or_none()
 
@@ -214,7 +231,7 @@ async def resolve_provider_spec(
     return None
 
 
-async def get_preferences(db: AsyncSession) -> UserPreferencesOut:
+async def get_preferences(db: AsyncSession, user_id: str) -> UserPreferencesOut:
     cfg = get_settings()
     defaults = UserPreferencesOut(
         user_name="朋友",
@@ -223,7 +240,12 @@ async def get_preferences(db: AsyncSession) -> UserPreferencesOut:
         briefing_minute=cfg.briefing_minute,
         push_webhook_url=cfg.push_webhook_url,
     )
-    res = await db.execute(select(AppSetting).where(AppSetting.key == PREFERENCES_KEY))
+    res = await db.execute(
+        select(AppSetting).where(
+            AppSetting.user_id == user_id,
+            AppSetting.key == PREFERENCES_KEY,
+        )
+    )
     row = res.scalar_one_or_none()
     if row is None:
         return defaults
@@ -235,18 +257,27 @@ async def get_preferences(db: AsyncSession) -> UserPreferencesOut:
 
 
 async def update_preferences(
-    db: AsyncSession, patch: UserPreferencesIn
+    db: AsyncSession, user_id: str, patch: UserPreferencesIn
 ) -> UserPreferencesOut:
-    current = await get_preferences(db)
+    current = await get_preferences(db, user_id)
     updated_data = current.model_dump()
     for field, value in patch.model_dump(exclude_none=True).items():
         updated_data[field] = value
     result_model = UserPreferencesOut(**updated_data)
 
-    res = await db.execute(select(AppSetting).where(AppSetting.key == PREFERENCES_KEY))
+    res = await db.execute(
+        select(AppSetting).where(
+            AppSetting.user_id == user_id,
+            AppSetting.key == PREFERENCES_KEY,
+        )
+    )
     row = res.scalar_one_or_none()
     if row is None:
-        row = AppSetting(key=PREFERENCES_KEY, value_json=result_model.model_dump_json())
+        row = AppSetting(
+            user_id=user_id,
+            key=PREFERENCES_KEY,
+            value_json=result_model.model_dump_json(),
+        )
         db.add(row)
     else:
         row.value_json = result_model.model_dump_json()

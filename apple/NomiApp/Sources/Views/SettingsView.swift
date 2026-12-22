@@ -5,29 +5,71 @@ struct SettingsView: View {
     @Bindable var state: NomiAppState
     var isEmbedded: Bool = false
     @Environment(\.dismiss) private var dismiss
+    @State private var showChangePasswordSheet: Bool = false
+    @State private var showLogoutConfirm: Bool = false
 
     var body: some View {
         NavigationStack {
             Form {
-                if isEmbedded {
-                    Section("连接与集成概览") {
+                if let user = state.currentUser {
+                    Section("Nomi 账号") {
                         HStack(spacing: 12) {
-                            Image(systemName: state.isConnected ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                                .font(.title2)
-                                .foregroundStyle(state.isConnected ? Color.green : Color.orange)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(state.isConnected ? "Nomi 后端已连接" : "尚未连接后端")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(NomiTheme.inkPrimary)
-                                Text(state.connectionConfig.serverURL)
-                                    .font(.caption.monospaced())
+                            ZStack {
+                                Circle()
+                                    .fill(NomiTheme.accentSoft)
+                                    .frame(width: 44, height: 44)
+                                Text(String(user.displayName.prefix(1)).uppercased())
+                                    .font(.headline)
+                                    .foregroundStyle(NomiTheme.accent)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(user.displayName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(NomiTheme.inkPrimary)
+                                    if user.hasAppleLinked {
+                                        Label("Apple", systemImage: "apple.logo")
+                                            .font(.caption2)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(NomiTheme.surface, in: Capsule())
+                                            .foregroundStyle(NomiTheme.inkSecondary)
+                                    }
+                                }
+                                Text(user.accountLabel)
+                                    .font(.caption)
                                     .foregroundStyle(NomiTheme.inkSecondary)
                                     .lineLimit(1)
                             }
                             Spacer()
+                            Circle()
+                                .fill(state.isConnected ? Color.green : Color.orange)
+                                .frame(width: 8, height: 8)
                         }
                         .padding(.vertical, 2)
 
+                        Button {
+                            showChangePasswordSheet = true
+                        } label: {
+                            Label(
+                                user.hasPassword ? "修改密码" : "设置登录密码",
+                                systemImage: "key"
+                            )
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                        }
+
+                        Button(role: .destructive) {
+                            showLogoutConfirm = true
+                        } label: {
+                            Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
+                                .font(.subheadline)
+                        }
+                    }
+                }
+
+                if isEmbedded {
+                    Section("集成概览") {
                         // Apple Calendar & Reminders integration row
                         HStack {
                             Label("系统日历与提醒事项", systemImage: "calendar")
@@ -119,25 +161,6 @@ struct SettingsView: View {
 
                 Section("系统设置") {
                     NavigationLink {
-                        ServerConnectionSettingsView(state: state)
-                    } label: {
-                        HStack {
-                            Label("自部署服务器连接", systemImage: "server.rack")
-                                .font(.subheadline)
-                                .foregroundStyle(NomiTheme.inkPrimary)
-                            Spacer()
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(state.isConnected ? Color.green : Color.orange)
-                                    .frame(width: 7, height: 7)
-                                Text(state.isConnected ? "已连接" : "未连接")
-                                    .font(.caption)
-                                    .foregroundStyle(NomiTheme.inkSecondary)
-                            }
-                        }
-                    }
-
-                    NavigationLink {
                         PreferencesSettingsView(state: state)
                     } label: {
                         HStack {
@@ -183,6 +206,26 @@ struct SettingsView: View {
                     }
                 }
             }
+            .sheet(isPresented: $showChangePasswordSheet) {
+                ChangePasswordSheet(state: state)
+            }
+            .confirmationDialog(
+                "确认退出当前 Nomi 账号？",
+                isPresented: $showLogoutConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("退出登录", role: .destructive) {
+                    Task {
+                        await state.logout()
+                        if !isEmbedded {
+                            dismiss()
+                        }
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("退出后需要重新登录，云端记忆与对话不会丢失。")
+            }
         }
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 560)
@@ -190,80 +233,94 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - 二级设置：自部署服务器连接
+// MARK: - 修改 / 设置密码
 
-private struct ServerConnectionSettingsView: View {
+private struct ChangePasswordSheet: View {
     @Bindable var state: NomiAppState
+    @Environment(\.dismiss) private var dismiss
 
-    @State private var serverURL: String = ""
-    @State private var accessToken: String = ""
-    @State private var isTestingConnection: Bool = false
-    @State private var connectionMessage: String?
+    @State private var currentPassword: String = ""
+    @State private var newPassword: String = ""
+    @State private var confirmPassword: String = ""
+    @State private var isSaving: Bool = false
+    @State private var errorMessage: String?
+
+    private var requiresCurrentPassword: Bool {
+        state.currentUser?.hasPassword ?? true
+    }
 
     var body: some View {
-        Form {
-            Section("自部署服务器连接") {
-                TextField("服务器地址 (如 http://127.0.0.1:8000)", text: $serverURL)
-                    .autocorrectionDisabled()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    #endif
-
-                SecureField("Access Token", text: $accessToken)
-
-                HStack {
-                    if isTestingConnection {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("正在连接...")
-                            .font(.caption)
-                            .foregroundStyle(NomiTheme.inkSecondary)
-                    } else {
-                        Circle()
-                            .fill(state.isConnected ? Color.green : Color.orange)
-                            .frame(width: 8, height: 8)
-                        Text(state.isConnected ? "已连接 Nomi 后端" : "未连接")
-                            .font(.caption)
-                            .foregroundStyle(NomiTheme.inkSecondary)
+        NavigationStack {
+            Form {
+                Section {
+                    if requiresCurrentPassword {
+                        SecureField("当前密码", text: $currentPassword)
                     }
-                    Spacer()
-                    Button("保存并测试连接") {
-                        let cleanURL = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let cleanToken = accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
-                        serverURL = cleanURL
-                        accessToken = cleanToken
-                        Task {
-                            isTestingConnection = true
-                            connectionMessage = nil
-                            await state.saveConnection(serverURL: cleanURL, accessToken: cleanToken)
-                            isTestingConnection = false
-                            if state.isConnected {
-                                connectionMessage = "连接成功！已同步后端数据。"
-                            } else {
-                                connectionMessage = state.errorBanner ?? "连接失败，请检查地址与 Token。"
-                            }
-                        }
+                    SecureField("新密码（至少 6 位）", text: $newPassword)
+                    SecureField("确认新密码", text: $confirmPassword)
+                } footer: {
+                    if !requiresCurrentPassword {
+                        Text("设置密码后，除了 Sign in with Apple，你也可以直接通过邮箱和密码在其他设备上登录。")
+                            .font(.caption)
                     }
-                    .disabled(isTestingConnection)
-                    .tint(NomiTheme.accent)
                 }
 
-                if let msg = connectionMessage {
-                    Text(msg)
-                        .font(.caption)
-                        .foregroundStyle(state.isConnected ? Color.green : NomiTheme.accent)
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(Color.red)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(requiresCurrentPassword ? "修改密码" : "设置登录密码")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "保存中..." : "保存") {
+                        Task { await submit() }
+                    }
+                    .disabled(isSaving)
+                    .tint(NomiTheme.accent)
                 }
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("自部署服务器连接")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+        #if os(macOS)
+        .frame(minWidth: 380, minHeight: 280)
         #endif
-        .onAppear {
-            serverURL = state.connectionConfig.serverURL
-            accessToken = state.connectionConfig.accessToken
+    }
+
+    private func submit() async {
+        errorMessage = nil
+        if requiresCurrentPassword && currentPassword.isEmpty {
+            errorMessage = "请输入当前密码"
+            return
+        }
+        guard newPassword.count >= 6 else {
+            errorMessage = "新密码长度至少需要 6 位"
+            return
+        }
+        guard newPassword == confirmPassword else {
+            errorMessage = "两次输入的新密码不一致"
+            return
+        }
+
+        isSaving = true
+        let err = await state.changePassword(
+            currentPassword: currentPassword,
+            newPassword: newPassword
+        )
+        isSaving = false
+        if let err {
+            errorMessage = err
+        } else {
+            dismiss()
         }
     }
 }

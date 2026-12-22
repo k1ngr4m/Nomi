@@ -1,42 +1,67 @@
-import secrets
 from fastapi import Depends, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings, get_settings
+from app.db.database import get_db
+from app.db.models import User, UserSession
+from app.services.auth_service import resolve_session_user, resolve_shortcut_user
 
 security = HTTPBearer(auto_error=False)
 
 
-async def verify_token(
+async def get_current_session(
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
-    settings: Settings = Depends(get_settings),
-) -> str:
-    if not settings.access_token:
-        return "anonymous"
-    if credentials is None or not secrets.compare_digest(
-        credentials.credentials, settings.access_token
-    ):
+    db: AsyncSession = Depends(get_db),
+) -> tuple[User, UserSession]:
+    if credentials is None or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or missing access token",
+            detail="未登录或登录凭证缺失",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return credentials.credentials
+    resolved = await resolve_session_user(db, credentials.credentials)
+    if resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="登录已失效，请重新登录",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return resolved
 
 
-async def verify_token_or_query(
+async def get_current_user(
+    session_pair: tuple[User, UserSession] = Depends(get_current_session),
+) -> User:
+    return session_pair[0]
+
+
+async def get_current_user_or_shortcut(
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
     token: str | None = Query(default=None),
-    settings: Settings = Depends(get_settings),
-) -> str:
-    """Allows either Authorization: Bearer <token> or ?token=<token> (convenient for iOS Shortcuts)."""
-    if not settings.access_token:
-        return "anonymous"
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """Allows a user session token, a per-user shortcut token (header or ?token=),
+    or legacy NOMI_ACCESS_TOKEN mapped to the first admin user."""
     candidate = credentials.credentials if credentials is not None else (token or "")
-    if not candidate or not secrets.compare_digest(candidate, settings.access_token):
+    if not candidate:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing access token",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return candidate
+
+    # Try normal session token first
+    session_pair = await resolve_session_user(db, candidate)
+    if session_pair is not None:
+        return session_pair[0]
+
+    # Try per-user shortcut token or legacy global token
+    shortcut_user = await resolve_shortcut_user(db, candidate)
+    if shortcut_user is not None:
+        return shortcut_user
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or missing access token",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
