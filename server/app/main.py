@@ -19,6 +19,7 @@ from app.routers import (
     auth,
     briefings,
     calendar,
+    devices,
     emails,
     health,
     location,
@@ -109,6 +110,7 @@ def create_app() -> FastAPI:
     )
     app.include_router(health.router)
     app.include_router(auth.router)
+    app.include_router(devices.router)
     app.include_router(stream.router)
     app.include_router(briefings.router)
     app.include_router(memories.router)

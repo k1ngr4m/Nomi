@@ -43,10 +43,11 @@ struct MessageRowView: View {
                     }
 
                     if !message.content.isEmpty {
-                        Text(message.content)
+                        Text(NomiMarkdownView.styledInlineMarkdown(message.content))
                             .font(.body)
                             .lineSpacing(4)
                             .foregroundStyle(NomiTheme.inkPrimary)
+                            .textSelection(.enabled)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                             .background(
@@ -85,11 +86,7 @@ struct MessageRowView: View {
                             .foregroundStyle(NomiTheme.inkSecondary)
                     }
                 } else {
-                    Text(attributedMarkdown(message.content))
-                        .font(.body)
-                        .lineSpacing(5)
-                        .foregroundStyle(NomiTheme.inkPrimary)
-                        .textSelection(.enabled)
+                    NomiMarkdownView(markdown: message.content)
                 }
 
                 if let actions = message.metadata.clientActions, !actions.isEmpty {
@@ -153,12 +150,5 @@ struct MessageRowView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(NomiTheme.hairline, lineWidth: 0.75)
         )
-    }
-
-    private func attributedMarkdown(_ text: String) -> AttributedString {
-        (try? AttributedString(
-            markdown: text,
-            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )) ?? AttributedString(text)
     }
 }

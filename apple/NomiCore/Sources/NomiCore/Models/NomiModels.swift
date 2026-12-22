@@ -1181,3 +1181,228 @@ public struct AppleHealthState: Codable, Sendable, Equatable {
         self.recentWorkouts = recentWorkouts
     }
 }
+
+// MARK: - Connected Devices & System Authorizations
+
+public enum ConnectedDeviceType: String, Codable, Sendable, Equatable {
+    case iphone
+    case mac
+
+    public var displayName: String {
+        switch self {
+        case .iphone: return "iPhone"
+        case .mac: return "Mac"
+        }
+    }
+}
+
+public enum DevicePermissionKey: String, Codable, Sendable, CaseIterable, Identifiable, Equatable {
+    case location
+    case appleHealth = "apple_health"
+    case calendar
+    case reminders
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .location: return "当前位置"
+        case .appleHealth: return "Apple 健康"
+        case .calendar: return "日历"
+        case .reminders: return "提醒事项"
+        }
+    }
+}
+
+public enum DeviceSystemAuthStatus: String, Codable, Sendable, Equatable {
+    case authorized
+    case denied
+    case notDetermined = "not_determined"
+    case restricted
+    case unsupported
+
+    public var displayName: String {
+        switch self {
+        case .authorized: return "已授权"
+        case .denied: return "未授权"
+        case .notDetermined: return "未请求"
+        case .restricted: return "受限制"
+        case .unsupported: return "不支持"
+        }
+    }
+
+    public var isAuthorized: Bool {
+        self == .authorized
+    }
+}
+
+public struct DevicePermissionItem: Codable, Sendable, Identifiable, Equatable {
+    public var id: String { key.rawValue }
+    public let key: DevicePermissionKey
+    public var systemStatus: DeviceSystemAuthStatus
+    public var sharingEnabled: Bool
+    public var lastUploadedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case key
+        case systemStatus = "system_status"
+        case sharingEnabled = "sharing_enabled"
+        case lastUploadedAt = "last_uploaded_at"
+    }
+
+    public init(
+        key: DevicePermissionKey,
+        systemStatus: DeviceSystemAuthStatus = .notDetermined,
+        sharingEnabled: Bool = false,
+        lastUploadedAt: Date? = nil
+    ) {
+        self.key = key
+        self.systemStatus = systemStatus
+        self.sharingEnabled = sharingEnabled
+        self.lastUploadedAt = lastUploadedAt
+    }
+}
+
+public struct ConnectedDevice: Codable, Sendable, Identifiable, Equatable {
+    public var id: String { deviceID }
+    public let deviceID: String
+    public var deviceName: String
+    public var deviceType: ConnectedDeviceType
+    public var modelName: String
+    public var osName: String
+    public var osVersion: String
+    public var isCurrent: Bool
+    public var isOnline: Bool
+    public var isLoggedIn: Bool
+    public var lastSeenAt: Date?
+    public var permissions: [DevicePermissionItem]
+    public let createdAt: Date
+    public var updatedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case deviceID = "device_id"
+        case deviceName = "device_name"
+        case deviceType = "device_type"
+        case modelName = "model_name"
+        case osName = "os_name"
+        case osVersion = "os_version"
+        case isCurrent = "is_current"
+        case isOnline = "is_online"
+        case isLoggedIn = "is_logged_in"
+        case lastSeenAt = "last_seen_at"
+        case permissions
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+
+    public var detailTitle: String {
+        let trimmed = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        let model = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !model.isEmpty { return model }
+        return deviceType.displayName
+    }
+
+    public var listTitle: String {
+        let base = detailTitle
+        if deviceType == .iphone, !osVersion.isEmpty, !base.contains("iOS") {
+            return "\(base) (iOS \(osVersion))"
+        }
+        return base
+    }
+
+    public var osDisplayLabel: String {
+        let name = osName.isEmpty ? (deviceType == .iphone ? "iOS" : "macOS") : osName
+        return osVersion.isEmpty ? name : "\(name) \(osVersion)"
+    }
+
+    public var statusDisplayText: String {
+        let onlineText = isOnline ? "在线" : "离线"
+        return isCurrent ? "本机 · \(onlineText)" : onlineText
+    }
+
+    public func permission(for key: DevicePermissionKey) -> DevicePermissionItem? {
+        permissions.first { $0.key == key }
+    }
+}
+
+public struct DevicePermissionReport: Encodable, Sendable {
+    public let key: DevicePermissionKey
+    public let systemStatus: DeviceSystemAuthStatus
+    public let lastUploadedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case key
+        case systemStatus = "system_status"
+        case lastUploadedAt = "last_uploaded_at"
+    }
+
+    public init(
+        key: DevicePermissionKey,
+        systemStatus: DeviceSystemAuthStatus,
+        lastUploadedAt: Date? = nil
+    ) {
+        self.key = key
+        self.systemStatus = systemStatus
+        self.lastUploadedAt = lastUploadedAt
+    }
+}
+
+public struct DevicePermissionPatch: Encodable, Sendable {
+    public let key: DevicePermissionKey
+    public let sharingEnabled: Bool?
+    public let systemStatus: DeviceSystemAuthStatus?
+    public let lastUploadedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case key
+        case sharingEnabled = "sharing_enabled"
+        case systemStatus = "system_status"
+        case lastUploadedAt = "last_uploaded_at"
+    }
+
+    public init(
+        key: DevicePermissionKey,
+        sharingEnabled: Bool? = nil,
+        systemStatus: DeviceSystemAuthStatus? = nil,
+        lastUploadedAt: Date? = nil
+    ) {
+        self.key = key
+        self.sharingEnabled = sharingEnabled
+        self.systemStatus = systemStatus
+        self.lastUploadedAt = lastUploadedAt
+    }
+}
+
+public struct DeviceHeartbeatPayload: Encodable, Sendable {
+    public let deviceID: String
+    public let deviceName: String
+    public let deviceType: ConnectedDeviceType
+    public let modelName: String
+    public let osName: String
+    public let osVersion: String
+    public let permissions: [DevicePermissionReport]
+
+    enum CodingKeys: String, CodingKey {
+        case deviceID = "device_id"
+        case deviceName = "device_name"
+        case deviceType = "device_type"
+        case modelName = "model_name"
+        case osName = "os_name"
+        case osVersion = "os_version"
+        case permissions
+    }
+
+    public init(
+        profile: DeviceProfile,
+        permissions: [DevicePermissionReport]
+    ) {
+        self.deviceID = profile.deviceID
+        self.deviceName = profile.deviceName
+        self.deviceType = profile.deviceType
+        self.modelName = profile.modelName
+        self.osName = profile.osName
+        self.osVersion = profile.osVersion
+        self.permissions = permissions
+    }
+}

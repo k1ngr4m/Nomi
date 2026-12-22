@@ -40,6 +40,11 @@ from app.schemas import (
     UserOut,
 )
 
+from app.services.device_service import (
+    mark_device_offline_if_no_active_sessions,
+    upsert_device_from_auth,
+)
+
 logger = logging.getLogger(__name__)
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -137,21 +142,41 @@ async def claim_legacy_data(db: AsyncSession, user_id: str) -> None:
 
 
 async def create_session(
-    db: AsyncSession, user: User, device_name: str = ""
+    db: AsyncSession,
+    user: User,
+    device_name: str = "",
+    device_id: str = "",
+    device_type: str = "",
+    model_name: str = "",
+    os_name: str = "",
+    os_version: str = "",
 ) -> AuthResponse:
     cfg = get_settings()
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(days=cfg.session_ttl_days)
     raw_token = f"nomi_sess_{secrets.token_urlsafe(32)}"
+    clean_device_id = device_id.strip()[:80]
     sess = UserSession(
         user_id=user.id,
         token_hash=hash_session_token(raw_token),
+        device_id=clean_device_id,
         device_name=device_name.strip()[:120],
         expires_at=expires_at,
         created_at=now,
         last_used_at=now,
     )
     db.add(sess)
+    if clean_device_id:
+        await upsert_device_from_auth(
+            db,
+            user_id=user.id,
+            device_id=clean_device_id,
+            device_name=device_name,
+            device_type=device_type,
+            model_name=model_name,
+            os_name=os_name,
+            os_version=os_version,
+        )
     await db.commit()
     return AuthResponse(
         access_token=raw_token,
@@ -281,7 +306,16 @@ async def register_user(db: AsyncSession, payload: RegisterRequest) -> AuthRespo
 
     await db.commit()
     await db.refresh(user)
-    return await create_session(db, user, device_name=payload.device_name)
+    return await create_session(
+        db,
+        user,
+        device_name=payload.device_name,
+        device_id=payload.device_id,
+        device_type=payload.device_type,
+        model_name=payload.model_name,
+        os_name=payload.os_name,
+        os_version=payload.os_version,
+    )
 
 
 async def login_user(db: AsyncSession, payload: LoginRequest) -> AuthResponse:
@@ -302,7 +336,16 @@ async def login_user(db: AsyncSession, payload: LoginRequest) -> AuthResponse:
             detail="账号或密码错误",
         )
 
-    return await create_session(db, user, device_name=payload.device_name)
+    return await create_session(
+        db,
+        user,
+        device_name=payload.device_name,
+        device_id=payload.device_id,
+        device_type=payload.device_type,
+        model_name=payload.model_name,
+        os_name=payload.os_name,
+        os_version=payload.os_version,
+    )
 
 
 async def _fetch_apple_jwks(force_refresh: bool = False) -> dict[str, Any]:
@@ -424,11 +467,23 @@ async def login_with_apple(db: AsyncSession, payload: AppleAuthRequest) -> AuthR
         await db.commit()
         await db.refresh(user)
 
-    return await create_session(db, user, device_name=payload.device_name)
+    return await create_session(
+        db,
+        user,
+        device_name=payload.device_name,
+        device_id=payload.device_id,
+        device_type=payload.device_type,
+        model_name=payload.model_name,
+        os_name=payload.os_name,
+        os_version=payload.os_version,
+    )
 
 
 async def revoke_session(db: AsyncSession, sess: UserSession) -> None:
     sess.revoked_at = datetime.now(timezone.utc)
+    await db.flush()
+    if sess.device_id:
+        await mark_device_offline_if_no_active_sessions(db, sess.user_id, sess.device_id)
     await db.commit()
 
 

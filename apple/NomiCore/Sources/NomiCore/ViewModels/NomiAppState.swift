@@ -68,30 +68,43 @@ public final class NomiAppState {
     public var isSyncingHealth: Bool = false
     public var isHealthKitSupportedOnDevice: Bool { healthKit.isAvailable }
 
+    // Connected Devices & System Authorizations
+    public var connectedDevices: [ConnectedDevice] = []
+    public var isLoadingDevices: Bool = false
+    public var updatingDevicePermissionKeys: Set<String> = []
+    public var localDeviceID: String { deviceIdentityStore.loadOrCreateDeviceID() }
+    public var currentDevice: ConnectedDevice? {
+        connectedDevices.first(where: { $0.isCurrent || $0.deviceID == localDeviceID })
+    }
+
     private let sessionStore: AuthSessionStore
+    private let deviceIdentityStore: DeviceIdentityStore
     private let api: NomiAPIClient
     private let eventKit = EventKitManager()
     private let locationManager = LocationManager()
     private let healthKit = HealthKitManager()
     private let notifications = LocalNotificationManager()
     private var lastAutoHealthSyncAt: Date?
+    private var heartbeatTask: Task<Void, Never>?
 
     public init(
         sessionStore: AuthSessionStore = AuthSessionStore(),
+        deviceIdentityStore: DeviceIdentityStore = DeviceIdentityStore(),
         serverURL: String = NomiServerDefaults.serverURL
     ) {
         self.sessionStore = sessionStore
+        self.deviceIdentityStore = deviceIdentityStore
         let token = sessionStore.loadToken() ?? ""
         self.currentUser = token.isEmpty ? nil : sessionStore.loadCachedUser()
         self.api = NomiAPIClient(baseURL: serverURL, accessToken: token)
     }
 
+    private var currentDeviceProfile: DeviceProfile {
+        deviceIdentityStore.currentProfile()
+    }
+
     private var currentDeviceName: String {
-        #if canImport(UIKit)
-        return UIDevice.current.name
-        #else
-        return Host.current().localizedName ?? "Mac"
-        #endif
+        currentDeviceProfile.deviceName
     }
 
     public func bootstrap() async {
@@ -152,12 +165,20 @@ public final class NomiAppState {
             self.appleHealth = (try? await appleHealthTask) ?? AppleHealthState()
             self.locationAuthState = locationManager.authorizationState
 
+            await sendDeviceHeartbeatNow()
+            if let fetchedDevices = try? await api.fetchConnectedDevices() {
+                self.connectedDevices = fetchedDevices
+            }
+            startDeviceHeartbeatLoop()
+
             await notifications.scheduleDailyBriefingReminder(
                 hour: preferences.briefingHour,
                 minute: preferences.briefingMinute
             )
-            await syncSystemCalendar(requestPermissionIfNeeded: true)
-            if appleHealth.isEnabled && healthKit.isAvailable {
+            if isLocalSharingEnabled(.calendar) || isLocalSharingEnabled(.reminders) {
+                await syncSystemCalendar(requestPermissionIfNeeded: true)
+            }
+            if appleHealth.isEnabled && healthKit.isAvailable && isLocalSharingEnabled(.appleHealth) {
                 await syncAppleHealth(requestPermissionIfNeeded: false, silent: true)
             }
         } catch NomiAPIError.unauthorized {
@@ -182,12 +203,14 @@ public final class NomiAppState {
         defer { isAuthenticating = false }
 
         do {
+            let profile = currentDeviceProfile
             let resp = try await api.register(
                 email: email?.trimmingCharacters(in: .whitespacesAndNewlines),
                 username: username?.trimmingCharacters(in: .whitespacesAndNewlines),
                 password: password,
                 displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),
-                deviceName: currentDeviceName
+                deviceName: profile.deviceName,
+                deviceProfile: profile
             )
             await applyAuthSuccess(resp)
         } catch {
@@ -201,10 +224,12 @@ public final class NomiAppState {
         defer { isAuthenticating = false }
 
         do {
+            let profile = currentDeviceProfile
             let resp = try await api.login(
                 identifier: identifier.trimmingCharacters(in: .whitespacesAndNewlines),
                 password: password,
-                deviceName: currentDeviceName
+                deviceName: profile.deviceName,
+                deviceProfile: profile
             )
             await applyAuthSuccess(resp)
         } catch {
@@ -222,11 +247,13 @@ public final class NomiAppState {
         defer { isAuthenticating = false }
 
         do {
+            let profile = currentDeviceProfile
             let resp = try await api.loginWithApple(
                 identityToken: identityToken,
                 fullName: fullName.trimmingCharacters(in: .whitespacesAndNewlines),
                 email: email?.trimmingCharacters(in: .whitespacesAndNewlines),
-                deviceName: currentDeviceName
+                deviceName: profile.deviceName,
+                deviceProfile: profile
             )
             await applyAuthSuccess(resp)
         } catch {
@@ -278,6 +305,7 @@ public final class NomiAppState {
     }
 
     private func clearLocalSession() async {
+        stopDeviceHeartbeatLoop()
         sessionStore.clearAll()
         await api.updateCredentials(baseURL: NomiServerDefaults.serverURL, accessToken: "")
         currentUser = nil
@@ -297,6 +325,8 @@ public final class NomiAppState {
         locationHistory = []
         qweatherConfig = QWeatherConfig()
         appleHealth = AppleHealthState()
+        connectedDevices = []
+        updatingDevicePermissionKeys = []
         lastAutoHealthSyncAt = nil
         selectedTab = .stream
     }
@@ -333,7 +363,7 @@ public final class NomiAppState {
         messages.append(optimisticUser)
         messages.append(placeholderAssistant)
 
-        if Self.messageNeedsLocation(trimmed) {
+        if Self.messageNeedsLocation(trimmed) && isLocalSharingEnabled(.location) {
             refreshLocationAuthState()
             if locationAuthState == .authorized || locationAuthState == .notDetermined {
                 await syncCurrentLocation(
@@ -345,7 +375,7 @@ public final class NomiAppState {
         }
 
         if appleHealth.isEnabled && Self.messageNeedsHealth(trimmed) {
-            if healthKit.isAvailable {
+            if healthKit.isAvailable && isLocalSharingEnabled(.appleHealth) {
                 await syncAppleHealth(requestPermissionIfNeeded: false, silent: true)
             } else {
                 await refreshAppleHealthSummary()
@@ -396,14 +426,14 @@ public final class NomiAppState {
         isGeneratingBriefing = true
         defer { isGeneratingBriefing = false }
         refreshLocationAuthState()
-        if locationAuthState == .authorized {
+        if locationAuthState == .authorized && isLocalSharingEnabled(.location) {
             await syncCurrentLocation(
                 requestPermissionIfNeeded: false,
                 timeoutSeconds: 5,
                 silent: true
             )
         }
-        if appleHealth.isEnabled && healthKit.isAvailable {
+        if appleHealth.isEnabled && healthKit.isAvailable && isLocalSharingEnabled(.appleHealth) {
             await syncAppleHealth(requestPermissionIfNeeded: false, silent: true)
         }
         do {
@@ -424,18 +454,44 @@ public final class NomiAppState {
 
     // MARK: - EventKit Calendar & Reminders
 
-    public func syncSystemCalendar(requestPermissionIfNeeded: Bool = true) async {
+    public func syncSystemCalendar(
+        requestPermissionIfNeeded: Bool = true,
+        includeCalendar: Bool? = nil,
+        includeReminders: Bool? = nil
+    ) async {
         isSyncingCalendar = true
         defer { isSyncingCalendar = false }
 
+        let shouldIncludeCalendar = includeCalendar ?? isLocalSharingEnabled(.calendar)
+        let shouldIncludeReminders = includeReminders ?? isLocalSharingEnabled(.reminders)
+
         if requestPermissionIfNeeded {
-            _ = await eventKit.requestAccess()
+            if shouldIncludeCalendar && shouldIncludeReminders {
+                _ = await eventKit.requestAccess()
+            } else if shouldIncludeCalendar {
+                _ = await eventKit.requestCalendarAccess()
+            } else if shouldIncludeReminders {
+                _ = await eventKit.requestRemindersAccess()
+            }
         }
-        let fetched = await eventKit.fetchUpcomingEvents(daysAhead: 7)
+        let fetched = await eventKit.fetchUpcomingEvents(
+            daysAhead: 7,
+            includeCalendar: shouldIncludeCalendar,
+            includeReminders: shouldIncludeReminders
+        )
         upcomingEvents = fetched
         guard isConnected else { return }
+        let ekAuth = await eventKit.authorizationStates()
         do {
             try await api.syncCalendarEvents(fetched, replaceMissing: true)
+            let now = Date()
+            if shouldIncludeCalendar && ekAuth.calendar.isAuthorized {
+                deviceIdentityStore.recordUpload(for: .calendar, at: now)
+            }
+            if shouldIncludeReminders && ekAuth.reminders.isAuthorized {
+                deviceIdentityStore.recordUpload(for: .reminders, at: now)
+            }
+            await sendDeviceHeartbeatNow()
             if requestPermissionIfNeeded {
                 showToast("已同步 \(fetched.count) 条系统日程与提醒")
             }
@@ -672,6 +728,8 @@ public final class NomiAppState {
             let saved = try await api.updateLocation(draft)
             locationHistory.removeAll { $0.id == saved.id }
             locationHistory.insert(saved, at: 0)
+            deviceIdentityStore.recordUpload(for: .location, at: saved.recordedAt)
+            await sendDeviceHeartbeatNow()
             if requestPermissionIfNeeded && !silent {
                 showToast("位置已更新：\(saved.displayTitle)")
             }
@@ -756,16 +814,23 @@ public final class NomiAppState {
     }
 
     public func handleAppBecameActive() async {
-        guard isAuthenticated, isConnected, appleHealth.isEnabled else { return }
+        guard isAuthenticated else { return }
+        startDeviceHeartbeatLoop()
+        await sendDeviceHeartbeatNow()
+        guard isConnected, appleHealth.isEnabled else { return }
         if let last = lastAutoHealthSyncAt, Date().timeIntervalSince(last) < 300 {
             return
         }
         lastAutoHealthSyncAt = Date()
-        if healthKit.isAvailable {
+        if healthKit.isAvailable && isLocalSharingEnabled(.appleHealth) {
             await syncAppleHealth(requestPermissionIfNeeded: false, silent: true)
         } else {
             await refreshAppleHealthSummary()
         }
+    }
+
+    public func handleAppEnteredBackground() {
+        stopDeviceHeartbeatLoop()
     }
 
     public func refreshAppleHealthSummary() async {
@@ -805,6 +870,8 @@ public final class NomiAppState {
             let synced = try await api.syncAppleHealth(draft)
             appleHealth = synced
             lastAutoHealthSyncAt = Date()
+            deviceIdentityStore.recordUpload(for: .appleHealth, at: synced.syncedAt ?? Date())
+            await sendDeviceHeartbeatNow()
             if !silent {
                 if synced.hasData {
                     showToast("已同步 \(synced.daysCovered) 天 Apple 健康数据")
@@ -827,6 +894,25 @@ public final class NomiAppState {
         do {
             let updated = try await api.updateAppleHealthEnabled(enabled)
             appleHealth = updated
+            if currentDeviceProfile.deviceType == .iphone {
+                let status = await healthKit.readAuthorizationStatus(
+                    hasSyncedData: updated.hasData,
+                    isEnabled: updated.isEnabled
+                )
+                if let patched = try? await api.updateDevicePermissions(
+                    deviceID: localDeviceID,
+                    patches: [
+                        DevicePermissionPatch(
+                            key: .appleHealth,
+                            sharingEnabled: enabled,
+                            systemStatus: status,
+                            lastUploadedAt: updated.syncedAt
+                        )
+                    ]
+                ) {
+                    mergeDevice(patched)
+                }
+            }
             showToast(enabled ? "已开启 Apple 健康" : "已暂停 Apple 健康")
             if enabled && healthKit.isAvailable && !updated.hasData {
                 await syncAppleHealth(requestPermissionIfNeeded: true, silent: false)
@@ -844,6 +930,291 @@ public final class NomiAppState {
             showToast("已清空已同步的健康数据")
         } catch {
             errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - Connected Devices & System Authorizations
+
+    public func isLocalSharingEnabled(_ key: DevicePermissionKey) -> Bool {
+        if let perm = currentDevice?.permission(for: key) {
+            return perm.sharingEnabled
+        }
+        // Fallback before initial device sync completes
+        return true
+    }
+
+    public func startDeviceHeartbeatLoop() {
+        guard isAuthenticated else { return }
+        heartbeatTask?.cancel()
+        heartbeatTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled, let self, self.isAuthenticated else { break }
+                await self.sendDeviceHeartbeatNow()
+            }
+        }
+    }
+
+    public func stopDeviceHeartbeatLoop() {
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+    }
+
+    public func sendDeviceHeartbeatNow() async {
+        guard isAuthenticated else { return }
+        let payload = await buildHeartbeatPayload()
+        do {
+            let updated = try await api.sendDeviceHeartbeat(payload)
+            mergeDevice(updated)
+        } catch NomiAPIError.unauthorized {
+            await clearLocalSession()
+            authError = "该设备已在其他设备上退出登录，请重新登录。"
+        } catch {
+            // Silent on transient network errors
+        }
+    }
+
+    public func refreshConnectedDevices(sendHeartbeatFirst: Bool = true) async {
+        guard isAuthenticated else { return }
+        isLoadingDevices = true
+        defer { isLoadingDevices = false }
+
+        if sendHeartbeatFirst {
+            await sendDeviceHeartbeatNow()
+            guard isAuthenticated else { return }
+        }
+
+        do {
+            let devices = try await api.fetchConnectedDevices()
+            connectedDevices = devices
+        } catch NomiAPIError.unauthorized {
+            await clearLocalSession()
+            authError = "登录状态已过期，请重新登录。"
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func setDevicePermissionSharing(
+        deviceID: String,
+        key: DevicePermissionKey,
+        enabled: Bool
+    ) async {
+        let tokenKey = "\(deviceID):\(key.rawValue)"
+        guard !updatingDevicePermissionKeys.contains(tokenKey) else { return }
+        updatingDevicePermissionKeys.insert(tokenKey)
+        defer { updatingDevicePermissionKeys.remove(tokenKey) }
+
+        let isCurrent = deviceID == localDeviceID
+        var reportedStatus: DeviceSystemAuthStatus?
+        var reportedUploadAt: Date?
+
+        if isCurrent && enabled {
+            switch key {
+            case .location:
+                refreshLocationAuthState()
+                let mappedBefore = Self.mapLocationAuthStatus(locationAuthState)
+                if mappedBefore == .denied || mappedBefore == .restricted {
+                    reportedStatus = mappedBefore
+                    _ = try? await api.updateDevicePermissions(
+                        deviceID: deviceID,
+                        patches: [DevicePermissionPatch(key: .location, sharingEnabled: false, systemStatus: mappedBefore)]
+                    )
+                    await refreshConnectedDevices(sendHeartbeatFirst: false)
+                    showToast("定位权限未开启，请点击「管理系统授权」前往系统设置开启")
+                    return
+                }
+                let snap = await syncCurrentLocation(requestPermissionIfNeeded: true, timeoutSeconds: 12, silent: true)
+                refreshLocationAuthState()
+                let mappedAfter = Self.mapLocationAuthStatus(locationAuthState)
+                reportedStatus = mappedAfter
+                if !mappedAfter.isAuthorized {
+                    _ = try? await api.updateDevicePermissions(
+                        deviceID: deviceID,
+                        patches: [DevicePermissionPatch(key: .location, sharingEnabled: false, systemStatus: mappedAfter)]
+                    )
+                    await refreshConnectedDevices(sendHeartbeatFirst: false)
+                    showToast("未获得定位授权，请在「管理系统授权」中开启")
+                    return
+                }
+                reportedUploadAt = snap?.recordedAt ?? deviceIdentityStore.lastUploadDate(for: .location)
+
+            case .appleHealth:
+                guard healthKit.isAvailable else {
+                    showToast("当前设备不支持 Apple 健康")
+                    return
+                }
+                do {
+                    try await healthKit.requestReadAuthorization()
+                } catch {
+                    showToast(error.localizedDescription)
+                    return
+                }
+                if let updatedHealth = try? await api.updateAppleHealthEnabled(true) {
+                    appleHealth = updatedHealth
+                }
+                let synced = await syncAppleHealth(requestPermissionIfNeeded: false, silent: true)
+                reportedStatus = await healthKit.readAuthorizationStatus(
+                    hasSyncedData: synced?.hasData ?? appleHealth.hasData,
+                    isEnabled: true
+                )
+                reportedUploadAt = synced?.syncedAt ?? appleHealth.syncedAt ?? deviceIdentityStore.lastUploadDate(for: .appleHealth)
+
+            case .calendar:
+                let granted = await eventKit.requestCalendarAccess()
+                let ekAuth = await eventKit.authorizationStates()
+                reportedStatus = ekAuth.calendar
+                if !granted && !ekAuth.calendar.isAuthorized {
+                    _ = try? await api.updateDevicePermissions(
+                        deviceID: deviceID,
+                        patches: [DevicePermissionPatch(key: .calendar, sharingEnabled: false, systemStatus: ekAuth.calendar)]
+                    )
+                    await refreshConnectedDevices(sendHeartbeatFirst: false)
+                    showToast("日历权限未开启，请点击「管理系统授权」前往系统设置开启")
+                    return
+                }
+                await syncSystemCalendar(
+                    requestPermissionIfNeeded: false,
+                    includeCalendar: true,
+                    includeReminders: isLocalSharingEnabled(.reminders)
+                )
+                reportedUploadAt = deviceIdentityStore.lastUploadDate(for: .calendar)
+
+            case .reminders:
+                let granted = await eventKit.requestRemindersAccess()
+                let ekAuth = await eventKit.authorizationStates()
+                reportedStatus = ekAuth.reminders
+                if !granted && !ekAuth.reminders.isAuthorized {
+                    _ = try? await api.updateDevicePermissions(
+                        deviceID: deviceID,
+                        patches: [DevicePermissionPatch(key: .reminders, sharingEnabled: false, systemStatus: ekAuth.reminders)]
+                    )
+                    await refreshConnectedDevices(sendHeartbeatFirst: false)
+                    showToast("提醒事项权限未开启，请点击「管理系统授权」前往系统设置开启")
+                    return
+                }
+                await syncSystemCalendar(
+                    requestPermissionIfNeeded: false,
+                    includeCalendar: isLocalSharingEnabled(.calendar),
+                    includeReminders: true
+                )
+                reportedUploadAt = deviceIdentityStore.lastUploadDate(for: .reminders)
+            }
+        } else if isCurrent && !enabled {
+            if key == .appleHealth {
+                if let updatedHealth = try? await api.updateAppleHealthEnabled(false) {
+                    appleHealth = updatedHealth
+                }
+            }
+        }
+
+        do {
+            let updated = try await api.updateDevicePermissions(
+                deviceID: deviceID,
+                patches: [
+                    DevicePermissionPatch(
+                        key: key,
+                        sharingEnabled: enabled,
+                        systemStatus: reportedStatus,
+                        lastUploadedAt: reportedUploadAt
+                    )
+                ]
+            )
+            mergeDevice(updated)
+            showToast(enabled ? "已开启\(key.displayTitle)共享" : "已暂停\(key.displayTitle)共享")
+        } catch NomiAPIError.unauthorized {
+            await clearLocalSession()
+            authError = "登录状态已过期，请重新登录。"
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func logoutRemoteDevice(_ device: ConnectedDevice) async {
+        do {
+            let updated = try await api.logoutDevice(deviceID: device.deviceID)
+            mergeDevice(updated)
+            showToast("已退出「\(device.detailTitle)」的登录")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func removeDevice(_ device: ConnectedDevice) async {
+        do {
+            try await api.removeDevice(deviceID: device.deviceID)
+            connectedDevices.removeAll { $0.deviceID == device.deviceID }
+            showToast("已移除设备「\(device.detailTitle)」")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    private func buildHeartbeatPayload() async -> DeviceHeartbeatPayload {
+        let profile = currentDeviceProfile
+        refreshLocationAuthState()
+        let locationStatus = Self.mapLocationAuthStatus(locationAuthState)
+        let ekAuth = await eventKit.authorizationStates()
+
+        var reports: [DevicePermissionReport] = [
+            DevicePermissionReport(
+                key: .location,
+                systemStatus: locationStatus,
+                lastUploadedAt: deviceIdentityStore.lastUploadDate(for: .location) ?? latestLocation?.recordedAt
+            ),
+        ]
+
+        if profile.deviceType == .iphone {
+            let healthStatus = await healthKit.readAuthorizationStatus(
+                hasSyncedData: appleHealth.hasData,
+                isEnabled: appleHealth.isEnabled
+            )
+            reports.append(
+                DevicePermissionReport(
+                    key: .appleHealth,
+                    systemStatus: healthStatus,
+                    lastUploadedAt: deviceIdentityStore.lastUploadDate(for: .appleHealth) ?? appleHealth.syncedAt
+                )
+            )
+        }
+
+        reports.append(
+            DevicePermissionReport(
+                key: .calendar,
+                systemStatus: ekAuth.calendar,
+                lastUploadedAt: deviceIdentityStore.lastUploadDate(for: .calendar)
+            )
+        )
+        reports.append(
+            DevicePermissionReport(
+                key: .reminders,
+                systemStatus: ekAuth.reminders,
+                lastUploadedAt: deviceIdentityStore.lastUploadDate(for: .reminders)
+            )
+        )
+
+        return DeviceHeartbeatPayload(profile: profile, permissions: reports)
+    }
+
+    private func mergeDevice(_ device: ConnectedDevice) {
+        if let idx = connectedDevices.firstIndex(where: { $0.deviceID == device.deviceID }) {
+            connectedDevices[idx] = device
+        } else {
+            connectedDevices.append(device)
+        }
+        connectedDevices.sort { lhs, rhs in
+            if lhs.isCurrent != rhs.isCurrent { return lhs.isCurrent }
+            if lhs.isOnline != rhs.isOnline { return lhs.isOnline }
+            return (lhs.lastSeenAt ?? lhs.updatedAt) > (rhs.lastSeenAt ?? rhs.updatedAt)
+        }
+    }
+
+    private static func mapLocationAuthStatus(_ state: LocationAuthorizationState) -> DeviceSystemAuthStatus {
+        switch state {
+        case .authorized: return .authorized
+        case .denied: return .denied
+        case .notDetermined: return .notDetermined
+        case .restricted: return .restricted
         }
     }
 

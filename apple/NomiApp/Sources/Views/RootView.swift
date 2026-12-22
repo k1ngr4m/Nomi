@@ -33,6 +33,8 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 Task { await state.handleAppBecameActive() }
+            } else if newPhase == .background {
+                state.handleAppEnteredBackground()
             }
         }
         .onChange(of: state.navigateToStreamTrigger) { _, _ in

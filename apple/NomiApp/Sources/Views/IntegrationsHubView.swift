@@ -202,7 +202,7 @@ struct IntegrationsHubView: View {
                 if selectedCategory == .all || selectedCategory == .native {
                     let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                     let showCalendar = q.isEmpty || "日历提醒苹果系统".contains(q) || "apple".contains(q) || "calendar".contains(q)
-                    let showLocation = q.isEmpty || "定位位置坐标地理天气出行".contains(q) || "location".contains(q) || "gps".contains(q)
+                    let showLocation = q.isEmpty || "定位位置坐标地理天气出行".contains(q) || "location".contains(q) || "iphone".contains(q) || "gps".contains(q)
                     let showHealth = q.isEmpty || "苹果健康睡眠步数心率运动体能训练血氧体重健康数据".contains(q) || "apple".contains(q) || "health".contains(q)
 
                     if showCalendar || showLocation || showHealth {
@@ -230,13 +230,7 @@ struct IntegrationsHubView: View {
                                 NavigationLink {
                                     LocationIntegrationDetailView(state: state)
                                 } label: {
-                                    integrationRowContent(
-                                        title: "定位服务（当前位置）",
-                                        subtitle: locationSubtitle,
-                                        iconName: "location.fill",
-                                        iconColors: [Color(red: 0.16, green: 0.56, blue: 0.98), Color(red: 0.08, green: 0.38, blue: 0.86)],
-                                        isConnected: state.locationAuthState == .authorized
-                                    )
+                                    locationIntegrationRow
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -322,14 +316,50 @@ struct IntegrationsHubView: View {
         return "对话与晨间简报按需查询实时天气、预报与预警"
     }
 
-    private var locationSubtitle: String {
-        if let latest = state.latestLocation {
-            return latest.displaySubtitle
+    private var locationDisplayTitle: String {
+        #if os(iOS)
+        return "iPhone Location"
+        #else
+        return "Mac Location"
+        #endif
+    }
+
+    private var locationIntegrationRow: some View {
+        HStack(spacing: 14) {
+            locationPinBadge(size: 44, cornerRadius: 12, pinSize: 22)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(locationDisplayTitle)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text("获取当前位置，作为参考")
+                    .font(.caption)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if state.locationAuthState == .authorized {
+                Image(systemName: "checkmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color.green)
+                    .frame(width: 32, height: 32)
+                    .background(Color.green.opacity(0.16), in: Circle())
+            } else {
+                Image(systemName: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                    .frame(width: 32, height: 32)
+                    .background(NomiTheme.hairline.opacity(0.6), in: Circle())
+            }
         }
-        if state.locationAuthState == .authorized {
-            return "已授权定位 · 点击更新当前位置"
-        }
-        return "获取当前位置，提供更贴合所在地的建议与简报"
+        .padding(14)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(NomiTheme.hairline, lineWidth: 0.6)
+        )
     }
 
     private var filteredMailSpecs: [MailIntegrationSpec] {

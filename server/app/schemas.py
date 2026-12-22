@@ -279,12 +279,22 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=6, max_length=128)
     display_name: str = Field(default="", max_length=80)
     device_name: str = Field(default="", max_length=120)
+    device_id: str = Field(default="", max_length=80)
+    device_type: str = Field(default="", max_length=24)
+    model_name: str = Field(default="", max_length=120)
+    os_name: str = Field(default="", max_length=32)
+    os_version: str = Field(default="", max_length=32)
 
 
 class LoginRequest(BaseModel):
     identifier: str = Field(..., min_length=1, max_length=160)
     password: str = Field(..., min_length=1, max_length=128)
     device_name: str = Field(default="", max_length=120)
+    device_id: str = Field(default="", max_length=80)
+    device_type: str = Field(default="", max_length=24)
+    model_name: str = Field(default="", max_length=120)
+    os_name: str = Field(default="", max_length=32)
+    os_version: str = Field(default="", max_length=32)
 
 
 class AppleAuthRequest(BaseModel):
@@ -292,6 +302,11 @@ class AppleAuthRequest(BaseModel):
     full_name: str = Field(default="", max_length=80)
     email: str | None = Field(default=None, max_length=160)
     device_name: str = Field(default="", max_length=120)
+    device_id: str = Field(default="", max_length=80)
+    device_type: str = Field(default="", max_length=24)
+    model_name: str = Field(default="", max_length=120)
+    os_name: str = Field(default="", max_length=32)
+    os_version: str = Field(default="", max_length=32)
 
 
 class ChangePasswordRequest(BaseModel):
@@ -433,3 +448,60 @@ class AppleHealthStateOut(BaseModel):
     daily_summaries: list[AppleHealthDailySummary] = Field(default_factory=list)
     latest_metrics: list[AppleHealthMetricItem] = Field(default_factory=list)
     recent_workouts: list[AppleHealthWorkout] = Field(default_factory=list)
+
+
+DevicePermissionKey = Literal["location", "apple_health", "calendar", "reminders"]
+DeviceSystemAuthStatus = Literal[
+    "authorized", "denied", "not_determined", "restricted", "unsupported"
+]
+DeviceTypeLiteral = Literal["iphone", "mac"]
+
+
+class DevicePermissionReportIn(BaseModel):
+    key: DevicePermissionKey
+    system_status: DeviceSystemAuthStatus = "not_determined"
+    last_uploaded_at: datetime | None = None
+
+
+class DevicePermissionPatchIn(BaseModel):
+    key: DevicePermissionKey
+    sharing_enabled: bool | None = None
+    system_status: DeviceSystemAuthStatus | None = None
+    last_uploaded_at: datetime | None = None
+
+
+class DevicePermissionOut(BaseModel):
+    key: DevicePermissionKey
+    system_status: DeviceSystemAuthStatus = "not_determined"
+    sharing_enabled: bool = False
+    last_uploaded_at: datetime | None = None
+
+
+class DeviceHeartbeatRequest(BaseModel):
+    device_id: str = Field(..., min_length=1, max_length=80)
+    device_name: str = Field(default="", max_length=120)
+    device_type: DeviceTypeLiteral
+    model_name: str = Field(default="", max_length=120)
+    os_name: str = Field(default="", max_length=32)
+    os_version: str = Field(default="", max_length=32)
+    permissions: list[DevicePermissionReportIn] = Field(default_factory=list)
+
+
+class DevicePermissionsUpdateRequest(BaseModel):
+    permissions: list[DevicePermissionPatchIn] = Field(default_factory=list)
+
+
+class DeviceOut(BaseModel):
+    device_id: str
+    device_name: str
+    device_type: DeviceTypeLiteral
+    model_name: str = ""
+    os_name: str = ""
+    os_version: str = ""
+    is_current: bool = False
+    is_online: bool = False
+    is_logged_in: bool = True
+    last_seen_at: datetime | None = None
+    permissions: list[DevicePermissionOut] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime

@@ -110,7 +110,8 @@ public actor NomiAPIClient {
         username: String?,
         password: String,
         displayName: String = "",
-        deviceName: String = ""
+        deviceName: String = "",
+        deviceProfile: DeviceProfile? = nil
     ) async throws -> AuthResponse {
         struct Body: Encodable {
             let email: String?
@@ -118,13 +119,23 @@ public actor NomiAPIClient {
             let password: String
             let display_name: String
             let device_name: String
+            let device_id: String
+            let device_type: String
+            let model_name: String
+            let os_name: String
+            let os_version: String
         }
         let body = Body(
             email: email?.isEmpty == true ? nil : email,
             username: username?.isEmpty == true ? nil : username,
             password: password,
             display_name: displayName,
-            device_name: deviceName
+            device_name: deviceProfile?.deviceName ?? deviceName,
+            device_id: deviceProfile?.deviceID ?? "",
+            device_type: deviceProfile?.deviceType.rawValue ?? "",
+            model_name: deviceProfile?.modelName ?? "",
+            os_name: deviceProfile?.osName ?? "",
+            os_version: deviceProfile?.osVersion ?? ""
         )
         let data = try NomiJSON.makeEncoder().encode(body)
         let req = try makeRequest(path: "/api/auth/register", method: "POST", body: data)
@@ -134,15 +145,30 @@ public actor NomiAPIClient {
     public func login(
         identifier: String,
         password: String,
-        deviceName: String = ""
+        deviceName: String = "",
+        deviceProfile: DeviceProfile? = nil
     ) async throws -> AuthResponse {
         struct Body: Encodable {
             let identifier: String
             let password: String
             let device_name: String
+            let device_id: String
+            let device_type: String
+            let model_name: String
+            let os_name: String
+            let os_version: String
         }
         let data = try NomiJSON.makeEncoder().encode(
-            Body(identifier: identifier, password: password, device_name: deviceName)
+            Body(
+                identifier: identifier,
+                password: password,
+                device_name: deviceProfile?.deviceName ?? deviceName,
+                device_id: deviceProfile?.deviceID ?? "",
+                device_type: deviceProfile?.deviceType.rawValue ?? "",
+                model_name: deviceProfile?.modelName ?? "",
+                os_name: deviceProfile?.osName ?? "",
+                os_version: deviceProfile?.osVersion ?? ""
+            )
         )
         let req = try makeRequest(path: "/api/auth/login", method: "POST", body: data)
         return try await send(req)
@@ -152,20 +178,31 @@ public actor NomiAPIClient {
         identityToken: String,
         fullName: String = "",
         email: String? = nil,
-        deviceName: String = ""
+        deviceName: String = "",
+        deviceProfile: DeviceProfile? = nil
     ) async throws -> AuthResponse {
         struct Body: Encodable {
             let identity_token: String
             let full_name: String
             let email: String?
             let device_name: String
+            let device_id: String
+            let device_type: String
+            let model_name: String
+            let os_name: String
+            let os_version: String
         }
         let data = try NomiJSON.makeEncoder().encode(
             Body(
                 identity_token: identityToken,
                 full_name: fullName,
                 email: email?.isEmpty == true ? nil : email,
-                device_name: deviceName
+                device_name: deviceProfile?.deviceName ?? deviceName,
+                device_id: deviceProfile?.deviceID ?? "",
+                device_type: deviceProfile?.deviceType.rawValue ?? "",
+                model_name: deviceProfile?.modelName ?? "",
+                os_name: deviceProfile?.osName ?? "",
+                os_version: deviceProfile?.osVersion ?? ""
             )
         )
         let req = try makeRequest(path: "/api/auth/apple", method: "POST", body: data)
@@ -632,5 +669,59 @@ public actor NomiAPIClient {
     public func clearAppleHealthData() async throws -> AppleHealthState {
         let req = try makeRequest(path: "/api/apple-health/data", method: "DELETE")
         return try await send(req)
+    }
+
+    // MARK: - Connected Devices
+
+    public func fetchConnectedDevices() async throws -> [ConnectedDevice] {
+        let req = try makeRequest(path: "/api/devices")
+        return try await send(req)
+    }
+
+    public func sendDeviceHeartbeat(_ payload: DeviceHeartbeatPayload) async throws -> ConnectedDevice {
+        let data = try NomiJSON.makeEncoder().encode(payload)
+        let req = try makeRequest(path: "/api/devices/heartbeat", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func fetchConnectedDevice(deviceID: String) async throws -> ConnectedDevice {
+        let encoded = deviceID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? deviceID
+        let req = try makeRequest(path: "/api/devices/\(encoded)")
+        return try await send(req)
+    }
+
+    public func updateDevicePermissions(
+        deviceID: String,
+        patches: [DevicePermissionPatch]
+    ) async throws -> ConnectedDevice {
+        struct Body: Encodable {
+            let permissions: [DevicePermissionPatch]
+        }
+        let encoded = deviceID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? deviceID
+        let data = try NomiJSON.makeEncoder().encode(Body(permissions: patches))
+        let req = try makeRequest(path: "/api/devices/\(encoded)/permissions", method: "PATCH", body: data)
+        return try await send(req)
+    }
+
+    public func logoutDevice(deviceID: String) async throws -> ConnectedDevice {
+        let encoded = deviceID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? deviceID
+        let req = try makeRequest(path: "/api/devices/\(encoded)/logout", method: "POST")
+        return try await send(req)
+    }
+
+    public func removeDevice(deviceID: String) async throws {
+        let encoded = deviceID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? deviceID
+        let req = try makeRequest(path: "/api/devices/\(encoded)", method: "DELETE")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 {
+            throw NomiAPIError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
     }
 }

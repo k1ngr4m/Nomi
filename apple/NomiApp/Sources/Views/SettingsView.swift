@@ -96,15 +96,39 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
                 }
 
-                Section("系统设置") {
+                Section("连接器") {
                     NavigationLink {
                         IntegrationsHubView(state: state)
                     } label: {
-                        Label("应用与集成中心", systemImage: "square.grid.2x2")
+                        Label("应用与集成", systemImage: "square.grid.2x2")
                             .font(.subheadline)
                             .foregroundStyle(NomiTheme.inkPrimary)
                     }
 
+                    NavigationLink {
+                        ConnectedDevicesView(state: state)
+                    } label: {
+                        HStack {
+                            Label("连接设备", systemImage: "laptopcomputer.and.iphone")
+                                .font(.subheadline)
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                            Spacer()
+                            if !state.connectedDevices.isEmpty {
+                                let onlineCount = state.connectedDevices.filter(\.isOnline).count
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(onlineCount > 0 ? Color.green : Color.gray.opacity(0.5))
+                                        .frame(width: 7, height: 7)
+                                    Text("\(state.connectedDevices.count) 台设备")
+                                        .font(.caption)
+                                        .foregroundStyle(NomiTheme.inkSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("系统设置") {
                     NavigationLink {
                         PreferencesSettingsView(state: state)
                     } label: {

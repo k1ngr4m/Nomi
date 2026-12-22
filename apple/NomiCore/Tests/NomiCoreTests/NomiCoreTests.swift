@@ -286,4 +286,152 @@ struct NomiCoreTests {
         #expect(NomiAppState.messageNeedsHealth("今天步数够不够？") == true)
         #expect(NomiAppState.messageNeedsHealth("帮我润色一段邮件") == false)
     }
+
+    @Test("NomiJSON decodes ConnectedDevice and encodes DeviceHeartbeatPayload")
+    func testConnectedDeviceCoding() throws {
+        let json = """
+        {
+          "device_id": "ios-1234",
+          "device_name": "iPhone 15 Pro",
+          "device_type": "iphone",
+          "model_name": "iPhone 15 Pro",
+          "os_name": "iOS",
+          "os_version": "18.3",
+          "is_current": true,
+          "is_online": true,
+          "is_logged_in": true,
+          "last_seen_at": "2026-12-22T06:04:00Z",
+          "permissions": [
+            {
+              "key": "location",
+              "system_status": "authorized",
+              "sharing_enabled": true,
+              "last_uploaded_at": "2026-12-22T06:04:00Z"
+            },
+            {
+              "key": "apple_health",
+              "system_status": "authorized",
+              "sharing_enabled": true,
+              "last_uploaded_at": "2026-12-22T06:04:00Z"
+            },
+            {
+              "key": "calendar",
+              "system_status": "denied",
+              "sharing_enabled": false,
+              "last_uploaded_at": null
+            },
+            {
+              "key": "reminders",
+              "system_status": "not_determined",
+              "sharing_enabled": false,
+              "last_uploaded_at": null
+            }
+          ],
+          "created_at": "2026-12-22T05:00:00Z",
+          "updated_at": "2026-12-22T06:04:00Z"
+        }
+        """
+        let data = try #require(json.data(using: .utf8))
+        let device = try NomiJSON.makeDecoder().decode(ConnectedDevice.self, from: data)
+        #expect(device.deviceID == "ios-1234")
+        #expect(device.deviceType == .iphone)
+        #expect(device.listTitle == "iPhone 15 Pro (iOS 18.3)")
+        #expect(device.statusDisplayText == "本机 · 在线")
+        #expect(device.permissions.count == 4)
+        #expect(device.permission(for: .location)?.sharingEnabled == true)
+        #expect(device.permission(for: .calendar)?.systemStatus == .denied)
+
+        let profile = DeviceProfile(
+            deviceID: "mac-5678",
+            deviceName: "好吃哈奇的 MacBook Pro",
+            deviceType: .mac,
+            modelName: "MacBook Pro",
+            osName: "macOS",
+            osVersion: "15.3"
+        )
+        let hb = DeviceHeartbeatPayload(
+            profile: profile,
+            permissions: [
+                DevicePermissionReport(key: .location, systemStatus: .authorized),
+                DevicePermissionReport(key: .calendar, systemStatus: .authorized),
+            ]
+        )
+        let encoded = try NomiJSON.makeEncoder().encode(hb)
+        let encodedStr = try #require(String(data: encoded, encoding: .utf8))
+        #expect(encodedStr.contains("\"device_id\":\"mac-5678\""))
+        #expect(encodedStr.contains("\"device_type\":\"mac\""))
+        #expect(encodedStr.contains("\"system_status\":\"authorized\""))
+    }
+
+    @Test("MarkdownBlockParser parses headings, lists, quotes, tables, rules, and streaming code blocks")
+    func testMarkdownBlockParser() {
+        let sample = """
+        # 今日总结
+
+        这是一段包含 **粗体** 和 `inline` 的文字。
+
+        - [x] 完成连接设备开发
+        - [ ] 适配对话 Markdown
+          - 子项说明
+
+        1. 第一步
+        2. 第二步
+
+        > 提示：这是一段引用
+        > - 引用里的列表
+
+        | 项目 | 状态 | 进度 |
+        | :--- | :---: | ---: |
+        | 后端 | 完成 | 100% |
+        | 客户端 | 进行中 | 90% |
+
+        ---
+
+        ```swift
+        let greeting = "Hello Nomi"
+        print(greeting)
+        ```
+        """
+
+        let blocks = MarkdownBlockParser.parse(sample)
+        #expect(blocks.count == 8)
+        #expect(blocks[0] == .heading(level: 1, text: "今日总结"))
+        #expect(blocks[1] == .paragraph(text: "这是一段包含 **粗体** 和 `inline` 的文字。"))
+        if case let .bulletList(items) = blocks[2] {
+            #expect(items.count == 3)
+            #expect(items[0].isTask && items[0].isChecked)
+            #expect(items[1].isTask && !items[1].isChecked)
+            #expect(items[2].indentLevel == 1)
+        } else {
+            Issue.record("Expected bulletList at index 2")
+        }
+        if case let .orderedList(items) = blocks[3] {
+            #expect(items.count == 2)
+            #expect(items[0].marker == "1.")
+            #expect(items[1].marker == "2.")
+        } else {
+            Issue.record("Expected orderedList at index 3")
+        }
+        if case let .blockquote(inner) = blocks[4] {
+            #expect(inner.count == 2)
+        } else {
+            Issue.record("Expected blockquote at index 4")
+        }
+        if case let .table(headers, alignments, rows) = blocks[5] {
+            #expect(headers == ["项目", "状态", "进度"])
+            #expect(alignments == [.leading, .center, .trailing])
+            #expect(rows.count == 2)
+            #expect(rows[0] == ["后端", "完成", "100%"])
+        } else {
+            Issue.record("Expected table at index 5")
+        }
+        #expect(blocks[6] == .thematicBreak)
+        #expect(blocks[7] == .codeBlock(language: "swift", code: "let greeting = \"Hello Nomi\"\nprint(greeting)", isClosed: true))
+
+        // Streaming unclosed code fence should still parse gracefully
+        let streaming = "正在写代码：\n\n```python\ndef hello():\n    return 42"
+        let streamingBlocks = MarkdownBlockParser.parse(streaming)
+        #expect(streamingBlocks.count == 2)
+        #expect(streamingBlocks[1] == .codeBlock(language: "python", code: "def hello():\n    return 42", isClosed: false))
+    }
 }

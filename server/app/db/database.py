@@ -212,6 +212,16 @@ async def _run_sqlite_migrations(conn: AsyncConnection) -> None:
             text("CREATE INDEX IF NOT EXISTS ix_app_settings_key ON app_settings (key)")
         )
 
+    # Add device_id column to user_sessions if missing
+    session_cols = await _sqlite_table_columns(conn, "user_sessions")
+    if session_cols and "device_id" not in session_cols:
+        await conn.execute(
+            text("ALTER TABLE user_sessions ADD COLUMN device_id VARCHAR(80) NOT NULL DEFAULT ''")
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_user_sessions_device_id ON user_sessions (device_id)")
+        )
+
 
 async def init_db(database_url: str | None = None) -> None:
     engine = init_engine(database_url)

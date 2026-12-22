@@ -10,33 +10,75 @@ public actor EventKitManager {
 
     public init() {}
 
-    public func requestAccess() async -> (calendarGranted: Bool, remindersGranted: Bool) {
+    public func authorizationStates() -> (calendar: DeviceSystemAuthStatus, reminders: DeviceSystemAuthStatus) {
         #if canImport(EventKit)
-        let calGranted: Bool
-        do {
-            calGranted = try await store.requestFullAccessToEvents()
-        } catch {
-            calGranted = false
-        }
-        let remGranted: Bool
-        do {
-            remGranted = try await store.requestFullAccessToReminders()
-        } catch {
-            remGranted = false
-        }
-        return (calGranted, remGranted)
+        return (
+            Self.mapEKStatus(EKEventStore.authorizationStatus(for: .event)),
+            Self.mapEKStatus(EKEventStore.authorizationStatus(for: .reminder))
+        )
         #else
-        return (false, false)
+        return (.unsupported, .unsupported)
         #endif
     }
 
-    public func fetchUpcomingEvents(daysAhead: Int = 7) async -> [SyncedEventPayload] {
+    public func requestCalendarAccess() async -> Bool {
+        #if canImport(EventKit)
+        do {
+            return try await store.requestFullAccessToEvents()
+        } catch {
+            return false
+        }
+        #else
+        return false
+        #endif
+    }
+
+    public func requestRemindersAccess() async -> Bool {
+        #if canImport(EventKit)
+        do {
+            return try await store.requestFullAccessToReminders()
+        } catch {
+            return false
+        }
+        #else
+        return false
+        #endif
+    }
+
+    public func requestAccess() async -> (calendarGranted: Bool, remindersGranted: Bool) {
+        let calGranted = await requestCalendarAccess()
+        let remGranted = await requestRemindersAccess()
+        return (calGranted, remGranted)
+    }
+
+    #if canImport(EventKit)
+    private static func mapEKStatus(_ status: EKAuthorizationStatus) -> DeviceSystemAuthStatus {
+        switch status {
+        case .fullAccess, .writeOnly:
+            return .authorized
+        case .denied:
+            return .denied
+        case .restricted:
+            return .restricted
+        case .notDetermined:
+            return .notDetermined
+        @unknown default:
+            return .notDetermined
+        }
+    }
+    #endif
+
+    public func fetchUpcomingEvents(
+        daysAhead: Int = 7,
+        includeCalendar: Bool = true,
+        includeReminders: Bool = true
+    ) async -> [SyncedEventPayload] {
         #if canImport(EventKit)
         var results: [SyncedEventPayload] = []
 
         // Calendar events
         let eventStatus = EKEventStore.authorizationStatus(for: .event)
-        if eventStatus == .fullAccess {
+        if includeCalendar && eventStatus == .fullAccess {
             let now = Date()
             let start = Calendar.current.startOfDay(for: now)
             let end = Calendar.current.date(byAdding: .day, value: daysAhead, to: start) ?? now.addingTimeInterval(86400 * 7)
@@ -62,7 +104,7 @@ public actor EventKitManager {
 
         // Incomplete reminders
         let remStatus = EKEventStore.authorizationStatus(for: .reminder)
-        if remStatus == .fullAccess {
+        if includeReminders && remStatus == .fullAccess {
             let predicate = store.predicateForIncompleteReminders(
                 withDueDateStarting: nil,
                 ending: nil,

@@ -201,10 +201,7 @@ struct FullBriefingSheet: View {
 
                     Divider().overlay(NomiTheme.hairline)
 
-                    Text(markdownAttributed(briefing.summaryMarkdown))
-                        .font(.body)
-                        .lineSpacing(6)
-                        .foregroundStyle(NomiTheme.inkPrimary)
+                    NomiMarkdownView(markdown: briefing.summaryMarkdown)
                 }
                 .padding(24)
             }
@@ -216,12 +213,5 @@ struct FullBriefingSheet: View {
             }
         }
         .frame(minWidth: 380, minHeight: 420)
-    }
-
-    private func markdownAttributed(_ text: String) -> AttributedString {
-        (try? AttributedString(
-            markdown: text,
-            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )) ?? AttributedString(text)
     }
 }

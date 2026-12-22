@@ -33,6 +33,35 @@ public actor HealthKitManager {
         #endif
     }
 
+    public func readAuthorizationStatus(hasSyncedData: Bool, isEnabled: Bool) async -> DeviceSystemAuthStatus {
+        #if os(iOS)
+        guard HKHealthStore.isHealthDataAvailable() else {
+            return .unsupported
+        }
+        let readTypes = Self.allReadObjectTypes()
+        return await withCheckedContinuation { cont in
+            store.getRequestStatusForAuthorization(toShare: Set(), read: readTypes) { status, error in
+                if error != nil {
+                    cont.resume(returning: hasSyncedData || isEnabled ? .authorized : .notDetermined)
+                    return
+                }
+                switch status {
+                case .unnecessary:
+                    cont.resume(returning: .authorized)
+                case .shouldRequest:
+                    cont.resume(returning: .notDetermined)
+                case .unknown:
+                    cont.resume(returning: hasSyncedData || isEnabled ? .authorized : .notDetermined)
+                @unknown default:
+                    cont.resume(returning: .notDetermined)
+                }
+            }
+        }
+        #else
+        return .unsupported
+        #endif
+    }
+
     public func requestReadAuthorization() async throws {
         #if os(iOS)
         guard HKHealthStore.isHealthDataAvailable() else {
