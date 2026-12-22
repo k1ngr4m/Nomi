@@ -32,18 +32,122 @@ public struct NomiClientAction: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+public enum AttachmentKind: String, Codable, Sendable {
+    case image
+    case file
+}
+
+public struct StreamAttachmentInput: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public let kind: AttachmentKind
+    public let filename: String
+    public let mimeType: String
+    public let dataBase64: String
+    public let textContent: String?
+    public let sizeBytes: Int
+    public let previewData: Data?
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case filename
+        case mimeType = "mime_type"
+        case dataBase64 = "data_base64"
+        case textContent = "text_content"
+        case sizeBytes = "size_bytes"
+    }
+
+    public init(
+        id: String = UUID().uuidString,
+        kind: AttachmentKind,
+        filename: String,
+        mimeType: String,
+        dataBase64: String = "",
+        textContent: String? = nil,
+        sizeBytes: Int = 0,
+        previewData: Data? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.filename = filename
+        self.mimeType = mimeType
+        self.dataBase64 = dataBase64
+        self.textContent = textContent
+        self.sizeBytes = sizeBytes
+        self.previewData = previewData
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = UUID().uuidString
+        self.kind = try container.decode(AttachmentKind.self, forKey: .kind)
+        self.filename = try container.decode(String.self, forKey: .filename)
+        self.mimeType = try container.decode(String.self, forKey: .mimeType)
+        self.dataBase64 = try container.decodeIfPresent(String.self, forKey: .dataBase64) ?? ""
+        self.textContent = try container.decodeIfPresent(String.self, forKey: .textContent)
+        self.sizeBytes = try container.decodeIfPresent(Int.self, forKey: .sizeBytes) ?? 0
+        self.previewData = nil
+    }
+
+    public var summary: MessageAttachmentSummary {
+        MessageAttachmentSummary(
+            id: id,
+            kind: kind,
+            filename: filename,
+            mimeType: mimeType,
+            sizeBytes: sizeBytes
+        )
+    }
+}
+
+public struct MessageAttachmentSummary: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public let kind: AttachmentKind
+    public let filename: String
+    public let mimeType: String
+    public let sizeBytes: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case kind
+        case filename
+        case mimeType = "mime_type"
+        case sizeBytes = "size_bytes"
+    }
+
+    public init(
+        id: String = UUID().uuidString,
+        kind: AttachmentKind,
+        filename: String,
+        mimeType: String,
+        sizeBytes: Int = 0
+    ) {
+        self.id = id
+        self.kind = kind
+        self.filename = filename
+        self.mimeType = mimeType
+        self.sizeBytes = sizeBytes
+    }
+}
+
 public struct MessageMetadata: Codable, Sendable, Equatable {
     public var clientActions: [NomiClientAction]?
     public var memoryIDs: [String]?
+    public var attachments: [MessageAttachmentSummary]?
 
     enum CodingKeys: String, CodingKey {
         case clientActions = "client_actions"
         case memoryIDs = "memory_ids"
+        case attachments
     }
 
-    public init(clientActions: [NomiClientAction]? = nil, memoryIDs: [String]? = nil) {
+    public init(
+        clientActions: [NomiClientAction]? = nil,
+        memoryIDs: [String]? = nil,
+        attachments: [MessageAttachmentSummary]? = nil
+    ) {
         self.clientActions = clientActions
         self.memoryIDs = memoryIDs
+        self.attachments = attachments
     }
 }
 
@@ -409,24 +513,6 @@ public struct EmailSyncResult: Codable, Sendable {
         case syncedAccounts = "synced_accounts"
         case fetchedEmails = "fetched_emails"
         case errors
-    }
-}
-
-public struct SyncedSMS: Codable, Sendable, Identifiable, Equatable {
-    public let id: String
-    public let sender: String
-    public let body: String
-    public let receivedAt: Date
-    public let source: String
-    public let createdAt: Date
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case sender
-        case body
-        case receivedAt = "received_at"
-        case source
-        case createdAt = "created_at"
     }
 }
 

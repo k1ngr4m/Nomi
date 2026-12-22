@@ -15,7 +15,6 @@ from app.llm.router import LLMRouter, llm_router
 from app.schemas import BriefingOut
 from app.services.calendar_service import format_schedule_for_prompt, list_upcoming_events
 from app.services.email_service import format_emails_for_prompt, list_recent_emails
-from app.services.sms_service import format_sms_for_prompt, list_recent_sms
 from app.services.memory_service import format_memories_for_prompt, list_memories
 from app.services.push_service import send_push_webhook
 from app.services.settings_service import get_preferences, resolve_provider_spec
@@ -125,7 +124,6 @@ async def generate_today_briefing(
 
     events = await list_upcoming_events(db, user_id, days_ahead=2)
     recent_emails = await list_recent_emails(db, user_id, limit=10)
-    recent_sms = await list_recent_sms(db, user_id, limit=10)
     memories = await list_memories(db, user_id, limit=12)
     latest_location = await get_latest_location(db, user_id)
     recent_res = await db.execute(
@@ -143,7 +141,6 @@ async def generate_today_briefing(
 
     schedule_text = format_schedule_for_prompt(events, tz_name=prefs.timezone)
     emails_text = format_emails_for_prompt(recent_emails, tz_name=prefs.timezone)
-    sms_text = format_sms_for_prompt(recent_sms, tz_name=prefs.timezone)
     memories_text = format_memories_for_prompt(memories)
     location_text = format_location_for_prompt(latest_location, tz_name=prefs.timezone)
     provider = await resolve_provider_spec(db, user_id, provider_id=provider_id)
@@ -160,7 +157,6 @@ async def generate_today_briefing(
             memories_text=memories_text,
             recent_chat_text=recent_chat_text,
             emails_text=emails_text,
-            sms_text=sms_text,
             location_text=location_text,
         )
         try:

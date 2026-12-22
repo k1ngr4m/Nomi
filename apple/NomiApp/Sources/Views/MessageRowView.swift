@@ -10,17 +10,50 @@ struct MessageRowView: View {
         if message.role == .user {
             HStack {
                 Spacer(minLength: 48)
-                VStack(alignment: .trailing, spacing: 4) {
-                    Text(message.content)
-                        .font(.body)
-                        .lineSpacing(4)
-                        .foregroundStyle(NomiTheme.inkPrimary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(
-                            NomiTheme.userPill,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        )
+                VStack(alignment: .trailing, spacing: 6) {
+                    if let attachments = message.metadata.attachments, !attachments.isEmpty {
+                        VStack(alignment: .trailing, spacing: 6) {
+                            ForEach(attachments) { att in
+                                HStack(spacing: 6) {
+                                    Image(systemName: att.kind == .image ? "photo" : "doc.text")
+                                        .font(.caption)
+                                        .foregroundStyle(NomiTheme.accent)
+                                    Text(att.filename)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(NomiTheme.inkPrimary)
+                                        .lineLimit(1)
+                                    if att.sizeBytes > 0 {
+                                        Text(ByteCountFormatter.string(fromByteCount: Int64(att.sizeBytes), countStyle: .file))
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(NomiTheme.inkSecondary)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    NomiTheme.elevated,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(NomiTheme.hairline, lineWidth: 0.75)
+                                )
+                            }
+                        }
+                    }
+
+                    if !message.content.isEmpty {
+                        Text(message.content)
+                            .font(.body)
+                            .lineSpacing(4)
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(
+                                NomiTheme.userPill,
+                                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            )
+                    }
 
                     Text(message.createdAt.formatted(date: .omitted, time: .shortened))
                         .font(.caption2.monospacedDigit())

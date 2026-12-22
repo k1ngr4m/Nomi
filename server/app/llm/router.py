@@ -91,7 +91,7 @@ class LLMRouter:
     async def stream_chat(
         self,
         provider: ProviderSpec | None,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         temperature: float = 0.6,
     ) -> AsyncGenerator[str, None]:
         if provider is None or not provider.api_key.strip():
@@ -114,7 +114,7 @@ class LLMRouter:
     async def complete_chat(
         self,
         provider: ProviderSpec | None,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         temperature: float = 0.3,
     ) -> str:
         chunks: list[str] = []
@@ -203,10 +203,36 @@ class LLMRouter:
                 {str(item["id"]) for item in data.get("data", []) if isinstance(item, dict) and item.get("id")}
             )
 
+    @staticmethod
+    def _format_openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        formatted: list[dict[str, Any]] = []
+        for msg in messages:
+            content = msg.get("content")
+            if isinstance(content, list):
+                parts: list[dict[str, Any]] = []
+                for item in content:
+                    if not isinstance(item, dict):
+                        continue
+                    kind = item.get("type")
+                    if kind == "text":
+                        parts.append({"type": "text", "text": str(item.get("text", ""))})
+                    elif kind == "image" and item.get("data_base64"):
+                        mime = item.get("mime_type") or "image/jpeg"
+                        parts.append(
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": f"data:{mime};base64,{item['data_base64']}"},
+                            }
+                        )
+                formatted.append({"role": msg["role"], "content": parts})
+            else:
+                formatted.append({"role": msg["role"], "content": content})
+        return formatted
+
     async def _stream_openai_compatible(
         self,
         provider: ProviderSpec,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         temperature: float,
     ) -> AsyncGenerator[str, None]:
         url = f"{provider.base_url.rstrip('/')}/chat/completions"
@@ -216,7 +242,7 @@ class LLMRouter:
         }
         payload: dict[str, Any] = {
             "model": provider.chat_model,
-            "messages": messages,
+            "messages": self._format_openai_messages(messages),
             "stream": True,
         }
         if _supports_custom_temperature(provider.chat_model):
@@ -256,17 +282,52 @@ class LLMRouter:
                             continue
                     return
 
+    @staticmethod
+    def _format_anthropic_content(content: Any) -> Any:
+        if not isinstance(content, list):
+            return content
+        blocks: list[dict[str, Any]] = []
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("type")
+            if kind == "text":
+                blocks.append({"type": "text", "text": str(item.get("text", ""))})
+            elif kind == "image" and item.get("data_base64"):
+                blocks.append(
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": item.get("mime_type") or "image/jpeg",
+                            "data": item["data_base64"],
+                        },
+                    }
+                )
+            elif kind == "document" and item.get("data_base64"):
+                blocks.append(
+                    {
+                        "type": "document",
+                        "source": {
+                            "type": "base64",
+                            "media_type": item.get("mime_type") or "application/pdf",
+                            "data": item["data_base64"],
+                        },
+                    }
+                )
+        return blocks
+
     async def _stream_anthropic(
         self,
         provider: ProviderSpec,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         temperature: float,
     ) -> AsyncGenerator[str, None]:
         base = provider.base_url.rstrip("/") or "https://api.anthropic.com"
         url = f"{base}/v1/messages" if not base.endswith("/v1") else f"{base}/messages"
-        system_parts = [m["content"] for m in messages if m["role"] == "system"]
+        system_parts = [str(m["content"]) for m in messages if m["role"] == "system"]
         chat_messages = [
-            {"role": m["role"], "content": m["content"]}
+            {"role": m["role"], "content": self._format_anthropic_content(m["content"])}
             for m in messages
             if m["role"] in ("user", "assistant")
         ]
@@ -302,21 +363,43 @@ class LLMRouter:
                     except json.JSONDecodeError:
                         continue
 
+    @staticmethod
+    def _format_gemini_parts(content: Any) -> list[dict[str, Any]]:
+        if not isinstance(content, list):
+            return [{"text": str(content)}]
+        parts: list[dict[str, Any]] = []
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("type")
+            if kind == "text":
+                parts.append({"text": str(item.get("text", ""))})
+            elif kind in ("image", "document") and item.get("data_base64"):
+                parts.append(
+                    {
+                        "inlineData": {
+                            "mimeType": item.get("mime_type") or "image/jpeg",
+                            "data": item["data_base64"],
+                        }
+                    }
+                )
+        return parts or [{"text": ""}]
+
     async def _stream_gemini(
         self,
         provider: ProviderSpec,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         temperature: float,
     ) -> AsyncGenerator[str, None]:
         base = provider.base_url.rstrip("/") or "https://generativelanguage.googleapis.com/v1beta"
         url = f"{base}/models/{provider.chat_model}:streamGenerateContent?alt=sse&key={provider.api_key}"
-        system_parts = [m["content"] for m in messages if m["role"] == "system"]
+        system_parts = [str(m["content"]) for m in messages if m["role"] == "system"]
         contents = []
         for m in messages:
             if m["role"] == "system":
                 continue
             role = "model" if m["role"] == "assistant" else "user"
-            contents.append({"role": role, "parts": [{"text": m["content"]}]})
+            contents.append({"role": role, "parts": self._format_gemini_parts(m["content"])})
 
         payload: dict[str, Any] = {
             "contents": contents,

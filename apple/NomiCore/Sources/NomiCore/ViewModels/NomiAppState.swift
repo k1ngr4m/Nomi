@@ -44,9 +44,6 @@ public final class NomiAppState {
     public var recentEmails: [SyncedEmail] = []
     public var isSyncingEmails: Bool = false
 
-    // SMS (iOS Shortcuts)
-    public var recentSMS: [SyncedSMS] = []
-
     // Location (CoreLocation / iOS Shortcuts)
     public var locationHistory: [LocationSnapshot] = []
     public var latestLocation: LocationSnapshot? { locationHistory.first }
@@ -119,7 +116,6 @@ public final class NomiAppState {
             async let prefsTask = api.fetchPreferences()
             async let emailAccTask = api.fetchEmailAccounts()
             async let recentEmailTask = api.fetchRecentEmails(limit: 20)
-            async let recentSMSTask = api.fetchRecentSMS(limit: 30)
             async let locationHistoryTask = api.fetchLocationHistory(limit: 20)
 
             self.messages = try await msgsTask
@@ -129,7 +125,6 @@ public final class NomiAppState {
             self.preferences = try await prefsTask
             self.emailAccounts = (try? await emailAccTask) ?? []
             self.recentEmails = (try? await recentEmailTask) ?? []
-            self.recentSMS = (try? await recentSMSTask) ?? []
             self.locationHistory = (try? await locationHistoryTask) ?? []
             self.locationAuthState = locationManager.authorizationState
 
@@ -272,7 +267,6 @@ public final class NomiAppState {
         preferences = UserPreferences()
         emailAccounts = []
         recentEmails = []
-        recentSMS = []
         locationHistory = []
     }
 
@@ -285,14 +279,17 @@ public final class NomiAppState {
         await sendMessage(trimmed)
     }
 
-    public func sendMessage(_ rawContent: String) async {
+    public func sendMessage(_ rawContent: String, attachments: [StreamAttachmentInput] = []) async {
         let trimmed = rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isStreaming else { return }
+        guard (!trimmed.isEmpty || !attachments.isEmpty), !isStreaming else { return }
 
         isStreaming = true
         errorBanner = nil
 
-        let optimisticUser = StreamMessage(role: .user, content: trimmed)
+        let optimisticMeta = MessageMetadata(
+            attachments: attachments.isEmpty ? nil : attachments.map(\.summary)
+        )
+        let optimisticUser = StreamMessage(role: .user, content: trimmed, metadata: optimisticMeta)
         let placeholderAssistantID = "streaming-\(UUID().uuidString)"
         let placeholderAssistant = StreamMessage(id: placeholderAssistantID, role: .assistant, content: "")
 
@@ -311,7 +308,7 @@ public final class NomiAppState {
         }
 
         do {
-            let stream = await api.sendMessageStream(content: trimmed)
+            let stream = await api.sendMessageStream(content: trimmed, attachments: attachments)
             for try await chunk in stream {
                 switch chunk {
                 case let .userMessage(confirmedUser):
@@ -574,46 +571,6 @@ public final class NomiAppState {
             } else {
                 showToast("已同步 \(res.fetchedEmails) 封近期邮件")
             }
-        } catch {
-            errorBanner = error.localizedDescription
-        }
-    }
-
-    // MARK: - SMS (iOS Shortcuts)
-
-    public var smsWebhookURL: String {
-        let base = NomiServerDefaults.serverURL
-        let token = currentUser?.shortcutToken.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if token.isEmpty {
-            return "\(base)/api/sms/ingest"
-        }
-        return "\(base)/api/sms/ingest?token=\(token)"
-    }
-
-    public func reloadSMS() async {
-        if let fetched = try? await api.fetchRecentSMS(limit: 30) {
-            recentSMS = fetched
-        }
-    }
-
-    public func sendTestSMS() async {
-        do {
-            let created = try await api.ingestTestSMS(
-                sender: "Nomi 测试",
-                body: "【顺丰速运】您的快件已放至丰巢快递柜，取件码 829104（此为测试短信）。"
-            )
-            recentSMS.removeAll { $0.id == created.id }
-            recentSMS.insert(created, at: 0)
-            showToast("测试短信已成功写入后端")
-        } catch {
-            errorBanner = error.localizedDescription
-        }
-    }
-
-    public func deleteSMS(_ item: SyncedSMS) async {
-        do {
-            try await api.deleteSMS(id: item.id)
-            recentSMS.removeAll { $0.id == item.id }
         } catch {
             errorBanner = error.localizedDescription
         }

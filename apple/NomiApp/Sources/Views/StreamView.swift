@@ -1,4 +1,12 @@
 import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
+import ImageIO
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 import NomiCore
 
 struct StreamView: View {
@@ -6,6 +14,14 @@ struct StreamView: View {
     let showInlineBriefingCard: Bool
     @FocusState private var isComposerFocused: Bool
     @State private var composerResetID = UUID()
+    @State private var pendingAttachments: [StreamAttachmentInput] = []
+    @State private var showPhotoPicker = false
+    @State private var showFileImporter = false
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @State private var isProcessingAttachment = false
+
+    private let maxAttachmentCount = 5
+    private let maxFileBytes = 10 * 1024 * 1024
 
     var body: some View {
         VStack(spacing: 0) {
@@ -103,6 +119,25 @@ struct StreamView: View {
             }
         }
         .animation(.spring(duration: 0.25), value: state.toastMessage)
+        .photosPicker(
+            isPresented: $showPhotoPicker,
+            selection: $selectedPhotoItems,
+            maxSelectionCount: max(1, maxAttachmentCount - pendingAttachments.count),
+            matching: .images
+        )
+        .onChange(of: selectedPhotoItems) { _, newItems in
+            guard !newItems.isEmpty else { return }
+            let itemsToLoad = newItems
+            selectedPhotoItems = []
+            Task { await loadPickedPhotos(itemsToLoad) }
+        }
+        .fileImporter(
+            isPresented: $showFileImporter,
+            allowedContentTypes: [.item],
+            allowsMultipleSelection: true
+        ) { result in
+            handleFileImport(result)
+        }
     }
 
     private var emptyWelcomeView: some View {
@@ -160,60 +195,87 @@ struct StreamView: View {
         VStack(spacing: 0) {
             Divider().overlay(NomiTheme.hairline)
 
-            HStack(alignment: .bottom, spacing: 10) {
-                Button {
-                    Task { await state.syncCurrentLocation(requestPermissionIfNeeded: true) }
-                } label: {
-                    Group {
-                        if state.isSyncingLocation {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: state.latestLocation != nil ? "location.fill" : "location")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(state.latestLocation != nil ? NomiTheme.accent : NomiTheme.inkSecondary)
+            VStack(alignment: .leading, spacing: 8) {
+                if !pendingAttachments.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(pendingAttachments) { attachment in
+                                pendingAttachmentChip(attachment)
+                            }
                         }
+                        .padding(.top, 4)
                     }
-                    .frame(width: 30, height: 34)
                 }
-                .buttonStyle(.plain)
-                .disabled(state.isSyncingLocation)
-                .help(state.latestLocation.map { "当前位置：\($0.displayTitle)（点击更新）" } ?? "更新当前位置")
 
-                TextField(
-                    "交代一件事、记录一个想法，或直接问我...",
-                    text: composerBinding(for: composerResetID),
-                    axis: .vertical
-                )
-                    .id(composerResetID)
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...6)
-                    .font(.body)
-                    .foregroundStyle(NomiTheme.inkPrimary)
-                    .focused($isComposerFocused)
-                    .padding(.vertical, 8)
-                    .padding(.leading, 6)
-                    .onSubmit {
-                        #if os(macOS)
+                HStack(alignment: .bottom, spacing: 10) {
+                    Menu {
+                        Button {
+                            showPhotoPicker = true
+                        } label: {
+                            Label("选择图片", systemImage: "photo")
+                        }
+
+                        Button {
+                            showFileImporter = true
+                        } label: {
+                            Label("选择文件", systemImage: "doc")
+                        }
+                    } label: {
+                        Group {
+                            if isProcessingAttachment {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 17, weight: .medium))
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                            }
+                        }
+                        .frame(width: 30, height: 34)
+                        .contentShape(Rectangle())
+                    }
+                    #if os(macOS)
+                    .menuStyle(.borderlessButton)
+                    #endif
+                    .menuIndicator(.hidden)
+                    .disabled(isProcessingAttachment || pendingAttachments.count >= maxAttachmentCount)
+                    .help("添加图片或文件")
+
+                    TextField(
+                        "交代一件事、记录一个想法，或直接问我...",
+                        text: composerBinding(for: composerResetID),
+                        axis: .vertical
+                    )
+                        .id(composerResetID)
+                        .textFieldStyle(.plain)
+                        .lineLimit(1...6)
+                        .font(.body)
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                        .focused($isComposerFocused)
+                        .padding(.vertical, 8)
+                        .padding(.leading, 6)
+                        .onSubmit {
+                            #if os(macOS)
+                            submitComposer()
+                            #endif
+                        }
+
+                    Button {
                         submitComposer()
-                        #endif
+                    } label: {
+                        Image(systemName: state.isStreaming ? "ellipsis" : "arrow.up")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                            .frame(width: 34, height: 34)
+                            .background(
+                                canSend ? NomiTheme.accent : NomiTheme.hairline,
+                                in: Circle()
+                            )
                     }
-
-                Button {
-                    submitComposer()
-                } label: {
-                    Image(systemName: state.isStreaming ? "ellipsis" : "arrow.up")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .frame(width: 34, height: 34)
-                        .background(
-                            canSend ? NomiTheme.accent : NomiTheme.hairline,
-                            in: Circle()
-                        )
+                    .buttonStyle(.plain)
+                    .disabled(!canSend)
+                    .keyboardShortcut(.return, modifiers: .command)
                 }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .keyboardShortcut(.return, modifiers: .command)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -233,8 +295,202 @@ struct StreamView: View {
         .background(NomiTheme.canvas)
     }
 
+    @ViewBuilder
+    private func pendingAttachmentChip(_ attachment: StreamAttachmentInput) -> some View {
+        ZStack(alignment: .topTrailing) {
+            if attachment.kind == .image, let data = attachment.previewData, let image = makePlatformImage(from: data) {
+                image
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 56, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(NomiTheme.hairline, lineWidth: 0.75)
+                    )
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: attachment.kind == .image ? "photo" : "doc.text")
+                        .font(.subheadline)
+                        .foregroundStyle(NomiTheme.accent)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(attachment.filename)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                            .lineLimit(1)
+                        Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.sizeBytes), countStyle: .file))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+                    .frame(maxWidth: 140, alignment: .leading)
+                }
+                .padding(.leading, 10)
+                .padding(.trailing, 24)
+                .padding(.vertical, 8)
+                .background(
+                    NomiTheme.surface,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(NomiTheme.hairline, lineWidth: 0.75)
+                )
+            }
+
+            Button {
+                pendingAttachments.removeAll { $0.id == attachment.id }
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .background(NomiTheme.elevated, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .offset(x: 4, y: -4)
+        }
+        .padding(.trailing, 4)
+        .padding(.top, 4)
+    }
+
+    private func makePlatformImage(from data: Data) -> Image? {
+        #if canImport(UIKit)
+        guard let uiImage = UIImage(data: data) else { return nil }
+        return Image(uiImage: uiImage)
+        #elseif canImport(AppKit)
+        guard let nsImage = NSImage(data: data) else { return nil }
+        return Image(nsImage: nsImage)
+        #else
+        return nil
+        #endif
+    }
+
+    private func loadPickedPhotos(_ items: [PhotosPickerItem]) async {
+        isProcessingAttachment = true
+        defer { isProcessingAttachment = false }
+
+        for (index, item) in items.enumerated() {
+            guard pendingAttachments.count < maxAttachmentCount else { break }
+            do {
+                guard let rawData = try await item.loadTransferable(type: Data.self) else { continue }
+                let (encodedData, mimeType, ext) = Self.prepareImageData(rawData)
+                if encodedData.count > maxFileBytes {
+                    state.errorBanner = "图片过大（超过 10 MB），请换一张图片"
+                    continue
+                }
+                let filename = "photo-\(Int(Date().timeIntervalSince1970))-\(index + 1).\(ext)"
+                let attachment = StreamAttachmentInput(
+                    kind: .image,
+                    filename: filename,
+                    mimeType: mimeType,
+                    dataBase64: encodedData.base64EncodedString(),
+                    sizeBytes: encodedData.count,
+                    previewData: encodedData
+                )
+                pendingAttachments.append(attachment)
+            } catch {
+                state.errorBanner = "读取图片失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func handleFileImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case let .failure(error):
+            state.errorBanner = "选择文件失败：\(error.localizedDescription)"
+        case let .success(urls):
+            Task {
+                isProcessingAttachment = true
+                defer { isProcessingAttachment = false }
+
+                for url in urls {
+                    guard pendingAttachments.count < maxAttachmentCount else { break }
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if accessed {
+                            url.stopAccessingSecurityScopedResource()
+                        }
+                    }
+
+                    do {
+                        let rawData = try Data(contentsOf: url)
+                        if rawData.count > maxFileBytes {
+                            state.errorBanner = "文件 \(url.lastPathComponent) 超过 10 MB 限制"
+                            continue
+                        }
+
+                        let utType = UTType(filenameExtension: url.pathExtension)
+                        let mimeType = utType?.preferredMIMEType ?? "application/octet-stream"
+                        let isImage = utType?.conforms(to: .image) == true || mimeType.hasPrefix("image/")
+
+                        if isImage {
+                            let (encodedData, finalMime, _) = Self.prepareImageData(rawData)
+                            let attachment = StreamAttachmentInput(
+                                kind: .image,
+                                filename: url.lastPathComponent,
+                                mimeType: finalMime,
+                                dataBase64: encodedData.base64EncodedString(),
+                                sizeBytes: encodedData.count,
+                                previewData: encodedData
+                            )
+                            pendingAttachments.append(attachment)
+                        } else {
+                            let isTextLike = utType?.conforms(to: .text) == true
+                                || utType?.conforms(to: .sourceCode) == true
+                                || utType?.conforms(to: .json) == true
+                                || utType?.conforms(to: .xml) == true
+                                || mimeType.hasPrefix("text/")
+                            let extractedText = isTextLike ? String(data: rawData, encoding: .utf8) : nil
+                            let attachment = StreamAttachmentInput(
+                                kind: .file,
+                                filename: url.lastPathComponent,
+                                mimeType: mimeType,
+                                dataBase64: extractedText == nil ? rawData.base64EncodedString() : "",
+                                textContent: extractedText,
+                                sizeBytes: rawData.count
+                            )
+                            pendingAttachments.append(attachment)
+                        }
+                    } catch {
+                        state.errorBanner = "读取文件 \(url.lastPathComponent) 失败：\(error.localizedDescription)"
+                    }
+                }
+            }
+        }
+    }
+
+    private static func prepareImageData(_ rawData: Data, maxDimension: CGFloat = 1600) -> (Data, String, String) {
+        guard let source = CGImageSourceCreateWithData(rawData as CFData, nil) else {
+            return (rawData, "image/jpeg", "jpg")
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(maxDimension),
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return (rawData, "image/jpeg", "jpg")
+        }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            output,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return (rawData, "image/jpeg", "jpg")
+        }
+        let destProps: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.8]
+        CGImageDestinationAddImage(destination, cgImage, destProps as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            return (rawData, "image/jpeg", "jpg")
+        }
+        return (output as Data, "image/jpeg", "jpg")
+    }
+
     private var canSend: Bool {
-        !state.isStreaming && !state.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !state.isStreaming
+            && !isProcessingAttachment
+            && (!state.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingAttachments.isEmpty)
     }
 
     private func composerBinding(for token: UUID) -> Binding<String> {
@@ -250,10 +506,14 @@ struct StreamView: View {
     private func submitComposer(overrideText: String? = nil) {
         let rawText = overrideText ?? state.composerText
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !state.isStreaming else { return }
+        let attachmentsToSend = overrideText == nil ? pendingAttachments : []
+        guard (!trimmed.isEmpty || !attachmentsToSend.isEmpty), !state.isStreaming else { return }
 
         composerResetID = UUID()
         state.composerText = ""
+        if overrideText == nil {
+            pendingAttachments = []
+        }
         #if os(iOS)
         isComposerFocused = false
         #endif
@@ -265,7 +525,7 @@ struct StreamView: View {
         #endif
 
         Task {
-            await state.sendMessage(trimmed)
+            await state.sendMessage(trimmed, attachments: attachmentsToSend)
         }
     }
 

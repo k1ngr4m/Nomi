@@ -16,7 +16,6 @@
 		AA000107 /* Sources/Views/MemoryDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000107 /* Sources/Views/MemoryDrawerView.swift */; };
 		AA000108 /* Sources/Views/SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000108 /* Sources/Views/SettingsView.swift */; };
 		AA000112 /* Sources/Views/IntegrationsHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000112 /* Sources/Views/IntegrationsHubView.swift */; };
-		AA000113 /* Sources/Intents/SyncSMSToNomiIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000113 /* Sources/Intents/SyncSMSToNomiIntent.swift */; };
 		AA000114 /* Sources/Views/AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000114 /* Sources/Views/AuthView.swift */; };
 		AA000111 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB000111 /* Assets.xcassets */; };
 		AA000201 /* NomiCore in Frameworks */ = {isa = PBXBuildFile; productRef = CC000201 /* NomiCore */; };
@@ -33,7 +32,6 @@
 		BB000107 /* Sources/Views/MemoryDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MemoryDrawerView.swift; sourceTree = "<group>"; };
 		BB000108 /* Sources/Views/SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/SettingsView.swift; sourceTree = "<group>"; };
 		BB000112 /* Sources/Views/IntegrationsHubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/IntegrationsHubView.swift; sourceTree = "<group>"; };
-		BB000113 /* Sources/Intents/SyncSMSToNomiIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Intents/SyncSMSToNomiIntent.swift; sourceTree = "<group>"; };
 		BB000114 /* Sources/Views/AuthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/AuthView.swift; sourceTree = "<group>"; };
 		BB000109 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB000110 /* Nomi.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Nomi.entitlements; sourceTree = "<group>"; };
@@ -77,7 +75,6 @@
 				BB000107 /* Sources/Views/MemoryDrawerView.swift */,
 				BB000108 /* Sources/Views/SettingsView.swift */,
 				BB000112 /* Sources/Views/IntegrationsHubView.swift */,
-				BB000113 /* Sources/Intents/SyncSMSToNomiIntent.swift */,
 				BB000114 /* Sources/Views/AuthView.swift */,
 			);
 			name = Sources;
@@ -171,7 +168,6 @@
 				AA000107 /* Sources/Views/MemoryDrawerView.swift in Sources */,
 				AA000108 /* Sources/Views/SettingsView.swift in Sources */,
 				AA000112 /* Sources/Views/IntegrationsHubView.swift in Sources */,
-				AA000113 /* Sources/Intents/SyncSMSToNomiIntent.swift in Sources */,
 				AA000114 /* Sources/Views/AuthView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

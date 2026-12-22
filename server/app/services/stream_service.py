@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
+import uuid
 from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -13,11 +16,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import StreamMessage
 from app.llm.prompts import build_stream_system_prompt
 from app.llm.router import LLMRouter, llm_router
-from app.schemas import StreamMessageOut
+from app.schemas import StreamAttachmentIn, StreamMessageOut
 from app.services.briefing_service import get_today_briefing
 from app.services.calendar_service import format_schedule_for_prompt, list_upcoming_events
 from app.services.email_service import format_emails_for_prompt, list_recent_emails
-from app.services.sms_service import format_sms_for_prompt, list_recent_sms
 from app.services.memory_service import (
     extract_memories_from_turn,
     format_memories_for_prompt,
@@ -92,20 +94,118 @@ def _sse_event(event_type: str, data: dict) -> str:
     return f"event: {event_type}\ndata: {payload}\n\n"
 
 
+_TEXT_MIME_EXACT = {
+    "application/json",
+    "application/xml",
+    "application/javascript",
+    "application/x-yaml",
+    "application/yaml",
+    "application/toml",
+    "application/sql",
+    "application/x-sh",
+    "application/csv",
+}
+
+
+def _decode_text_attachment(att: StreamAttachmentIn) -> str | None:
+    if att.text_content is not None and att.text_content.strip():
+        return att.text_content[:24000]
+    mime = att.mime_type.lower()
+    is_text_like = mime.startswith("text/") or mime in _TEXT_MIME_EXACT or mime.endswith("+json") or mime.endswith("+xml")
+    if not is_text_like or not att.data_base64:
+        return None
+    try:
+        raw = base64.b64decode(att.data_base64, validate=False)
+        return raw.decode("utf-8", errors="replace")[:24000]
+    except Exception:
+        return None
+
+
+def _build_user_llm_content(
+    text: str,
+    attachments: list[StreamAttachmentIn],
+) -> str | list[dict[str, Any]]:
+    if not attachments:
+        return text
+
+    text_sections: list[str] = []
+    if text:
+        text_sections.append(text)
+
+    media_parts: list[dict[str, Any]] = []
+    for att in attachments:
+        mime = (att.mime_type or "application/octet-stream").lower()
+        is_image = att.kind == "image" or mime.startswith("image/")
+        if is_image and att.data_base64:
+            media_parts.append(
+                {
+                    "type": "image",
+                    "mime_type": mime if mime.startswith("image/") else "image/jpeg",
+                    "data_base64": att.data_base64,
+                    "filename": att.filename,
+                }
+            )
+            continue
+
+        decoded_text = _decode_text_attachment(att)
+        if decoded_text is not None:
+            text_sections.append(f"[附件文件：{att.filename}]\n```\n{decoded_text}\n```")
+        elif mime == "application/pdf" and att.data_base64:
+            media_parts.append(
+                {
+                    "type": "document",
+                    "mime_type": mime,
+                    "data_base64": att.data_base64,
+                    "filename": att.filename,
+                }
+            )
+            text_sections.append(f"[附件 PDF：{att.filename}（{att.size_bytes} 字节）]")
+        else:
+            text_sections.append(
+                f"[附件文件：{att.filename}（类型：{att.mime_type}，大小：{att.size_bytes} 字节）]"
+            )
+
+    combined_text = "\n\n".join(part for part in text_sections if part.strip())
+    if not combined_text:
+        combined_text = "请查看我发送的附件。"
+
+    if not media_parts:
+        return combined_text
+
+    return [{"type": "text", "text": combined_text}, *media_parts]
+
+
 async def stream_user_turn(
     db: AsyncSession,
     user_id: str,
     content: str,
+    attachments: list[StreamAttachmentIn] | None = None,
     provider_id: str | None = None,
     client_timezone: str | None = None,
     router: LLMRouter = llm_router,
 ) -> AsyncGenerator[str, None]:
+    attachment_list = list(attachments or [])
+    trimmed_content = content.strip()
+    attachment_summaries = [
+        {
+            "id": str(uuid.uuid4()),
+            "kind": att.kind,
+            "filename": att.filename,
+            "mime_type": att.mime_type,
+            "size_bytes": att.size_bytes,
+        }
+        for att in attachment_list
+    ]
+    user_metadata: dict[str, Any] = {}
+    if attachment_summaries:
+        user_metadata["attachments"] = attachment_summaries
+
     # 1. Persist user message
     user_msg = StreamMessage(
         user_id=user_id,
         role="user",
-        content=content.strip(),
-        metadata_json="{}",
+        content=trimmed_content,
+        metadata_json=json.dumps(user_metadata, ensure_ascii=False),
     )
     db.add(user_msg)
     await db.commit()
@@ -122,12 +222,12 @@ async def stream_user_turn(
         now_local = datetime.now(timezone.utc)
 
     provider = await resolve_provider_spec(db, user_id, provider_id=provider_id)
+    query_for_memory = trimmed_content or " ".join(att.filename for att in attachment_list)
     relevant_memories = await search_memories(
-        db, user_id=user_id, query=content, limit=8, provider=provider, router=router
+        db, user_id=user_id, query=query_for_memory, limit=8, provider=provider, router=router
     )
     upcoming_events = await list_upcoming_events(db, user_id, days_ahead=7)
     recent_emails = await list_recent_emails(db, user_id, limit=12)
-    recent_sms = await list_recent_sms(db, user_id, limit=12)
     today_briefing = await get_today_briefing(db, user_id)
     latest_location = await get_latest_location(db, user_id)
 
@@ -138,7 +238,6 @@ async def stream_user_turn(
         schedule_text=format_schedule_for_prompt(upcoming_events, tz_name=tz_name),
         briefing_text=today_briefing.summary_markdown if today_briefing else "",
         emails_text=format_emails_for_prompt(recent_emails, tz_name=tz_name),
-        sms_text=format_sms_for_prompt(recent_sms, tz_name=tz_name),
         location_text=format_location_for_prompt(latest_location, tz_name=tz_name),
     )
 
@@ -153,11 +252,13 @@ async def stream_user_turn(
     )
     history_rows = list(reversed(recent_res.scalars().all()))
 
-    llm_messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+    llm_messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
     for row in history_rows:
         if row.role in ("user", "assistant") and row.content.strip():
             llm_messages.append({"role": row.role, "content": row.content})
-    llm_messages.append({"role": "user", "content": user_msg.content})
+    llm_messages.append(
+        {"role": "user", "content": _build_user_llm_content(user_msg.content, attachment_list)}
+    )
 
     # 3. Stream tokens from LLM
     accumulated: list[str] = []
@@ -193,7 +294,7 @@ async def stream_user_turn(
     extracted = await extract_memories_from_turn(
         db=db,
         user_id=user_id,
-        user_text=user_msg.content,
+        user_text=user_msg.content or query_for_memory,
         assistant_text=assistant_msg.content,
         source_message_id=user_msg.id,
         provider=provider,

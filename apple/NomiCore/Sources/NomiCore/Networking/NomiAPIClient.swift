@@ -235,6 +235,7 @@ public actor NomiAPIClient {
 
     public func sendMessageStream(
         content: String,
+        attachments: [StreamAttachmentInput] = [],
         providerID: String? = nil
     ) -> AsyncThrowingStream<StreamSSEChunk, Error> {
         let baseURLSnapshot = baseURL
@@ -250,6 +251,7 @@ public actor NomiAPIClient {
                     }
                     struct Body: Encodable {
                         let content: String
+                        let attachments: [StreamAttachmentInput]
                         let provider_id: String?
                         let client_timezone: String
                     }
@@ -262,7 +264,12 @@ public actor NomiAPIClient {
                         request.setValue("Bearer \(tokenSnapshot)", forHTTPHeaderField: "Authorization")
                     }
                     request.httpBody = try NomiJSON.makeEncoder().encode(
-                        Body(content: content, provider_id: providerID, client_timezone: TimeZone.current.identifier)
+                        Body(
+                            content: content,
+                            attachments: attachments,
+                            provider_id: providerID,
+                            client_timezone: TimeZone.current.identifier
+                        )
                     )
 
                     let (bytes, response) = try await sessionSnapshot.bytes(for: request)
@@ -523,36 +530,6 @@ public actor NomiAPIClient {
     public func fetchRecentEmails(limit: Int = 20) async throws -> [SyncedEmail] {
         let req = try makeRequest(path: "/api/emails/recent?limit=\(limit)")
         return try await send(req)
-    }
-
-    // MARK: - SMS (iOS Shortcuts Webhook)
-
-    public func fetchRecentSMS(limit: Int = 30) async throws -> [SyncedSMS] {
-        let req = try makeRequest(path: "/api/sms/recent?limit=\(limit)")
-        return try await send(req)
-    }
-
-    public func ingestSMS(sender: String, body: String, source: String = "ios_shortcut") async throws -> SyncedSMS {
-        struct Body: Encodable {
-            let sender: String
-            let body: String
-            let source: String
-        }
-        let data = try NomiJSON.makeEncoder().encode(Body(sender: sender, body: body, source: source))
-        let req = try makeRequest(path: "/api/sms/ingest", method: "POST", body: data)
-        return try await send(req)
-    }
-
-    public func ingestTestSMS(sender: String, body: String) async throws -> SyncedSMS {
-        try await ingestSMS(sender: sender, body: body, source: "app_test")
-    }
-
-    public func deleteSMS(id: String) async throws {
-        let req = try makeRequest(path: "/api/sms/\(id)", method: "DELETE")
-        let (_, response) = try await session.data(for: req)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw NomiAPIError.serverError(statusCode: 500, message: "Failed to delete SMS")
-        }
     }
 
     // MARK: - Location

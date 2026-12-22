@@ -60,3 +60,78 @@ async def test_stream_chat_sse_and_action_extraction(
     # Verify background memory extraction persisted
     mems = await client.get("/api/memories")
     assert any("产品评审" in m["content"] for m in mems.json())
+
+
+@pytest.mark.asyncio
+async def test_stream_chat_with_attachments(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured_messages: list[dict] = []
+
+    await client.post(
+        "/api/settings/providers",
+        json={
+            "name": "MockVision",
+            "provider_type": "openai_compatible",
+            "base_url": "https://mock.local/v1",
+            "api_key": "sk-mock-key",
+            "chat_model": "gpt-4o-mini",
+            "is_default": True,
+        },
+    )
+
+    async def fake_stream_chat(
+        self, provider: ProviderSpec | None, messages: list[dict], temperature: float = 0.6
+    ) -> AsyncGenerator[str, None]:
+        captured_messages.extend(messages)
+        yield "已收到图片和文件内容。"
+
+    async def fake_complete_chat(
+        self, provider: ProviderSpec | None, messages: list[dict], temperature: float = 0.3
+    ) -> str:
+        return "[]"
+
+    monkeypatch.setattr(type(llm_router), "stream_chat", fake_stream_chat)
+    monkeypatch.setattr(type(llm_router), "complete_chat", fake_complete_chat)
+
+    res = await client.post(
+        "/api/stream/send",
+        json={
+            "content": "",
+            "attachments": [
+                {
+                    "kind": "image",
+                    "filename": "receipt.jpg",
+                    "mime_type": "image/jpeg",
+                    "data_base64": "aGVsbG8=",
+                    "size_bytes": 5,
+                },
+                {
+                    "kind": "file",
+                    "filename": "notes.txt",
+                    "mime_type": "text/plain",
+                    "text_content": "项目会议纪要：周五上线",
+                    "size_bytes": 33,
+                },
+            ],
+        },
+    )
+    assert res.status_code == 200
+    assert "event: user_message" in res.text
+    assert "event: done" in res.text
+
+    # Verify multimodal payload was passed to LLM
+    user_payload = captured_messages[-1]["content"]
+    assert isinstance(user_payload, list)
+    assert any(p.get("type") == "image" and p.get("filename") == "receipt.jpg" for p in user_payload)
+    assert any(p.get("type") == "text" and "项目会议纪要：周五上线" in p.get("text", "") for p in user_payload)
+
+    # Verify attachment metadata persisted without raw base64
+    hist = await client.get("/api/stream/messages")
+    msgs = hist.json()
+    user_msg = [m for m in msgs if m["role"] == "user"][-1]
+    atts = user_msg["metadata"]["attachments"]
+    assert len(atts) == 2
+    assert atts[0]["filename"] == "receipt.jpg"
+    assert atts[1]["filename"] == "notes.txt"
+    assert "data_base64" not in atts[0]

@@ -23,7 +23,6 @@ from app.routers import (
     location,
     memories,
     settings,
-    sms,
     stream,
 )
 from app.services.briefing_service import generate_today_briefing
@@ -113,7 +112,6 @@ def create_app() -> FastAPI:
     app.include_router(memories.router)
     app.include_router(calendar.router)
     app.include_router(emails.router)
-    app.include_router(sms.router)
     app.include_router(location.router)
     app.include_router(settings.router)
     return app

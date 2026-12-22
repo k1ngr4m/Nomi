@@ -72,7 +72,6 @@ async def _run_sqlite_migrations(conn: AsyncConnection) -> None:
         "model_providers",
         "email_accounts",
         "synced_emails",
-        "synced_sms",
         "location_snapshots",
     ]
     for tbl in simple_tables:

@@ -36,6 +36,7 @@ async def send_message(
         db=db,
         user_id=current_user.id,
         content=payload.content,
+        attachments=payload.attachments,
         provider_id=payload.provider_id,
         client_timezone=payload.client_timezone,
     )

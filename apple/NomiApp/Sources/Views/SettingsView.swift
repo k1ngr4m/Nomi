@@ -5,8 +5,23 @@ struct SettingsView: View {
     @Bindable var state: NomiAppState
     var isEmbedded: Bool = false
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(NomiAppearanceMode.storageKey) private var appearanceRawValue: String = NomiAppearanceMode.system.rawValue
     @State private var showChangePasswordSheet: Bool = false
     @State private var showLogoutConfirm: Bool = false
+
+    private var appearanceMode: NomiAppearanceMode {
+        NomiAppearanceMode(rawValue: appearanceRawValue) ?? .system
+    }
+
+    private var appearanceBinding: Binding<NomiAppearanceMode> {
+        Binding(
+            get: { appearanceMode },
+            set: { newMode in
+                appearanceRawValue = newMode.rawValue
+                newMode.applyToPlatformWindows()
+            }
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -68,98 +83,28 @@ struct SettingsView: View {
                     }
                 }
 
-                if isEmbedded {
-                    Section("集成概览") {
-                        // Apple Calendar & Reminders integration row
-                        HStack {
-                            Label("系统日历与提醒事项", systemImage: "calendar")
-                                .font(.subheadline)
-                            Spacer()
-                            Text("\(state.upcomingEvents.count) 条")
-                                .font(.caption)
-                                .foregroundStyle(NomiTheme.inkSecondary)
-                            Button {
-                                Task { await state.syncSystemCalendar(requestPermissionIfNeeded: true) }
-                            } label: {
-                                if state.isSyncingCalendar {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Text("同步")
-                                        .font(.caption.weight(.medium))
-                                }
-                            }
-                            .tint(NomiTheme.accent)
-                            .disabled(state.isSyncingCalendar)
+                Section("外观") {
+                    Picker(selection: appearanceBinding) {
+                        ForEach(NomiAppearanceMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
                         }
-
-                        // IMAP Email integration row
-                        HStack {
-                            Label("邮箱集成（IMAP）", systemImage: "envelope")
-                                .font(.subheadline)
-                            Spacer()
-                            let unread = state.recentEmails.filter(\.isUnread).count
-                            Text(
-                                state.emailAccounts.isEmpty
-                                    ? "未接入"
-                                    : "\(state.emailAccounts.count) 个邮箱 · \(unread) 未读"
-                            )
-                            .font(.caption)
-                            .foregroundStyle(NomiTheme.inkSecondary)
-                        }
-
-                        // SMS integration row
-                        HStack {
-                            Label("信息（短信）", systemImage: "message")
-                                .font(.subheadline)
-                            Spacer()
-                            Text(state.recentSMS.isEmpty ? "未接入" : "已同步 \(state.recentSMS.count) 条")
-                                .font(.caption)
-                                .foregroundStyle(NomiTheme.inkSecondary)
-                        }
-
-                        // Active LLM integration row
-                        HStack {
-                            Label("当前默认模型", systemImage: "cpu")
-                                .font(.subheadline)
-                            Spacer()
-                            let defaultProvider = state.providers.first(where: \.isDefault) ?? state.providers.first
-                            Text(defaultProvider?.chatModel ?? "未配置")
-                                .font(.caption)
-                                .foregroundStyle(NomiTheme.inkSecondary)
-                        }
-
-                        NavigationLink {
-                            IntegrationsHubView(state: state)
-                        } label: {
-                            HStack {
-                                Label("应用与集成中心", systemImage: "square.grid.2x2")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(NomiTheme.accent)
-                                Spacer()
-                                Text("QQ 邮箱 / 网易 / Gmail")
-                                    .font(.caption)
-                                    .foregroundStyle(NomiTheme.inkSecondary)
-                            }
-                        }
+                    } label: {
+                        Label("外观模式", systemImage: appearanceMode.iconName)
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkPrimary)
                     }
-                } else {
-                    Section("应用与集成") {
-                        NavigationLink {
-                            IntegrationsHubView(state: state)
-                        } label: {
-                            HStack {
-                                Label("应用与集成中心", systemImage: "square.grid.2x2")
-                                    .foregroundStyle(NomiTheme.accent)
-                                Spacer()
-                                Text("邮箱 / 日历")
-                                    .font(.caption)
-                                    .foregroundStyle(NomiTheme.inkSecondary)
-                            }
-                        }
-                    }
+                    .pickerStyle(.segmented)
                 }
 
                 Section("系统设置") {
+                    NavigationLink {
+                        IntegrationsHubView(state: state)
+                    } label: {
+                        Label("应用与集成中心", systemImage: "square.grid.2x2")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                    }
+
                     NavigationLink {
                         PreferencesSettingsView(state: state)
                     } label: {

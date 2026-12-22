@@ -27,7 +27,6 @@ from app.db.models import (
     StreamMessage,
     SyncedEmail,
     SyncedEvent,
-    SyncedSMS,
     User,
     UserSession,
     new_shortcut_token,
@@ -129,7 +128,6 @@ async def claim_legacy_data(db: AsyncSession, user_id: str) -> None:
         AppSetting,
         EmailAccount,
         SyncedEmail,
-        SyncedSMS,
         LocationSnapshot,
     ]
     for model in legacy_tables:

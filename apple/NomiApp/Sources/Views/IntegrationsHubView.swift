@@ -119,7 +119,6 @@ struct IntegrationsHubView: View {
     @State private var searchText: String = ""
     @State private var selectedCategory: IntegrationCategory = .all
     @State private var selectedMailSpec: MailIntegrationSpec?
-    @State private var showSMSSetupSheet: Bool = false
     @State private var showLocationSetupSheet: Bool = false
 
     var body: some View {
@@ -175,9 +174,8 @@ struct IntegrationsHubView: View {
                     let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                     let showCalendar = q.isEmpty || "日历提醒苹果系统".contains(q) || "apple".contains(q) || "calendar".contains(q)
                     let showLocation = q.isEmpty || "定位位置坐标地理天气出行".contains(q) || "location".contains(q) || "gps".contains(q)
-                    let showSMS = q.isEmpty || "短信信息快捷指令".contains(q) || "sms".contains(q) || "message".contains(q)
 
-                    if showCalendar || showLocation || showSMS {
+                    if showCalendar || showLocation {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("系统原生")
                                 .font(.caption.weight(.semibold))
@@ -209,20 +207,6 @@ struct IntegrationsHubView: View {
                                     showLocationSetupSheet = true
                                 }
                             }
-
-                            if showSMS {
-                                integrationRow(
-                                    title: "信息（短信）",
-                                    subtitle: state.recentSMS.isEmpty
-                                        ? "通过 iOS 快捷指令自动同步重要短信"
-                                        : "已同步 \(state.recentSMS.count) 条短信",
-                                    iconName: "message.fill",
-                                    iconColors: [Color(red: 0.22, green: 0.78, blue: 0.35), Color(red: 0.12, green: 0.64, blue: 0.28)],
-                                    isConnected: !state.recentSMS.isEmpty
-                                ) {
-                                    showSMSSetupSheet = true
-                                }
-                            }
                         }
                     }
                 }
@@ -231,7 +215,7 @@ struct IntegrationsHubView: View {
         }
         .background(NomiTheme.canvas)
         .navigationTitle("应用与集成")
-        .searchable(text: $searchText, prompt: "搜索邮箱、定位、短信或集成...")
+        .searchable(text: $searchText, prompt: "搜索邮箱、定位、日历或集成...")
         .sheet(item: $selectedMailSpec) { spec in
             MailIntegrationFlowSheet(
                 state: state,
@@ -240,11 +224,6 @@ struct IntegrationsHubView: View {
             )
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showSMSSetupSheet) {
-            SMSIntegrationFlowSheet(state: state)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showLocationSetupSheet) {
             LocationIntegrationFlowSheet(state: state)
@@ -652,257 +631,6 @@ private struct MailIntegrationFlowSheet: View {
         isError = false
         statusMessage = test.message
         dismiss()
-    }
-}
-
-private struct SMSIntegrationFlowSheet: View {
-    @Bindable var state: NomiAppState
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var step: Int = 0
-    @State private var copiedURL: Bool = false
-    @State private var showWebhookFallback: Bool = false
-    @State private var isSendingTest: Bool = false
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if step == 0 && state.recentSMS.isEmpty {
-                    introView
-                } else {
-                    setupView
-                }
-            }
-            .background(NomiTheme.canvas)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(NomiTheme.inkSecondary)
-                    }
-                }
-            }
-            .task {
-                await state.reloadSMS()
-            }
-        }
-    }
-
-    private var introView: some View {
-        VStack(spacing: 24) {
-            Spacer(minLength: 8)
-
-            VStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(LinearGradient(
-                            colors: [Color(red: 0.22, green: 0.78, blue: 0.35), Color(red: 0.12, green: 0.64, blue: 0.28)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ))
-                        .frame(width: 64, height: 64)
-                    Image(systemName: "message.fill")
-                        .font(.system(size: 28, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                }
-
-                Text("信息（短信）")
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(NomiTheme.inkPrimary)
-
-                Text("通过 iOS 快捷指令自动同步重要短信")
-                    .font(.subheadline)
-                    .foregroundStyle(NomiTheme.inkSecondary)
-            }
-
-            VStack(alignment: .leading, spacing: 18) {
-                smsTrustRow(
-                    icon: "sparkles",
-                    title: "自动提取快递、航班与账单重点",
-                    desc: "配置 iOS「快捷指令」自动化后，重要短信会自动推送到你的 Nomi 后端，融入对话流与晨间简报。"
-                )
-                smsTrustRow(
-                    icon: "slider.horizontal.3",
-                    title: "由你决定同步哪些短信",
-                    desc: "你可以在快捷指令中按发件人或关键词过滤（如只同步快递、航班、银行通知），敏感验证码可完全不转发。"
-                )
-                smsTrustRow(
-                    icon: "lock.shield",
-                    title: "数据仅存在你自己的服务器",
-                    desc: "所有短信直接发往你自部署的 Nomi 后端，不经过任何第三方中转，随时可删除或关闭自动化。"
-                )
-            }
-            .padding(.horizontal, 8)
-
-            Spacer()
-
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    step = 1
-                }
-            } label: {
-                Text("继续")
-                    .font(.headline)
-                    .foregroundStyle(NomiTheme.canvas)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 15)
-                    .background(NomiTheme.inkPrimary, in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(24)
-    }
-
-    private func smsTrustRow(icon: String, title: String, desc: String) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icon)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(NomiTheme.inkPrimary)
-                .frame(width: 24, height: 24)
-                .padding(.top, 2)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(NomiTheme.inkPrimary)
-                Text(desc)
-                    .font(.caption)
-                    .foregroundStyle(NomiTheme.inkSecondary)
-                    .lineSpacing(3)
-            }
-        }
-    }
-
-    private var setupView: some View {
-        Form {
-            Section("极简 3 步配置（原生动作，免填 URL / Token）") {
-                stepLine(1, "打开系统「快捷指令」App → 底部「自动化」→ 右上角「+」→ 选择「信息」。")
-                stepLine(2, "设置过滤条件（如发件人或关键词：快递 / 航班 / 账单），勾选「立即运行」→ 点「下一步」。")
-                stepLine(3, "点「新建空白自动化」→ 搜索并添加「同步短信到 Nomi」→ 分别填入「快捷指令输入 → 发件人」和「内容」即可！")
-
-                #if os(iOS)
-                if let shortcutsURL = URL(string: "shortcuts://") {
-                    Link(destination: shortcutsURL) {
-                        HStack {
-                            Spacer()
-                            Label("立即打开「快捷指令」配置", systemImage: "arrow.up.forward.app.fill")
-                                .font(.subheadline.weight(.semibold))
-                            Spacer()
-                        }
-                    }
-                    .foregroundStyle(NomiTheme.accent)
-                }
-                #endif
-            }
-
-            Section("连通性测试") {
-                Button {
-                    Task {
-                        isSendingTest = true
-                        await state.sendTestSMS()
-                        isSendingTest = false
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        if isSendingTest {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "paperplane.fill")
-                        }
-                        Text(isSendingTest ? "正在发送测试短信..." : "发送一条测试短信到后端")
-                    }
-                    .foregroundStyle(NomiTheme.accent)
-                }
-                .disabled(isSendingTest)
-            }
-
-            Section {
-                DisclosureGroup("高级：使用 Webhook URL 手动配置", isExpanded: $showWebhookFallback) {
-                    Text(state.smsWebhookURL)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(NomiTheme.inkSecondary)
-                        .textSelection(.enabled)
-
-                    Button {
-                        copyToClipboard(state.smsWebhookURL)
-                        copiedURL = true
-                        Task {
-                            try? await Task.sleep(for: .seconds(2))
-                            copiedURL = false
-                        }
-                    } label: {
-                        Label(copiedURL ? "已复制 Webhook 地址" : "复制 Webhook 地址", systemImage: copiedURL ? "checkmark" : "doc.on.doc")
-                            .font(.caption)
-                            .foregroundStyle(copiedURL ? Color.green : NomiTheme.accent)
-                    }
-
-                    Button(role: .destructive) {
-                        Task { await state.rotateShortcutToken() }
-                    } label: {
-                        Label("重置我的专属快捷指令 Token", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.caption)
-                    }
-                }
-                .font(.caption)
-            }
-
-            if !state.recentSMS.isEmpty {
-                Section("已同步的近期短信（\(state.recentSMS.count)）") {
-                    ForEach(state.recentSMS) { sms in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(sms.sender)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(NomiTheme.inkPrimary)
-                                Spacer()
-                                Text(sms.receivedAt.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(NomiTheme.inkSecondary)
-                            }
-                            Text(sms.body)
-                                .font(.caption)
-                                .foregroundStyle(NomiTheme.inkSecondary)
-                                .lineLimit(3)
-                        }
-                        .padding(.vertical, 2)
-                        .swipeActions {
-                            Button(role: .destructive) {
-                                Task { await state.deleteSMS(sms) }
-                            } label: {
-                                Label("删除", systemImage: "trash")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .navigationTitle("信息（短信）集成")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-    }
-
-    private func stepLine(_ num: Int, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text("\(num).")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(NomiTheme.accent)
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(NomiTheme.inkPrimary)
-        }
-    }
-
-    private func copyToClipboard(_ value: String) {
-        #if canImport(UIKit)
-        UIPasteboard.general.string = value
-        #elseif canImport(AppKit)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
-        #endif
     }
 }
 

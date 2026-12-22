@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any, Literal
 import re
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class HealthResponse(BaseModel):
@@ -19,10 +19,26 @@ class StreamMessageOut(BaseModel):
     created_at: datetime
 
 
+class StreamAttachmentIn(BaseModel):
+    kind: Literal["image", "file"] = "file"
+    filename: str = Field(..., min_length=1, max_length=255)
+    mime_type: str = Field(default="application/octet-stream", max_length=120)
+    data_base64: str = Field(default="", max_length=15_000_000)
+    text_content: str | None = Field(default=None, max_length=100_000)
+    size_bytes: int = Field(default=0, ge=0)
+
+
 class StreamSendRequest(BaseModel):
-    content: str = Field(..., min_length=1, max_length=20000)
+    content: str = Field(default="", max_length=20000)
+    attachments: list[StreamAttachmentIn] = Field(default_factory=list, max_length=5)
     provider_id: str | None = None
     client_timezone: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_content_or_attachments(self) -> "StreamSendRequest":
+        if not self.content.strip() and not self.attachments:
+            raise ValueError("content or attachments must be provided")
+        return self
 
 
 class MemoryItemOut(BaseModel):
@@ -184,22 +200,6 @@ class EmailSyncResponse(BaseModel):
     synced_accounts: int
     fetched_emails: int
     errors: list[str] = Field(default_factory=list)
-
-
-class SMSIngestRequest(BaseModel):
-    sender: str = ""
-    body: str = Field(..., min_length=1, max_length=5000)
-    received_at: datetime | None = None
-    source: str = "ios_shortcut"
-
-
-class SyncedSMSOut(BaseModel):
-    id: str
-    sender: str
-    body: str
-    received_at: datetime
-    source: str
-    created_at: datetime
 
 
 def _lenient_float(value: Any) -> Any:

@@ -5,6 +5,66 @@ import UIKit
 import AppKit
 #endif
 
+enum NomiAppearanceMode: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    static let storageKey = "nomi.appearanceMode"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max"
+        case .dark: return "moon"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    @MainActor
+    func applyToPlatformWindows() {
+        #if canImport(UIKit)
+        let style: UIUserInterfaceStyle
+        switch self {
+        case .system: style = .unspecified
+        case .light: style = .light
+        case .dark: style = .dark
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                window.overrideUserInterfaceStyle = style
+            }
+        }
+        #elseif canImport(AppKit)
+        let appearance: NSAppearance?
+        switch self {
+        case .system: appearance = nil
+        case .light: appearance = NSAppearance(named: .aqua)
+        case .dark: appearance = NSAppearance(named: .darkAqua)
+        }
+        NSApp?.appearance = appearance
+        #endif
+    }
+}
+
 enum NomiTheme {
     // Warm Minimalist Paper Palette (Light / Dark adaptive)
     static let canvas = adaptiveColor(light: (0.980, 0.973, 0.961), dark: (0.086, 0.082, 0.078))       // #FAF8F5 / #161514

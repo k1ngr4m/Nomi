@@ -145,15 +145,15 @@ async def test_multi_user_data_isolation_and_shortcut_token_rotation(
     assert (await anon_client.post("/api/calendar/sync", headers=h1, json=cal_payload)).status_code == 200
     assert (await anon_client.post("/api/calendar/sync", headers=h2, json=cal_payload)).status_code == 200
 
-    # Per-user shortcut token routes SMS to the right user
+    # Per-user shortcut token routes location updates to the right user
     sc2 = u2["user"]["shortcut_token"]
-    sms_res = await anon_client.post(
-        f"/api/sms/ingest?token={sc2}",
-        json={"sender": "银行", "body": "U2 的验证码 123456"},
+    loc_res = await anon_client.post(
+        f"/api/location/update?token={sc2}",
+        json={"latitude": 31.2304, "longitude": 121.4737, "locality": "上海市"},
     )
-    assert sms_res.status_code == 201
-    assert len((await anon_client.get("/api/sms/recent", headers=h2)).json()) == 1
-    assert len((await anon_client.get("/api/sms/recent", headers=h1)).json()) == 0
+    assert loc_res.status_code == 201
+    assert len((await anon_client.get("/api/location/history", headers=h2)).json()) == 1
+    assert len((await anon_client.get("/api/location/history", headers=h1)).json()) == 0
 
     # Rotate shortcut token: old fails, new works
     rot = await anon_client.post("/api/auth/shortcut-token/rotate", headers=h2)
@@ -162,14 +162,14 @@ async def test_multi_user_data_isolation_and_shortcut_token_rotation(
     assert new_sc2 != sc2
     assert (
         await anon_client.post(
-            f"/api/sms/ingest?token={sc2}",
-            json={"sender": "银行", "body": "should fail"},
+            f"/api/location/update?token={sc2}",
+            json={"latitude": 31.2304, "longitude": 121.4737, "locality": "上海市"},
         )
     ).status_code == 401
     assert (
         await anon_client.post(
-            f"/api/sms/ingest?token={new_sc2}",
-            json={"sender": "银行", "body": "new token works"},
+            f"/api/location/update?token={new_sc2}",
+            json={"latitude": 39.9042, "longitude": 116.4074, "locality": "北京市"},
         )
     ).status_code == 201
 
