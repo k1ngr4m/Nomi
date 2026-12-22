@@ -119,9 +119,6 @@ struct IntegrationsHubView: View {
     @Bindable var state: NomiAppState
     @State private var searchText: String = ""
     @State private var selectedCategory: IntegrationCategory = .all
-    @State private var selectedMailSpec: MailIntegrationSpec?
-    @State private var showWeatherSetupSheet: Bool = false
-    @State private var showAppleHealthSheet: Bool = false
 
     var body: some View {
         ScrollView {
@@ -177,15 +174,18 @@ struct IntegrationsHubView: View {
 
                             ForEach(filteredMailSpecs) { spec in
                                 let connected = connectedAccount(for: spec)
-                                integrationRow(
-                                    title: spec.name,
-                                    subtitle: connected != nil ? "已连接 · \(connected!.emailAddress)" : spec.subtitle,
-                                    iconName: spec.iconName,
-                                    iconColors: spec.iconColors,
-                                    isConnected: connected != nil
-                                ) {
-                                    selectedMailSpec = spec
+                                NavigationLink {
+                                    MailIntegrationDetailView(state: state, spec: spec)
+                                } label: {
+                                    integrationRowContent(
+                                        title: spec.name,
+                                        subtitle: connected != nil ? "已连接 · \(connected!.emailAddress)" : spec.subtitle,
+                                        iconName: spec.iconName,
+                                        iconColors: spec.iconColors,
+                                        isConnected: connected != nil
+                                    )
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -222,15 +222,18 @@ struct IntegrationsHubView: View {
                             }
 
                             if showWeather {
-                                integrationRow(
-                                    title: "和风天气",
-                                    subtitle: weatherSubtitle,
-                                    iconName: "cloud.sun.fill",
-                                    iconColors: [Color(red: 0.14, green: 0.62, blue: 0.96), Color(red: 0.08, green: 0.42, blue: 0.86)],
-                                    isConnected: state.qweatherConfig.isConfigured && state.qweatherConfig.isEnabled
-                                ) {
-                                    showWeatherSetupSheet = true
+                                NavigationLink {
+                                    QWeatherIntegrationDetailView(state: state)
+                                } label: {
+                                    integrationRowContent(
+                                        title: "和风天气",
+                                        subtitle: weatherSubtitle,
+                                        iconName: "cloud.sun.fill",
+                                        iconColors: [Color(red: 0.14, green: 0.62, blue: 0.96), Color(red: 0.08, green: 0.42, blue: 0.86)],
+                                        isConnected: state.qweatherConfig.isConfigured && state.qweatherConfig.isEnabled
+                                    )
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -251,27 +254,33 @@ struct IntegrationsHubView: View {
                                 .padding(.leading, 4)
 
                             if showCalendar {
-                                integrationRow(
-                                    title: "Apple 日历",
-                                    subtitle: calendarSubtitle,
-                                    iconName: "calendar",
-                                    iconColors: [NomiTheme.accent, Color(red: 0.85, green: 0.34, blue: 0.24)],
-                                    isConnected: state.calendarAuthStatus.isAuthorized && state.isLocalSharingEnabled(.calendar)
-                                ) {
-                                    Task { await state.syncCalendarOnly(requestPermissionIfNeeded: true) }
+                                NavigationLink {
+                                    CalendarIntegrationDetailView(state: state)
+                                } label: {
+                                    integrationRowContent(
+                                        title: "Apple 日历",
+                                        subtitle: calendarSubtitle,
+                                        iconName: "calendar",
+                                        iconColors: [NomiTheme.accent, Color(red: 0.85, green: 0.34, blue: 0.24)],
+                                        isConnected: state.calendarAuthStatus.isAuthorized && state.isLocalSharingEnabled(.calendar)
+                                    )
                                 }
+                                .buttonStyle(.plain)
                             }
 
                             if showReminders {
-                                integrationRow(
-                                    title: "提醒事项",
-                                    subtitle: remindersSubtitle,
-                                    iconName: "checklist",
-                                    iconColors: [Color(red: 0.20, green: 0.56, blue: 0.98), Color(red: 0.28, green: 0.38, blue: 0.90)],
-                                    isConnected: state.remindersAuthStatus.isAuthorized && state.isLocalSharingEnabled(.reminders)
-                                ) {
-                                    Task { await state.syncRemindersOnly(requestPermissionIfNeeded: true) }
+                                NavigationLink {
+                                    RemindersIntegrationDetailView(state: state)
+                                } label: {
+                                    integrationRowContent(
+                                        title: "提醒事项",
+                                        subtitle: remindersSubtitle,
+                                        iconName: "checklist",
+                                        iconColors: [Color(red: 0.20, green: 0.56, blue: 0.98), Color(red: 0.28, green: 0.38, blue: 0.90)],
+                                        isConnected: state.remindersAuthStatus.isAuthorized && state.isLocalSharingEnabled(.reminders)
+                                    )
                                 }
+                                .buttonStyle(.plain)
                             }
 
                             if showLocation {
@@ -284,15 +293,18 @@ struct IntegrationsHubView: View {
                             }
 
                             if showHealth {
-                                integrationRow(
-                                    title: "Apple 健康",
-                                    subtitle: appleHealthSubtitle,
-                                    iconName: "heart.fill",
-                                    iconColors: [Color(red: 1.0, green: 0.22, blue: 0.37), Color(red: 0.88, green: 0.10, blue: 0.30)],
-                                    isConnected: state.appleHealth.isEnabled
-                                ) {
-                                    showAppleHealthSheet = true
+                                NavigationLink {
+                                    AppleHealthIntegrationDetailView(state: state)
+                                } label: {
+                                    integrationRowContent(
+                                        title: "Apple 健康",
+                                        subtitle: appleHealthSubtitle,
+                                        iconName: "heart.fill",
+                                        iconColors: [Color(red: 1.0, green: 0.22, blue: 0.37), Color(red: 0.88, green: 0.10, blue: 0.30)],
+                                        isConnected: state.appleHealth.isEnabled
+                                    )
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -306,107 +318,26 @@ struct IntegrationsHubView: View {
         .task {
             await state.refreshEventKitAuthStatuses()
         }
-        .sheet(item: $selectedMailSpec) { spec in
-            MailIntegrationFlowSheet(
-                state: state,
-                spec: spec,
-                existingAccount: connectedAccount(for: spec)
-            )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showWeatherSetupSheet) {
-            QWeatherIntegrationFlowSheet(state: state)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showAppleHealthSheet) {
-            AppleHealthIntegrationFlowSheet(state: state)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
     }
 
     private var calendarSubtitle: String {
-        let count = state.calendarEvents.count
-        if count > 0 {
-            return "已同步 \(count) 条近期日程"
-        }
-        if state.calendarAuthStatus.isAuthorized && state.isLocalSharingEnabled(.calendar) {
-            return "已连接 · 未来 7 天暂无日程"
-        }
-        if state.calendarAuthStatus == .denied {
-            return "未授权 · 请在系统设置中开启日历权限"
-        }
-        return "同步系统日程，融入对话与晨间简报"
+        "查看日程，安排每天计划"
     }
 
     private var remindersSubtitle: String {
-        let count = state.reminderItems.count
-        if count > 0 {
-            return "已同步 \(count) 条待办提醒"
-        }
-        if state.remindersAuthStatus.isAuthorized && state.isLocalSharingEnabled(.reminders) {
-            return "已连接 · 暂无未完成提醒"
-        }
-        if state.remindersAuthStatus == .denied {
-            return "未授权 · 请在系统设置中开启提醒事项权限"
-        }
-        return "同步待办与提醒，生成晨间简报"
+        "安排待办，跟进重要提醒"
     }
 
     private var appleHealthSubtitle: String {
-        let health = state.appleHealth
-        if health.hasData {
-            var bits: [String] = [health.isEnabled ? "已开启" : "已暂停"]
-            if let today = health.today {
-                if let steps = today.steps {
-                    bits.append("\(steps) 步")
-                }
-                if let sleep = today.sleepHours {
-                    bits.append(String(format: "睡眠 %.1fh", sleep))
-                }
-                if let rhr = today.restingHeartRate {
-                    bits.append("静息心率 \(Int(rhr.rounded()))")
-                }
-            }
-            if bits.count == 1 {
-                bits.append("已同步 \(health.daysCovered) 天数据")
-            }
-            return bits.joined(separator: " · ")
-        }
-        if health.isEnabled {
-            return "已开启 · 等待同步健康数据"
-        }
-        return state.isHealthKitSupportedOnDevice
-            ? "只读同步步数、睡眠、心率、运动与全项健康数据"
-            : "共享查看 iPhone 同步的 Apple 健康摘要"
+        "查看运动睡眠，关注日常健康"
     }
 
     private var weatherSubtitle: String {
-        let cfg = state.qweatherConfig
-        if cfg.isConfigured {
-            let status = cfg.isEnabled ? "已开启" : "已暂停"
-            if !cfg.defaultCity.isEmpty {
-                return "\(status) · 默认 \(cfg.defaultCity) · \(cfg.apiHost)"
-            }
-            return "\(status) · \(cfg.apiHost)"
-        }
-        return "对话与晨间简报按需查询实时天气、预报与预警"
+        "查询天气，掌握预报和预警"
     }
 
     private var tencentDocsSubtitle: String {
-        let cfg = state.tencentDocsConfig
-        if cfg.isConnected {
-            if !cfg.isEnabled {
-                return "已暂停 · 点击管理连接"
-            }
-            if cfg.toolCount > 0 {
-                return "已连接 · 已就绪（\(cfg.toolCount) 项能力）"
-            }
-            return "已连接 · 查找文档，整理和更新内容"
-        }
-        return "查找文档，整理和更新内容"
+        "查找文档，整理和更新内容"
     }
 
     private var tencentDocsIntegrationRow: some View {
@@ -448,17 +379,7 @@ struct IntegrationsHubView: View {
     }
 
     private var tencentMapSubtitle: String {
-        let cfg = state.tencentMapConfig
-        if cfg.isConnected {
-            if !cfg.isEnabled {
-                return "已暂停 · 点击管理连接"
-            }
-            if cfg.toolCount > 0 {
-                return "已连接 · 已就绪（\(cfg.toolCount) 项能力）"
-            }
-            return "已连接 · 通过腾讯位置服务查询地点、路线、天气和位置信息"
-        }
-        return "通过腾讯位置服务查询地点、路线、天气和位置信息"
+        "查找地点，规划路线和出行"
     }
 
     private var tencentMapIntegrationRow: some View {
@@ -957,6 +878,7 @@ private struct LocationIntegrationDetailView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var showConsentSheet: Bool = false
+    @State private var pendingDraftAfterConnect: String?
 
     private var isConnected: Bool {
         state.locationAuthState == .authorized
@@ -1129,6 +1051,29 @@ private struct LocationIntegrationDetailView: View {
                         .foregroundStyle(NomiTheme.inkSecondary)
                         .padding(.horizontal, 6)
                 }
+
+                // "为你推荐" Prompt Cards Section
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("为你推荐")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(Self.promptCards) { card in
+                        integrationRecommendedCard(
+                            appName: displayTitle,
+                            card: card,
+                            badge: { locationPinBadge(size: 22, cornerRadius: 6, pinSize: 12) }
+                        ) {
+                            if isConnected {
+                                state.openStreamWithDraft(card.draftPrompt)
+                            } else {
+                                pendingDraftAfterConnect = card.draftPrompt
+                                showConsentSheet = true
+                            }
+                        }
+                    }
+                }
             }
             .padding(16)
         }
@@ -1153,12 +1098,37 @@ private struct LocationIntegrationDetailView: View {
                 showConsentSheet = false
                 Task {
                     await state.syncCurrentLocation(requestPermissionIfNeeded: true, silent: false)
+                    if state.locationAuthState == .authorized, let draft = pendingDraftAfterConnect {
+                        pendingDraftAfterConnect = nil
+                        state.openStreamWithDraft(draft)
+                    }
                 }
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
     }
+
+    private static let promptCards: [IntegrationPromptCard] = [
+        IntegrationPromptCard(
+            id: "loc-weather",
+            title: "查我这里的天气与穿衣",
+            description: "自动结合你的当前位置，获取所在地实时天气、降雨提醒与穿衣出行建议。",
+            draftPrompt: "结合我当前的位置，帮我查一下这里的实时天气和今天出门需要注意什么。"
+        ),
+        IntegrationPromptCard(
+            id: "loc-nearby",
+            title: "发现附近好去处",
+            description: "以当前位置为起点，快速推荐周边口碑不错的餐厅、咖啡馆或便利设施。",
+            draftPrompt: "结合我当前的位置，推荐附近几家评价不错、适合吃饭或坐一会儿的地方。"
+        ),
+        IntegrationPromptCard(
+            id: "loc-commute",
+            title: "估算当前出发耗时",
+            description: "基于你所在的位置，估算前往下一个日程地点或目的地的出行方式与时间。",
+            draftPrompt: "结合我当前的位置，帮我估算一下现在出发去「」大概需要多久、哪种方式最方便？"
+        ),
+    ]
 
     private var deviceStatusText: String {
         guard state.isConnected else { return "离线" }
@@ -1379,7 +1349,7 @@ private struct QWeatherIntegrationFlowSheet: View {
                     .font(.title2.weight(.bold))
                     .foregroundStyle(NomiTheme.inkPrimary)
 
-                Text("让 Nomi 实时感知天气变化，按需查询")
+                Text("查询天气，掌握预报和预警")
                     .font(.subheadline)
                     .foregroundStyle(NomiTheme.inkSecondary)
             }
@@ -1719,7 +1689,7 @@ private struct AppleHealthIntegrationFlowSheet: View {
                     .font(.title2.weight(.bold))
                     .foregroundStyle(NomiTheme.inkPrimary)
 
-                Text("让 Nomi 了解你的身体状态，提供更贴心的建议")
+                Text("查看运动睡眠，关注日常健康")
                     .font(.subheadline)
                     .foregroundStyle(NomiTheme.inkSecondary)
             }
@@ -2886,7 +2856,7 @@ private struct TencentMapIntegrationDetailView: View {
                             .font(.title2.weight(.bold))
                             .foregroundStyle(NomiTheme.inkPrimary)
 
-                        Text("通过腾讯位置服务查询地点、路线、天气和位置信息")
+                        Text("查找地点，规划路线和出行")
                             .font(.subheadline)
                             .foregroundStyle(NomiTheme.inkSecondary)
                             .multilineTextAlignment(.center)
@@ -3572,5 +3542,1364 @@ private struct TencentMapManageSheet: View {
         let result = await state.testTencentMapConnection()
         testIsError = !result.ok
         testFeedback = result.message
+    }
+}
+
+// MARK: - Shared Integration Detail Components
+
+private struct IntegrationPromptCard: Identifiable {
+    let id: String
+    let title: String
+    let description: String
+    let draftPrompt: String
+}
+
+private func integrationGradientBadge(
+    iconName: String,
+    colors: [Color],
+    size: CGFloat,
+    cornerRadius: CGFloat,
+    iconSize: CGFloat
+) -> some View {
+    ZStack {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            .frame(width: size, height: size)
+        Image(systemName: iconName)
+            .font(.system(size: iconSize, weight: .semibold))
+            .foregroundStyle(Color.white)
+    }
+}
+
+private func integrationRecommendedCard<Badge: View>(
+    appName: String,
+    card: IntegrationPromptCard,
+    @ViewBuilder badge: () -> Badge,
+    action: @escaping () -> Void
+) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+        HStack(spacing: 8) {
+            badge()
+            Text(appName)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(NomiTheme.inkSecondary)
+        }
+
+        Text(card.title)
+            .font(.headline.weight(.bold))
+            .foregroundStyle(NomiTheme.inkPrimary)
+
+        Text(card.description)
+            .font(.subheadline)
+            .foregroundStyle(NomiTheme.inkSecondary)
+            .lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+
+        Button(action: action) {
+            Text("试试看")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(NomiTheme.canvas)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 9)
+                .background(NomiTheme.inkPrimary, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 2)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(18)
+    .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    .overlay(
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+    )
+}
+
+// MARK: - Mail Integration Detail View
+
+private struct MailIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    let spec: MailIntegrationSpec
+    @State private var showSetupSheet: Bool = false
+    @State private var pendingDraftAfterConnect: String?
+
+    private var existingAccount: EmailAccount? {
+        state.emailAccounts.first {
+            $0.imapHost.lowercased() == spec.imapHost.lowercased()
+                || $0.name.localizedCaseInsensitiveContains(spec.name)
+        }
+    }
+
+    private var isConnectedAndEnabled: Bool {
+        if let account = existingAccount {
+            return account.isEnabled
+        }
+        return false
+    }
+
+    private var syncedEmailCount: Int {
+        guard let account = existingAccount else { return 0 }
+        return state.recentEmails.filter { $0.accountID == account.id }.count
+    }
+
+    private var connectedBadgeText: String {
+        guard let account = existingAccount else { return "未连接" }
+        if !account.isEnabled {
+            return "已暂停 · \(account.emailAddress)"
+        }
+        if syncedEmailCount > 0 {
+            return "已连接 · \(account.emailAddress) · 近期 \(syncedEmailCount) 封"
+        }
+        return "已连接 · \(account.emailAddress)"
+    }
+
+    private var promptCards: [IntegrationPromptCard] {
+        [
+            IntegrationPromptCard(
+                id: "mail-important-\(spec.id)",
+                title: "梳理重要邮件",
+                description: "快速浏览近期收件箱，筛选出需要关注的重点邮件、待回复事项和关键通知。",
+                draftPrompt: "帮我查看\(spec.name)近期的重要邮件，列出需要优先处理或回复的内容。"
+            ),
+            IntegrationPromptCard(
+                id: "mail-search-\(spec.id)",
+                title: "查找指定邮件",
+                description: "按发件人、主题或关键词检索已同步的邮件内容，快速定位所需信息。",
+                draftPrompt: "帮我在\(spec.name)里查找关于「」的邮件，列出相关邮件的主题、发件人和要点。"
+            ),
+            IntegrationPromptCard(
+                id: "mail-bills-\(spec.id)",
+                title: "提取账单与行程",
+                description: "自动汇总近期的账单、订阅续费、快递单号或航班酒店等行程确认邮件。",
+                draftPrompt: "帮我整理\(spec.name)里近期的账单、订单、航班或行程确认类邮件。"
+            ),
+            IntegrationPromptCard(
+                id: "mail-reply-\(spec.id)",
+                title: "起草邮件回复",
+                description: "结合原邮件上下文与你的意图，起草清晰得体、可直接发送的回复内容。",
+                draftPrompt: "帮我根据\(spec.name)中关于「」的最新邮件，起草一封礼貌简洁的回复。"
+            ),
+        ]
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Hero Card
+                VStack(spacing: 14) {
+                    integrationGradientBadge(
+                        iconName: spec.iconName,
+                        colors: spec.iconColors,
+                        size: 64,
+                        cornerRadius: 16,
+                        iconSize: 28
+                    )
+
+                    VStack(spacing: 6) {
+                        Text(spec.name)
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text(spec.subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+
+                    if let account = existingAccount {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(account.isEnabled ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(connectedBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .lineLimit(1)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                showSetupSheet = true
+                            } label: {
+                                Text("管理连接")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                Task { await state.syncEmailsNow(accountID: account.id) }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if state.isSyncingEmails {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                            .tint(NomiTheme.canvas)
+                                    }
+                                    Text(state.isSyncingEmails ? "同步中..." : "立即同步")
+                                        .font(.subheadline.weight(.semibold))
+                                }
+                                .foregroundStyle(NomiTheme.canvas)
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.inkPrimary, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(state.isSyncingEmails)
+                        }
+                        .padding(.top, 2)
+                    } else {
+                        Button {
+                            pendingDraftAfterConnect = nil
+                            showSetupSheet = true
+                        } label: {
+                            Text("连接")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NomiTheme.canvas)
+                                .padding(.horizontal, 30)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                // "为你推荐" Prompt Cards Section
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("为你推荐")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(promptCards) { card in
+                        integrationRecommendedCard(
+                            appName: spec.name,
+                            card: card,
+                            badge: {
+                                integrationGradientBadge(
+                                    iconName: spec.iconName,
+                                    colors: spec.iconColors,
+                                    size: 22,
+                                    cornerRadius: 6,
+                                    iconSize: 11
+                                )
+                            }
+                        ) {
+                            if isConnectedAndEnabled {
+                                state.openStreamWithDraft(card.draftPrompt)
+                            } else {
+                                pendingDraftAfterConnect = card.draftPrompt
+                                showSetupSheet = true
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .sheet(isPresented: $showSetupSheet, onDismiss: {
+            if isConnectedAndEnabled, let draft = pendingDraftAfterConnect {
+                pendingDraftAfterConnect = nil
+                state.openStreamWithDraft(draft)
+            }
+        }) {
+            MailIntegrationFlowSheet(
+                state: state,
+                spec: spec,
+                existingAccount: existingAccount
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+}
+
+// MARK: - QWeather Integration Detail View
+
+private struct QWeatherIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    @State private var showSetupSheet: Bool = false
+    @State private var pendingDraftAfterConnect: String?
+    @State private var isTesting: Bool = false
+    @State private var testFeedback: String?
+    @State private var testIsError: Bool = false
+
+    private let iconColors: [Color] = [
+        Color(red: 0.14, green: 0.62, blue: 0.96),
+        Color(red: 0.08, green: 0.42, blue: 0.86),
+    ]
+
+    private var config: QWeatherConfig {
+        state.qweatherConfig
+    }
+
+    private var connectedBadgeText: String {
+        if !config.isEnabled {
+            return "已暂停 · 对话中暂不调用"
+        }
+        if !config.defaultCity.isEmpty {
+            return "已连接 · 默认 \(config.defaultCity)"
+        }
+        if !config.apiHost.isEmpty {
+            return "已连接 · \(config.apiHost)"
+        }
+        return "已连接"
+    }
+
+    private static let promptCards: [IntegrationPromptCard] = [
+        IntegrationPromptCard(
+            id: "qw-now",
+            title: "查询实时与今日天气",
+            description: "结合当前位置或默认城市，查看实况温度、体感、风力与今天是否需要带伞。",
+            draftPrompt: "查一下我这里现在的实时天气和今天全天的逐小时预报，出门需要带伞或添衣吗？"
+        ),
+        IntegrationPromptCard(
+            id: "qw-week",
+            title: "未来 7 天出行预报",
+            description: "查看未来一周的降温、降雨趋势与温差变化，提前规划出差或周末行程。",
+            draftPrompt: "帮我查一下未来 7 天的天气预报，重点提醒降温、下雨或大风天气。"
+        ),
+        IntegrationPromptCard(
+            id: "qw-aqi",
+            title: "空气质量与生活指数",
+            description: "获取实时 AQI、PM2.5、紫外线与穿衣、运动、洗车等贴心生活建议。",
+            draftPrompt: "查一下我当前所在地的空气质量、紫外线和今天的穿衣与户外运动建议。"
+        ),
+        IntegrationPromptCard(
+            id: "qw-city",
+            title: "目的地天气与预警",
+            description: "查询任意城市的实时气象、灾害预警与日出日落时间，出行更有准备。",
+            draftPrompt: "帮我查一下「」目前的天气预报、是否有气象预警，以及明天的日出日落时间。"
+        ),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Hero Card
+                VStack(spacing: 14) {
+                    integrationGradientBadge(
+                        iconName: "cloud.sun.fill",
+                        colors: iconColors,
+                        size: 64,
+                        cornerRadius: 16,
+                        iconSize: 28
+                    )
+
+                    VStack(spacing: 6) {
+                        Text("和风天气")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text("对话与晨间简报按需查询实时天气、预报与预警")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+
+                    if config.isConfigured {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(config.isEnabled ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(connectedBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .lineLimit(1)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                showSetupSheet = true
+                            } label: {
+                                Text("管理连接")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            if config.isEnabled {
+                                Button {
+                                    Task { await runQuickTest() }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if isTesting {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                                .tint(NomiTheme.canvas)
+                                        }
+                                        Text(isTesting ? "测试中..." : "测试连接")
+                                            .font(.subheadline.weight(.semibold))
+                                    }
+                                    .foregroundStyle(NomiTheme.canvas)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.inkPrimary, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isTesting)
+                            } else {
+                                Button {
+                                    Task { await state.setQWeatherEnabled(true) }
+                                } label: {
+                                    Text("重新开启")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(NomiTheme.canvas)
+                                        .padding(.horizontal, 20)
+                                        .padding(.vertical, 10)
+                                        .background(NomiTheme.inkPrimary, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.top, 2)
+
+                        if let testFeedback {
+                            Text(testFeedback)
+                                .font(.caption)
+                                .foregroundStyle(testIsError ? NomiTheme.accent : Color.green)
+                                .multilineTextAlignment(.center)
+                                .padding(.top, 2)
+                        }
+                    } else {
+                        Button {
+                            pendingDraftAfterConnect = nil
+                            showSetupSheet = true
+                        } label: {
+                            Text("连接")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NomiTheme.canvas)
+                                .padding(.horizontal, 30)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                // "为你推荐" Prompt Cards Section
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("为你推荐")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(Self.promptCards) { card in
+                        integrationRecommendedCard(
+                            appName: "和风天气",
+                            card: card,
+                            badge: {
+                                integrationGradientBadge(
+                                    iconName: "cloud.sun.fill",
+                                    colors: iconColors,
+                                    size: 22,
+                                    cornerRadius: 6,
+                                    iconSize: 11
+                                )
+                            }
+                        ) {
+                            if config.isConfigured && config.isEnabled {
+                                state.openStreamWithDraft(card.draftPrompt)
+                            } else {
+                                pendingDraftAfterConnect = card.draftPrompt
+                                showSetupSheet = true
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .sheet(isPresented: $showSetupSheet, onDismiss: {
+            if state.qweatherConfig.isConfigured && state.qweatherConfig.isEnabled,
+               let draft = pendingDraftAfterConnect {
+                pendingDraftAfterConnect = nil
+                state.openStreamWithDraft(draft)
+            }
+        }) {
+            QWeatherIntegrationFlowSheet(state: state)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func runQuickTest() async {
+        isTesting = true
+        testFeedback = nil
+        testIsError = false
+        defer { isTesting = false }
+
+        let result = await state.testQWeatherConnection(apiHost: config.apiHost, apiKey: "")
+        testIsError = !result.ok
+        testFeedback = result.message
+    }
+}
+
+// MARK: - Apple Calendar Integration Detail View
+
+private struct CalendarIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+
+    private let iconColors: [Color] = [
+        NomiTheme.accent,
+        Color(red: 0.85, green: 0.34, blue: 0.24),
+    ]
+
+    private var isAuthorized: Bool {
+        state.calendarAuthStatus.isAuthorized
+    }
+
+    private var isSharingEnabled: Bool {
+        state.isLocalSharingEnabled(.calendar)
+    }
+
+    private var isConnected: Bool {
+        isAuthorized && isSharingEnabled
+    }
+
+    private var statusBadgeText: String {
+        if isConnected {
+            let count = state.calendarEvents.count
+            return count > 0 ? "已连接 · 已同步 \(count) 条近期日程" : "已连接 · 未来 7 天暂无日程"
+        }
+        if isAuthorized && !isSharingEnabled {
+            return "已暂停 · 本机日程共享已关闭"
+        }
+        if state.calendarAuthStatus == .denied || state.calendarAuthStatus == .restricted {
+            return "未授权 · 请在系统设置中开启日历权限"
+        }
+        return "未连接"
+    }
+
+    private static let promptCards: [IntegrationPromptCard] = [
+        IntegrationPromptCard(
+            id: "cal-today",
+            title: "查看今日与明日日程",
+            description: "按时间顺序梳理今天和明天的会议与安排，标出关键时间节点与空闲时段。",
+            draftPrompt: "帮我看看今天和明天有哪些日历日程，按时间顺序列出来并标出空档时间。"
+        ),
+        IntegrationPromptCard(
+            id: "cal-week",
+            title: "梳理本周日程重点",
+            description: "汇总未来 7 天的重要日程，提醒可能的时间冲突或需要提前准备的事项。",
+            draftPrompt: "帮我整理一下未来 7 天的日程安排，看看有没有时间冲突或需要提前准备的会议。"
+        ),
+        IntegrationPromptCard(
+            id: "cal-prep",
+            title: "会前准备与清单",
+            description: "结合即将到来的会议主题与相关记忆，帮你快速整理议程和准备清单。",
+            draftPrompt: "看看我接下来最近的一场会议是什么，结合我的记忆帮我列一份会前准备清单。"
+        ),
+        IntegrationPromptCard(
+            id: "cal-free",
+            title: "寻找专注空闲时段",
+            description: "根据你未来几天的日程安排，推荐最适合深度工作或约见他人的空档时间。",
+            draftPrompt: "根据我这周的日历，帮我找几个连续 1 小时以上的空闲时段用来专注处理工作。"
+        ),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Hero Card
+                VStack(spacing: 14) {
+                    integrationGradientBadge(
+                        iconName: "calendar",
+                        colors: iconColors,
+                        size: 64,
+                        cornerRadius: 16,
+                        iconSize: 28
+                    )
+
+                    VStack(spacing: 6) {
+                        Text("Apple 日历")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text("同步系统日程，融入对话与晨间简报")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+
+                    if isConnected {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 7, height: 7)
+                            Text(statusBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                openSystemCalendarSettings()
+                            } label: {
+                                Text("系统设置")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                Task { await state.syncCalendarOnly(requestPermissionIfNeeded: false) }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if state.isSyncingCalendar {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                            .tint(NomiTheme.canvas)
+                                    }
+                                    Text(state.isSyncingCalendar ? "同步中..." : "立即同步")
+                                        .font(.subheadline.weight(.semibold))
+                                }
+                                .foregroundStyle(NomiTheme.canvas)
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.inkPrimary, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(state.isSyncingCalendar)
+                        }
+                        .padding(.top, 2)
+                    } else if isAuthorized && !isSharingEnabled {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(statusBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                openSystemCalendarSettings()
+                            } label: {
+                                Text("系统设置")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                Task {
+                                    await state.setDevicePermissionSharing(
+                                        deviceID: state.localDeviceID,
+                                        key: .calendar,
+                                        enabled: true
+                                    )
+                                }
+                            } label: {
+                                Text("重新开启")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.canvas)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.inkPrimary, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 2)
+                    } else if state.calendarAuthStatus == .denied || state.calendarAuthStatus == .restricted {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(statusBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        Button {
+                            openSystemCalendarSettings()
+                        } label: {
+                            Text("打开系统设置")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NomiTheme.canvas)
+                                .padding(.horizontal, 26)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    } else {
+                        Button {
+                            Task { await state.syncCalendarOnly(requestPermissionIfNeeded: true) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if state.isSyncingCalendar {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(NomiTheme.canvas)
+                                }
+                                Text(state.isSyncingCalendar ? "正在授权..." : "连接")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(NomiTheme.canvas)
+                            .padding(.horizontal, 30)
+                            .padding(.vertical, 10)
+                            .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(state.isSyncingCalendar)
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                // "为你推荐" Prompt Cards Section
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("为你推荐")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(Self.promptCards) { card in
+                        integrationRecommendedCard(
+                            appName: "Apple 日历",
+                            card: card,
+                            badge: {
+                                integrationGradientBadge(
+                                    iconName: "calendar",
+                                    colors: iconColors,
+                                    size: 22,
+                                    cornerRadius: 6,
+                                    iconSize: 11
+                                )
+                            }
+                        ) {
+                            if isConnected {
+                                state.openStreamWithDraft(card.draftPrompt)
+                            } else if state.calendarAuthStatus == .denied || state.calendarAuthStatus == .restricted {
+                                openSystemCalendarSettings()
+                            } else {
+                                Task {
+                                    await state.syncCalendarOnly(requestPermissionIfNeeded: true)
+                                    if state.calendarAuthStatus.isAuthorized && state.isLocalSharingEnabled(.calendar) {
+                                        state.openStreamWithDraft(card.draftPrompt)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task {
+            await state.refreshEventKitAuthStatuses()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                Task { await state.refreshEventKitAuthStatuses() }
+            }
+        }
+    }
+
+    private func openSystemCalendarSettings() {
+        #if canImport(UIKit)
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            openURL(url)
+        }
+        #elseif canImport(AppKit)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+            openURL(url)
+        }
+        #endif
+    }
+}
+
+// MARK: - Apple Reminders Integration Detail View
+
+private struct RemindersIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+
+    private let iconColors: [Color] = [
+        Color(red: 0.20, green: 0.56, blue: 0.98),
+        Color(red: 0.28, green: 0.38, blue: 0.90),
+    ]
+
+    private var isAuthorized: Bool {
+        state.remindersAuthStatus.isAuthorized
+    }
+
+    private var isSharingEnabled: Bool {
+        state.isLocalSharingEnabled(.reminders)
+    }
+
+    private var isConnected: Bool {
+        isAuthorized && isSharingEnabled
+    }
+
+    private var statusBadgeText: String {
+        if isConnected {
+            let count = state.reminderItems.count
+            return count > 0 ? "已连接 · 已同步 \(count) 条待办提醒" : "已连接 · 暂无未完成提醒"
+        }
+        if isAuthorized && !isSharingEnabled {
+            return "已暂停 · 本机提醒共享已关闭"
+        }
+        if state.remindersAuthStatus == .denied || state.remindersAuthStatus == .restricted {
+            return "未授权 · 请在系统设置中开启提醒事项权限"
+        }
+        return "未连接"
+    }
+
+    private static let promptCards: [IntegrationPromptCard] = [
+        IntegrationPromptCard(
+            id: "rem-priority",
+            title: "盘点今日待办清单",
+            description: "列出所有未完成的提醒事项，按截止时间与紧急程度帮你排好优先级。",
+            draftPrompt: "帮我看看提醒事项里现在有哪些未完成的待办，按紧急程度和截止时间排个优先级。"
+        ),
+        IntegrationPromptCard(
+            id: "rem-due",
+            title: "检查快到期的提醒",
+            description: "找出即将到期或已逾期的提醒事项，避免遗漏重要琐事与截止节点。",
+            draftPrompt: "帮我检查一下提醒事项里有没有快到期或者已经过期的任务，提醒我先处理哪几项。"
+        ),
+        IntegrationPromptCard(
+            id: "rem-plan",
+            title: "结合日程规划今天",
+            description: "把待办提醒和今天的日历空档结合起来，生成一份可执行的今日时间表。",
+            draftPrompt: "结合我今天的日历日程和未完成的提醒事项，帮我安排一份今天的时间推进计划。"
+        ),
+        IntegrationPromptCard(
+            id: "rem-breakdown",
+            title: "分类与拆解待办",
+            description: "把堆积的待办按工作与生活归类，并将大任务拆解成更容易落地的第一步。",
+            draftPrompt: "帮我把提醒事项里的待办按工作和生活分类，挑出最重要的一件事帮我拆解成执行步骤。"
+        ),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Hero Card
+                VStack(spacing: 14) {
+                    integrationGradientBadge(
+                        iconName: "checklist",
+                        colors: iconColors,
+                        size: 64,
+                        cornerRadius: 16,
+                        iconSize: 28
+                    )
+
+                    VStack(spacing: 6) {
+                        Text("提醒事项")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text("同步待办与提醒，生成晨间简报")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+
+                    if isConnected {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 7, height: 7)
+                            Text(statusBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                openSystemRemindersSettings()
+                            } label: {
+                                Text("系统设置")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                Task { await state.syncRemindersOnly(requestPermissionIfNeeded: false) }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if state.isSyncingCalendar {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                            .tint(NomiTheme.canvas)
+                                    }
+                                    Text(state.isSyncingCalendar ? "同步中..." : "立即同步")
+                                        .font(.subheadline.weight(.semibold))
+                                }
+                                .foregroundStyle(NomiTheme.canvas)
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.inkPrimary, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(state.isSyncingCalendar)
+                        }
+                        .padding(.top, 2)
+                    } else if isAuthorized && !isSharingEnabled {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(statusBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                openSystemRemindersSettings()
+                            } label: {
+                                Text("系统设置")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                Task {
+                                    await state.setDevicePermissionSharing(
+                                        deviceID: state.localDeviceID,
+                                        key: .reminders,
+                                        enabled: true
+                                    )
+                                }
+                            } label: {
+                                Text("重新开启")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.canvas)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.inkPrimary, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 2)
+                    } else if state.remindersAuthStatus == .denied || state.remindersAuthStatus == .restricted {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(statusBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        Button {
+                            openSystemRemindersSettings()
+                        } label: {
+                            Text("打开系统设置")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NomiTheme.canvas)
+                                .padding(.horizontal, 26)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    } else {
+                        Button {
+                            Task { await state.syncRemindersOnly(requestPermissionIfNeeded: true) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if state.isSyncingCalendar {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(NomiTheme.canvas)
+                                }
+                                Text(state.isSyncingCalendar ? "正在授权..." : "连接")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(NomiTheme.canvas)
+                            .padding(.horizontal, 30)
+                            .padding(.vertical, 10)
+                            .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(state.isSyncingCalendar)
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                // "为你推荐" Prompt Cards Section
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("为你推荐")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(Self.promptCards) { card in
+                        integrationRecommendedCard(
+                            appName: "提醒事项",
+                            card: card,
+                            badge: {
+                                integrationGradientBadge(
+                                    iconName: "checklist",
+                                    colors: iconColors,
+                                    size: 22,
+                                    cornerRadius: 6,
+                                    iconSize: 11
+                                )
+                            }
+                        ) {
+                            if isConnected {
+                                state.openStreamWithDraft(card.draftPrompt)
+                            } else if state.remindersAuthStatus == .denied || state.remindersAuthStatus == .restricted {
+                                openSystemRemindersSettings()
+                            } else {
+                                Task {
+                                    await state.syncRemindersOnly(requestPermissionIfNeeded: true)
+                                    if state.remindersAuthStatus.isAuthorized && state.isLocalSharingEnabled(.reminders) {
+                                        state.openStreamWithDraft(card.draftPrompt)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task {
+            await state.refreshEventKitAuthStatuses()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                Task { await state.refreshEventKitAuthStatuses() }
+            }
+        }
+    }
+
+    private func openSystemRemindersSettings() {
+        #if canImport(UIKit)
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            openURL(url)
+        }
+        #elseif canImport(AppKit)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders") {
+            openURL(url)
+        }
+        #endif
+    }
+}
+
+// MARK: - Apple Health Integration Detail View
+
+private struct AppleHealthIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    @State private var showManageSheet: Bool = false
+    @State private var pendingDraftAfterConnect: String?
+
+    private let iconColors: [Color] = [
+        Color(red: 1.0, green: 0.22, blue: 0.37),
+        Color(red: 0.88, green: 0.10, blue: 0.30),
+    ]
+
+    private var health: AppleHealthState {
+        state.appleHealth
+    }
+
+    private var hasConfiguredOrData: Bool {
+        health.isEnabled || health.hasData
+    }
+
+    private var connectedBadgeText: String {
+        if !health.isEnabled {
+            return health.hasData ? "已暂停 · 已同步 \(health.daysCovered) 天数据" : "已暂停"
+        }
+        if health.hasData {
+            var bits: [String] = ["已连接"]
+            if let today = health.today {
+                if let steps = today.steps {
+                    bits.append("\(steps) 步")
+                }
+                if let sleep = today.sleepHours {
+                    bits.append(String(format: "睡眠 %.1fh", sleep))
+                }
+                if let rhr = today.restingHeartRate {
+                    bits.append("静息心率 \(Int(rhr.rounded()))")
+                }
+            }
+            if bits.count == 1 {
+                bits.append("近 \(health.daysCovered) 天数据")
+            }
+            return bits.joined(separator: " · ")
+        }
+        return "已开启 · 等待同步健康数据"
+    }
+
+    private static let promptCards: [IntegrationPromptCard] = [
+        IntegrationPromptCard(
+            id: "health-sleep",
+            title: "回顾昨晚睡眠质量",
+            description: "分析昨晚的睡眠时长、深睡与 REM 阶段分布，并对比近期作息给出改善建议。",
+            draftPrompt: "结合我的 Apple 健康数据，帮我分析一下昨晚的睡眠时长和质量，对比最近几天怎么样？"
+        ),
+        IntegrationPromptCard(
+            id: "health-activity",
+            title: "总结今日活动与步数",
+            description: "查看今天的步数、活动能量消耗与锻炼时长，评估日常运动目标完成情况。",
+            draftPrompt: "看看我今天的步数、活动能量和锻炼时长，帮我总结一下今天的运动完成情况。"
+        ),
+        IntegrationPromptCard(
+            id: "health-recovery",
+            title: "分析心率与恢复状态",
+            description: "结合静息心率、HRV 心率变异性与血氧数据，评估近期身体疲劳度与恢复情况。",
+            draftPrompt: "根据我最近的静息心率、HRV 和睡眠数据，帮我评估一下最近的身体恢复和疲劳状态。"
+        ),
+        IntegrationPromptCard(
+            id: "health-workouts",
+            title: "复盘近期体能训练",
+            description: "汇总近期的跑步、力量或其他训练记录，给出下一阶段的运动节奏与恢复建议。",
+            draftPrompt: "帮我复盘一下我最近的体能训练记录，看看运动频率和强度是否合适，给点下周的训练建议。"
+        ),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Hero Card
+                VStack(spacing: 14) {
+                    integrationGradientBadge(
+                        iconName: "heart.fill",
+                        colors: iconColors,
+                        size: 64,
+                        cornerRadius: 16,
+                        iconSize: 28
+                    )
+
+                    VStack(spacing: 6) {
+                        Text("Apple 健康")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text(
+                            state.isHealthKitSupportedOnDevice
+                                ? "只读同步步数、睡眠、心率、运动与全项健康数据"
+                                : "共享查看 iPhone 同步的 Apple 健康摘要"
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .multilineTextAlignment(.center)
+                    }
+
+                    if hasConfiguredOrData {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(health.isEnabled ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(connectedBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .lineLimit(1)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                showManageSheet = true
+                            } label: {
+                                Text("管理连接")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            if health.isEnabled {
+                                Button {
+                                    Task {
+                                        if state.isHealthKitSupportedOnDevice {
+                                            await state.syncAppleHealth(requestPermissionIfNeeded: true, silent: false)
+                                        } else {
+                                            await state.refreshAppleHealthSummary()
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if state.isSyncingHealth {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                                .tint(NomiTheme.canvas)
+                                        }
+                                        Text(
+                                            state.isSyncingHealth
+                                                ? "同步中..."
+                                                : (state.isHealthKitSupportedOnDevice ? "立即同步" : "刷新摘要")
+                                        )
+                                        .font(.subheadline.weight(.semibold))
+                                    }
+                                    .foregroundStyle(NomiTheme.canvas)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.inkPrimary, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(state.isSyncingHealth)
+                            } else {
+                                Button {
+                                    Task { await state.setAppleHealthEnabled(true) }
+                                } label: {
+                                    Text("重新开启")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(NomiTheme.canvas)
+                                        .padding(.horizontal, 20)
+                                        .padding(.vertical, 10)
+                                        .background(NomiTheme.inkPrimary, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.top, 2)
+                    } else {
+                        Button {
+                            pendingDraftAfterConnect = nil
+                            showManageSheet = true
+                        } label: {
+                            Text("连接")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NomiTheme.canvas)
+                                .padding(.horizontal, 30)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                // "为你推荐" Prompt Cards Section
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("为你推荐")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(Self.promptCards) { card in
+                        integrationRecommendedCard(
+                            appName: "Apple 健康",
+                            card: card,
+                            badge: {
+                                integrationGradientBadge(
+                                    iconName: "heart.fill",
+                                    colors: iconColors,
+                                    size: 22,
+                                    cornerRadius: 6,
+                                    iconSize: 11
+                                )
+                            }
+                        ) {
+                            if health.isEnabled {
+                                state.openStreamWithDraft(card.draftPrompt)
+                            } else {
+                                pendingDraftAfterConnect = card.draftPrompt
+                                showManageSheet = true
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task {
+            await state.refreshAppleHealthSummary()
+        }
+        .sheet(isPresented: $showManageSheet, onDismiss: {
+            if state.appleHealth.isEnabled, let draft = pendingDraftAfterConnect {
+                pendingDraftAfterConnect = nil
+                state.openStreamWithDraft(draft)
+            }
+        }) {
+            AppleHealthIntegrationFlowSheet(state: state)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
     }
 }
