@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.db.database import get_session_factory, init_db
-from app.routers import briefings, calendar, emails, health, memories, settings, sms, stream, vehicle
+from app.routers import briefings, calendar, emails, health, location, memories, settings, sms, stream
 from app.services.briefing_service import generate_today_briefing
 from app.services.email_service import sync_email_accounts
 from app.services.settings_service import ensure_default_provider_from_env, get_preferences
@@ -103,7 +103,7 @@ def create_app() -> FastAPI:
     app.include_router(calendar.router)
     app.include_router(emails.router)
     app.include_router(sms.router)
-    app.include_router(vehicle.router)
+    app.include_router(location.router)
     app.include_router(settings.router)
     return app
 

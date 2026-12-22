@@ -79,4 +79,55 @@ struct NomiCoreTests {
         #expect(briefing.highlights.count == 2)
         #expect(briefing.isRead == false)
     }
+
+    @Test("NomiJSON decodes LocationSnapshot and encodes LocationUpdateDraft")
+    func testLocationSnapshotCoding() throws {
+        let json = """
+        {
+          "id": "loc-1",
+          "latitude": 31.2304,
+          "longitude": 121.4737,
+          "horizontal_accuracy": 12.5,
+          "altitude": 5.0,
+          "place_name": "人民广场",
+          "locality": "上海市",
+          "administrative_area": "上海市",
+          "country": "中国",
+          "formatted_address": "中国上海市黄浦区人民广场",
+          "device_name": "iPhone",
+          "source": "apple_app",
+          "recorded_at": "2026-12-18T08:00:00Z",
+          "created_at": "2026-12-18T08:00:01Z"
+        }
+        """
+        let data = try #require(json.data(using: .utf8))
+        let snap = try NomiJSON.makeDecoder().decode(LocationSnapshot.self, from: data)
+        #expect(snap.id == "loc-1")
+        #expect(snap.displayTitle == "人民广场")
+        #expect(snap.displaySubtitle == "中国上海市黄浦区人民广场")
+        #expect(snap.horizontalAccuracy == 12.5)
+
+        let draft = LocationUpdateDraft(
+            latitude: 31.17,
+            longitude: 121.40,
+            horizontalAccuracy: 15,
+            placeName: "漕河泾",
+            locality: "上海市",
+            formattedAddress: "中国上海市徐汇区漕河泾",
+            deviceName: "Mac"
+        )
+        let encoded = try NomiJSON.makeEncoder().encode(draft)
+        let encodedStr = try #require(String(data: encoded, encoding: .utf8))
+        #expect(encodedStr.contains("\"place_name\":\"漕河泾\""))
+        #expect(encodedStr.contains("\"formatted_address\":\"中国上海市徐汇区漕河泾\""))
+    }
+
+    @Test("NomiAppState detects location-dependent user prompts")
+    @MainActor
+    func testMessageNeedsLocation() {
+        #expect(NomiAppState.messageNeedsLocation("附近有什么好吃的咖啡馆？") == true)
+        #expect(NomiAppState.messageNeedsLocation("今天天气怎么样，需要带伞吗") == true)
+        #expect(NomiAppState.messageNeedsLocation("我现在去机场怎么走") == true)
+        #expect(NomiAppState.messageNeedsLocation("帮我润色一下这段周报") == false)
+    }
 }

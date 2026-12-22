@@ -9,7 +9,7 @@ def build_stream_system_prompt(
     briefing_text: str,
     emails_text: str = "",
     sms_text: str = "",
-    vehicle_text: str = "",
+    location_text: str = "",
 ) -> str:
     return f"""你是 Nomi，{user_name} 的专属主动式个人 AI 助理（理念类似 Today AI：“懂你所想，为你先行”）。
 
@@ -35,8 +35,8 @@ def build_stream_system_prompt(
 ## 近期同步短信
 {sms_text or "暂无同步的短信。"}
 
-## 车辆状态
-{vehicle_text or "暂无上报的车辆状态。"}
+## 当前位置
+{location_text or "暂无上报的位置信息。"}
 
 ## 今日简报摘要
 {briefing_text or "今日尚未生成简报。"}
@@ -67,13 +67,13 @@ def build_briefing_prompt(
     recent_chat_text: str,
     emails_text: str = "",
     sms_text: str = "",
-    vehicle_text: str = "",
+    location_text: str = "",
 ) -> str:
     return f"""请为 {user_name} 生成 {date_str} 的「今日晨间简报」。
 
 要求：
 1. 语气温暖、简洁、有条理，像一位贴心的私人助理在早晨问候。
-2. 结合今日日程、未完成提醒、近期未读邮件、近期重要短信（如快递/航班/账单/通知）、车辆状态（如电量偏低需充电、未上锁、胎压异常，仅在有值得提醒的情况时提及）、长期记忆中的在研项目/偏好，以及最近的对话重点。
+2. 结合今日日程、未完成提醒、近期未读邮件、近期重要短信（如快递/航班/账单/通知）、当前所在位置（便于结合通勤、出行或所在地提供贴心建议）、长期记忆中的在研项目/偏好，以及最近的对话重点。
 3. 严格返回 JSON 对象（不要用 markdown 代码块外的多余解释）：
 {{
   "title": "简短有温度的标题，例如：早安，今天的 3 个重点",
@@ -90,8 +90,8 @@ def build_briefing_prompt(
 ## 近期同步短信
 {sms_text or "暂无同步的短信。"}
 
-## 车辆状态
-{vehicle_text or "暂无上报的车辆状态。"}
+## 当前位置
+{location_text or "暂无上报的位置信息。"}
 
 ## 长期记忆
 {memories_text or "暂无长期记忆。"}

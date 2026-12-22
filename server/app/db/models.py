@@ -150,29 +150,24 @@ class SyncedSMS(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
-class VehicleSnapshot(Base):
-    """A point-in-time vehicle status pushed from a legitimate source (iOS Shortcuts, manual, etc.)."""
+class LocationSnapshot(Base):
+    """A point-in-time user location reported from Apple App (CoreLocation) or iOS Shortcuts."""
 
-    __tablename__ = "vehicle_snapshots"
+    __tablename__ = "location_snapshots"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    vehicle_name: Mapped[str] = mapped_column(String(80), default="我的车", index=True)
-    battery_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
-    range_km: Mapped[float | None] = mapped_column(Float, nullable=True)
-    is_charging: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    is_locked: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    doors_open: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    windows_open: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    cabin_temp_c: Mapped[float | None] = mapped_column(Float, nullable=True)
-    odometer_km: Mapped[float | None] = mapped_column(Float, nullable=True)
-    tire_pressure_json: Mapped[str] = mapped_column(Text, default="{}")  # {"fl": 2.5, ...} bar
-    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
-    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
-    location_text: Mapped[str] = mapped_column(String(256), default="")
-    extra_json: Mapped[str] = mapped_column(Text, default="{}")
-    alerts_json: Mapped[str] = mapped_column(Text, default="[]")
-    source: Mapped[str] = mapped_column(String(40), default="ios_shortcut")
-    reported_at: Mapped[datetime] = mapped_column(
+    latitude: Mapped[float] = mapped_column(Float)
+    longitude: Mapped[float] = mapped_column(Float)
+    horizontal_accuracy: Mapped[float | None] = mapped_column(Float, nullable=True)
+    altitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    place_name: Mapped[str] = mapped_column(String(160), default="")
+    locality: Mapped[str] = mapped_column(String(120), default="")
+    administrative_area: Mapped[str] = mapped_column(String(120), default="")
+    country: Mapped[str] = mapped_column(String(120), default="")
+    formatted_address: Mapped[str] = mapped_column(String(320), default="")
+    device_name: Mapped[str] = mapped_column(String(120), default="")
+    source: Mapped[str] = mapped_column(String(40), default="apple_app")
+    recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

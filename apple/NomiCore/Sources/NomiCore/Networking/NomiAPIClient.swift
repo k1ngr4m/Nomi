@@ -423,4 +423,48 @@ public actor NomiAPIClient {
             throw NomiAPIError.serverError(statusCode: 500, message: "Failed to delete SMS")
         }
     }
+
+    // MARK: - Location
+
+    public func fetchLatestLocation() async throws -> LocationSnapshot? {
+        let req = try makeRequest(path: "/api/location/latest")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 404 {
+            return nil
+        }
+        if http.statusCode == 401 {
+            throw NomiAPIError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = String(data: data, encoding: .utf8) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+        do {
+            return try NomiJSON.makeDecoder().decode(LocationSnapshot.self, from: data)
+        } catch {
+            throw NomiAPIError.decodingError(error.localizedDescription)
+        }
+    }
+
+    public func fetchLocationHistory(limit: Int = 20) async throws -> [LocationSnapshot] {
+        let req = try makeRequest(path: "/api/location/history?limit=\(limit)")
+        return try await send(req)
+    }
+
+    public func updateLocation(_ draft: LocationUpdateDraft) async throws -> LocationSnapshot {
+        let data = try NomiJSON.makeEncoder().encode(draft)
+        let req = try makeRequest(path: "/api/location/update", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func deleteLocationSnapshot(id: String) async throws {
+        let req = try makeRequest(path: "/api/location/\(id)", method: "DELETE")
+        let (_, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw NomiAPIError.serverError(statusCode: 500, message: "Failed to delete location snapshot")
+        }
+    }
 }

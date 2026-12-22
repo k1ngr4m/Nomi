@@ -429,3 +429,141 @@ public struct SyncedSMS: Codable, Sendable, Identifiable, Equatable {
         case createdAt = "created_at"
     }
 }
+
+public enum LocationAuthorizationState: String, Sendable, Equatable {
+    case notDetermined
+    case authorized
+    case denied
+    case restricted
+
+    public var displayName: String {
+        switch self {
+        case .notDetermined: return "未授权"
+        case .authorized: return "已授权"
+        case .denied: return "已拒绝（需在系统设置中开启）"
+        case .restricted: return "受系统限制"
+        }
+    }
+}
+
+public struct LocationSnapshot: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public let latitude: Double
+    public let longitude: Double
+    public let horizontalAccuracy: Double?
+    public let altitude: Double?
+    public let placeName: String
+    public let locality: String
+    public let administrativeArea: String
+    public let country: String
+    public let formattedAddress: String
+    public let deviceName: String
+    public let source: String
+    public let recordedAt: Date
+    public let createdAt: Date
+
+    public var displayTitle: String {
+        if !placeName.isEmpty {
+            return placeName
+        }
+        if !locality.isEmpty {
+            return locality
+        }
+        if !formattedAddress.isEmpty {
+            return formattedAddress
+        }
+        return String(format: "%.4f, %.4f", latitude, longitude)
+    }
+
+    public var displaySubtitle: String {
+        if !formattedAddress.isEmpty {
+            return formattedAddress
+        }
+        let parts = [country, administrativeArea, locality, placeName]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var unique: [String] = []
+        for p in parts where !unique.contains(p) {
+            unique.append(p)
+        }
+        if !unique.isEmpty {
+            return unique.joined(separator: " ")
+        }
+        return String(format: "%.4f, %.4f", latitude, longitude)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case latitude
+        case longitude
+        case horizontalAccuracy = "horizontal_accuracy"
+        case altitude
+        case placeName = "place_name"
+        case locality
+        case administrativeArea = "administrative_area"
+        case country
+        case formattedAddress = "formatted_address"
+        case deviceName = "device_name"
+        case source
+        case recordedAt = "recorded_at"
+        case createdAt = "created_at"
+    }
+}
+
+public struct LocationUpdateDraft: Encodable, Sendable {
+    public var latitude: Double
+    public var longitude: Double
+    public var horizontalAccuracy: Double?
+    public var altitude: Double?
+    public var placeName: String
+    public var locality: String
+    public var administrativeArea: String
+    public var country: String
+    public var formattedAddress: String
+    public var deviceName: String
+    public var source: String
+    public var recordedAt: Date?
+
+    public init(
+        latitude: Double,
+        longitude: Double,
+        horizontalAccuracy: Double? = nil,
+        altitude: Double? = nil,
+        placeName: String = "",
+        locality: String = "",
+        administrativeArea: String = "",
+        country: String = "",
+        formattedAddress: String = "",
+        deviceName: String = "",
+        source: String = "apple_app",
+        recordedAt: Date? = Date()
+    ) {
+        self.latitude = latitude
+        self.longitude = longitude
+        self.horizontalAccuracy = horizontalAccuracy
+        self.altitude = altitude
+        self.placeName = placeName
+        self.locality = locality
+        self.administrativeArea = administrativeArea
+        self.country = country
+        self.formattedAddress = formattedAddress
+        self.deviceName = deviceName
+        self.source = source
+        self.recordedAt = recordedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case latitude
+        case longitude
+        case horizontalAccuracy = "horizontal_accuracy"
+        case altitude
+        case placeName = "place_name"
+        case locality
+        case administrativeArea = "administrative_area"
+        case country
+        case formattedAddress = "formatted_address"
+        case deviceName = "device_name"
+        case source
+        case recordedAt = "recorded_at"
+    }
+}

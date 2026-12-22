@@ -5,6 +5,7 @@ struct StreamView: View {
     @Bindable var state: NomiAppState
     let showInlineBriefingCard: Bool
     @FocusState private var isComposerFocused: Bool
+    @State private var composerResetID = UUID()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -133,8 +134,7 @@ struct StreamView: View {
 
     private func suggestionChip(_ text: String) -> some View {
         Button {
-            state.composerText = text
-            Task { await state.sendCurrentMessage() }
+            submitComposer(overrideText: text)
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.up.right")
@@ -161,7 +161,31 @@ struct StreamView: View {
             Divider().overlay(NomiTheme.hairline)
 
             HStack(alignment: .bottom, spacing: 10) {
-                TextField("交代一件事、记录一个想法，或直接问我...", text: $state.composerText, axis: .vertical)
+                Button {
+                    Task { await state.syncCurrentLocation(requestPermissionIfNeeded: true) }
+                } label: {
+                    Group {
+                        if state.isSyncingLocation {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: state.latestLocation != nil ? "location.fill" : "location")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(state.latestLocation != nil ? NomiTheme.accent : NomiTheme.inkSecondary)
+                        }
+                    }
+                    .frame(width: 30, height: 34)
+                }
+                .buttonStyle(.plain)
+                .disabled(state.isSyncingLocation)
+                .help(state.latestLocation.map { "当前位置：\($0.displayTitle)（点击更新）" } ?? "更新当前位置")
+
+                TextField(
+                    "交代一件事、记录一个想法，或直接问我...",
+                    text: composerBinding(for: composerResetID),
+                    axis: .vertical
+                )
+                    .id(composerResetID)
                     .textFieldStyle(.plain)
                     .lineLimit(1...6)
                     .font(.body)
@@ -171,12 +195,12 @@ struct StreamView: View {
                     .padding(.leading, 6)
                     .onSubmit {
                         #if os(macOS)
-                        Task { await state.sendCurrentMessage() }
+                        submitComposer()
                         #endif
                     }
 
                 Button {
-                    Task { await state.sendCurrentMessage() }
+                    submitComposer()
                 } label: {
                     Image(systemName: state.isStreaming ? "ellipsis" : "arrow.up")
                         .font(.system(size: 14, weight: .semibold))
@@ -211,6 +235,38 @@ struct StreamView: View {
 
     private var canSend: Bool {
         !state.isStreaming && !state.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func composerBinding(for token: UUID) -> Binding<String> {
+        Binding(
+            get: { state.composerText },
+            set: { newValue in
+                guard composerResetID == token else { return }
+                state.composerText = newValue
+            }
+        )
+    }
+
+    private func submitComposer(overrideText: String? = nil) {
+        let rawText = overrideText ?? state.composerText
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !state.isStreaming else { return }
+
+        composerResetID = UUID()
+        state.composerText = ""
+        #if os(iOS)
+        isComposerFocused = false
+        #endif
+
+        #if os(macOS)
+        Task { @MainActor in
+            isComposerFocused = true
+        }
+        #endif
+
+        Task {
+            await state.sendMessage(trimmed)
+        }
     }
 
     private struct DayGroup {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Any
@@ -9,6 +10,67 @@ from typing import Any
 import httpx
 
 logger = logging.getLogger(__name__)
+
+_FIXED_TEMPERATURE_MODEL_RE = re.compile(r"^(gpt-5|o1|o3|o4)($|[-.])")
+
+
+def _supports_custom_temperature(model: str) -> bool:
+    normalized = model.strip().lower().rsplit("/", 1)[-1]
+    return not bool(_FIXED_TEMPERATURE_MODEL_RE.match(normalized))
+
+
+def _extract_error_detail(raw_body: bytes) -> str:
+    text = raw_body.decode("utf-8", errors="replace").strip()
+    if not text:
+        return ""
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return text[:500]
+
+    if isinstance(parsed, dict):
+        err = parsed.get("error")
+        if isinstance(err, dict):
+            msg = err.get("message")
+            if isinstance(msg, str) and msg.strip():
+                return msg.strip()
+        elif isinstance(err, str) and err.strip():
+            return err.strip()
+        for key in ("message", "detail"):
+            val = parsed.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    return text[:500]
+
+
+def _is_unsupported_temperature_error(status_code: int, raw_body: bytes) -> bool:
+    if status_code != 400:
+        return False
+    text = raw_body.decode("utf-8", errors="replace")
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        parsed = None
+
+    if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
+        err = parsed["error"]
+        if err.get("param") == "temperature":
+            return True
+        msg = str(err.get("message", "")).lower()
+        if "temperature" in msg and ("unsupported" in msg or "not support" in msg or "default" in msg):
+            return True
+
+    lowered = text.lower()
+    return "temperature" in lowered and ("unsupported" in lowered or "not support" in lowered)
+
+
+def _build_http_status_error(resp: httpx.Response, raw_body: bytes) -> httpx.HTTPStatusError:
+    detail = _extract_error_detail(raw_body)
+    if detail:
+        message = f"HTTP {resp.status_code} ({resp.request.url}): {detail}"
+    else:
+        message = f"HTTP {resp.status_code} ({resp.request.url})"
+    return httpx.HTTPStatusError(message, request=resp.request, response=resp)
 
 
 @dataclass
@@ -155,26 +217,44 @@ class LLMRouter:
         payload: dict[str, Any] = {
             "model": provider.chat_model,
             "messages": messages,
-            "temperature": temperature,
             "stream": True,
         }
+        if _supports_custom_temperature(provider.chat_model):
+            payload["temperature"] = temperature
+
         async with httpx.AsyncClient(timeout=self.timeout) as client:
-            async with client.stream("POST", url, headers=headers, json=payload) as resp:
-                resp.raise_for_status()
-                async for line in resp.aiter_lines():
-                    if not line or not line.startswith("data:"):
-                        continue
-                    raw = line[5:].strip()
-                    if raw == "[DONE]":
-                        break
-                    try:
-                        event = json.loads(raw)
-                        delta = event["choices"][0].get("delta", {})
-                        content = delta.get("content")
-                        if content:
-                            yield content
-                    except (json.JSONDecodeError, KeyError, IndexError):
-                        continue
+            for attempt in range(2):
+                async with client.stream("POST", url, headers=headers, json=payload) as resp:
+                    if resp.is_error:
+                        raw_body = await resp.aread()
+                        if (
+                            attempt == 0
+                            and "temperature" in payload
+                            and _is_unsupported_temperature_error(resp.status_code, raw_body)
+                        ):
+                            logger.info(
+                                "Model %s rejected custom temperature; retrying without temperature",
+                                provider.chat_model,
+                            )
+                            payload.pop("temperature", None)
+                            continue
+                        raise _build_http_status_error(resp, raw_body)
+
+                    async for line in resp.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if raw == "[DONE]":
+                            break
+                        try:
+                            event = json.loads(raw)
+                            delta = event["choices"][0].get("delta", {})
+                            content = delta.get("content")
+                            if content:
+                                yield content
+                        except (json.JSONDecodeError, KeyError, IndexError):
+                            continue
+                    return
 
     async def _stream_anthropic(
         self,
@@ -207,7 +287,8 @@ class LLMRouter:
 
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             async with client.stream("POST", url, headers=headers, json=payload) as resp:
-                resp.raise_for_status()
+                if resp.is_error:
+                    raise _build_http_status_error(resp, await resp.aread())
                 async for line in resp.aiter_lines():
                     if not line or not line.startswith("data:"):
                         continue
@@ -246,7 +327,8 @@ class LLMRouter:
 
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             async with client.stream("POST", url, json=payload) as resp:
-                resp.raise_for_status()
+                if resp.is_error:
+                    raise _build_http_status_error(resp, await resp.aread())
                 async for line in resp.aiter_lines():
                     if not line or not line.startswith("data:"):
                         continue

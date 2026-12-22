@@ -39,9 +39,16 @@ public final class NomiAppState {
     // SMS (iOS Shortcuts)
     public var recentSMS: [SyncedSMS] = []
 
+    // Location (CoreLocation / iOS Shortcuts)
+    public var locationHistory: [LocationSnapshot] = []
+    public var latestLocation: LocationSnapshot? { locationHistory.first }
+    public var isSyncingLocation: Bool = false
+    public var locationAuthState: LocationAuthorizationState = .notDetermined
+
     private let configStore: ServerConfigStore
     private let api: NomiAPIClient
     private let eventKit = EventKitManager()
+    private let locationManager = LocationManager()
     private let notifications = LocalNotificationManager()
 
     public init(configStore: ServerConfigStore = ServerConfigStore()) {
@@ -68,6 +75,7 @@ public final class NomiAppState {
             async let emailAccTask = api.fetchEmailAccounts()
             async let recentEmailTask = api.fetchRecentEmails(limit: 20)
             async let recentSMSTask = api.fetchRecentSMS(limit: 30)
+            async let locationHistoryTask = api.fetchLocationHistory(limit: 20)
 
             self.messages = try await msgsTask
             self.todayBriefing = try await briefingTask
@@ -77,6 +85,8 @@ public final class NomiAppState {
             self.emailAccounts = (try? await emailAccTask) ?? []
             self.recentEmails = (try? await recentEmailTask) ?? []
             self.recentSMS = (try? await recentSMSTask) ?? []
+            self.locationHistory = (try? await locationHistoryTask) ?? []
+            self.locationAuthState = locationManager.authorizationState
 
             await notifications.scheduleDailyBriefingReminder(
                 hour: preferences.briefingHour,
@@ -102,8 +112,14 @@ public final class NomiAppState {
     public func sendCurrentMessage() async {
         let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isStreaming else { return }
-
         composerText = ""
+        await sendMessage(trimmed)
+    }
+
+    public func sendMessage(_ rawContent: String) async {
+        let trimmed = rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isStreaming else { return }
+
         isStreaming = true
         errorBanner = nil
 
@@ -113,6 +129,17 @@ public final class NomiAppState {
 
         messages.append(optimisticUser)
         messages.append(placeholderAssistant)
+
+        if Self.messageNeedsLocation(trimmed) {
+            refreshLocationAuthState()
+            if locationAuthState == .authorized || locationAuthState == .notDetermined {
+                await syncCurrentLocation(
+                    requestPermissionIfNeeded: true,
+                    timeoutSeconds: 5,
+                    silent: true
+                )
+            }
+        }
 
         do {
             let stream = await api.sendMessageStream(content: trimmed)
@@ -157,6 +184,14 @@ public final class NomiAppState {
     public func generateBriefing() async {
         isGeneratingBriefing = true
         defer { isGeneratingBriefing = false }
+        refreshLocationAuthState()
+        if locationAuthState == .authorized {
+            await syncCurrentLocation(
+                requestPermissionIfNeeded: false,
+                timeoutSeconds: 5,
+                silent: true
+            )
+        }
         do {
             let briefing = try await api.generateTodayBriefing(force: true)
             todayBriefing = briefing
@@ -411,6 +446,74 @@ public final class NomiAppState {
         do {
             try await api.deleteSMS(id: item.id)
             recentSMS.removeAll { $0.id == item.id }
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - Location (CoreLocation)
+
+    public func refreshLocationAuthState() {
+        locationAuthState = locationManager.authorizationState
+    }
+
+    public func reloadLocationHistory() async {
+        refreshLocationAuthState()
+        if let fetched = try? await api.fetchLocationHistory(limit: 20) {
+            locationHistory = fetched
+        }
+    }
+
+    public static func messageNeedsLocation(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        let keywords = [
+            "我在哪", "我在哪儿", "我在哪里", "当前位置", "现在位置", "所在位置", "我的位置", "定位",
+            "附近", "周边", "周围", "边上", "旁边", "这附近", "这里有", "离我", "最近",
+            "天气", "气温", "下雨", "下雪", "空气质量", "穿什么", "带伞",
+            "导航", "路线", "怎么去", "怎么走", "通勤", "堵车", "路况", "打车", "开车去", "多远", "多久到",
+            "where am i", "my location", "nearby", "near me", "weather", "commute", "traffic", "directions"
+        ]
+        return keywords.contains { lower.contains($0) }
+    }
+
+    @discardableResult
+    public func syncCurrentLocation(
+        requestPermissionIfNeeded: Bool = true,
+        timeoutSeconds: UInt64 = 12,
+        silent: Bool = false
+    ) async -> LocationSnapshot? {
+        guard !isSyncingLocation else { return nil }
+        isSyncingLocation = true
+        defer {
+            isSyncingLocation = false
+            locationAuthState = locationManager.authorizationState
+        }
+
+        do {
+            let draft = try await locationManager.fetchCurrentLocation(
+                requestPermissionIfNeeded: requestPermissionIfNeeded,
+                timeoutSeconds: timeoutSeconds
+            )
+            guard isConnected else { return nil }
+            let saved = try await api.updateLocation(draft)
+            locationHistory.removeAll { $0.id == saved.id }
+            locationHistory.insert(saved, at: 0)
+            if requestPermissionIfNeeded && !silent {
+                showToast("位置已更新：\(saved.displayTitle)")
+            }
+            return saved
+        } catch {
+            if requestPermissionIfNeeded && !silent {
+                errorBanner = error.localizedDescription
+            }
+            return nil
+        }
+    }
+
+    public func deleteLocationSnapshot(_ item: LocationSnapshot) async {
+        do {
+            try await api.deleteLocationSnapshot(id: item.id)
+            locationHistory.removeAll { $0.id == item.id }
         } catch {
             errorBanner = error.localizedDescription
         }

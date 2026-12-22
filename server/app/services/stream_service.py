@@ -24,7 +24,7 @@ from app.services.memory_service import (
     search_memories,
 )
 from app.services.settings_service import get_preferences, resolve_provider_spec
-from app.services.vehicle_service import format_vehicle_for_prompt, get_latest_vehicle_status
+from app.services.location_service import format_location_for_prompt, get_latest_location
 
 logger = logging.getLogger(__name__)
 ACTION_BLOCK_RE = re.compile(r"```nomi_action\s*([\s\S]*?)```", re.MULTILINE)
@@ -113,7 +113,7 @@ async def stream_user_turn(
     recent_emails = await list_recent_emails(db, limit=12)
     recent_sms = await list_recent_sms(db, limit=12)
     today_briefing = await get_today_briefing(db)
-    latest_vehicle = await get_latest_vehicle_status(db)
+    latest_location = await get_latest_location(db)
 
     system_prompt = build_stream_system_prompt(
         user_name=prefs.user_name,
@@ -123,7 +123,7 @@ async def stream_user_turn(
         briefing_text=today_briefing.summary_markdown if today_briefing else "",
         emails_text=format_emails_for_prompt(recent_emails, tz_name=tz_name),
         sms_text=format_sms_for_prompt(recent_sms, tz_name=tz_name),
-        vehicle_text=format_vehicle_for_prompt(latest_vehicle, tz_name=tz_name),
+        location_text=format_location_for_prompt(latest_location, tz_name=tz_name),
     )
 
     recent_res = await db.execute(
