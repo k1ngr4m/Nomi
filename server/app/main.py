@@ -26,6 +26,8 @@ from app.routers import (
     memories,
     settings,
     stream,
+    tencent_docs,
+    tencent_map,
     weather,
 )
 from app.services.briefing_service import generate_today_briefing
@@ -118,6 +120,8 @@ def create_app() -> FastAPI:
     app.include_router(emails.router)
     app.include_router(location.router)
     app.include_router(weather.router)
+    app.include_router(tencent_docs.router)
+    app.include_router(tencent_map.router)
     app.include_router(apple_health.router)
     app.include_router(settings.router)
     return app

@@ -347,6 +347,87 @@ class QWeatherTestResponse(BaseModel):
     auth_mode: Literal["none", "api_key", "jwt"] = "none"
 
 
+class TencentDocsConfigOut(BaseModel):
+    is_connected: bool = False
+    is_enabled: bool = False
+    has_token: bool = False
+    server_name: str = ""
+    tool_count: int = 0
+    tool_names: list[str] = Field(default_factory=list)
+    connected_at: datetime | None = None
+    last_verified_at: datetime | None = None
+    last_error: str = ""
+    auth_url: str = "https://docs.qq.com/scenario/open-claw.html?nlc=1"
+
+
+class TencentDocsConnectRequest(BaseModel):
+    token: str = Field(..., min_length=1, max_length=4000)
+
+
+class TencentDocsConnectResponse(BaseModel):
+    ok: bool
+    message: str
+    config: TencentDocsConfigOut
+
+
+class TencentDocsConfigUpdateIn(BaseModel):
+    is_enabled: bool | None = None
+
+
+class TencentDocsTestRequest(BaseModel):
+    token: str = Field(default="", max_length=4000)
+
+
+class TencentDocsTestResponse(BaseModel):
+    ok: bool
+    message: str
+    server_name: str = ""
+    tool_count: int = 0
+    tool_names: list[str] = Field(default_factory=list)
+
+
+class TencentMapConfigOut(BaseModel):
+    is_connected: bool = False
+    is_enabled: bool = False
+    has_key: bool = False
+    server_name: str = ""
+    tool_count: int = 0
+    tool_names: list[str] = Field(default_factory=list)
+    connected_at: datetime | None = None
+    last_verified_at: datetime | None = None
+    last_error: str = ""
+    guide_url: str = "https://lbs.qq.com/service/webService/webServiceGuide/webServiceOverview"
+    quick_key_url: str = "https://lbs.qq.com/dev/console/key/add"
+    faq_url: str = "https://lbs.qq.com/faq/accountQuota/faqKey"
+    console_url: str = "https://lbs.qq.com/dev/console/application/mine"
+
+
+class TencentMapConnectRequest(BaseModel):
+    api_key: str = Field(..., min_length=1, max_length=500)
+
+
+class TencentMapConnectResponse(BaseModel):
+    ok: bool
+    message: str
+    config: TencentMapConfigOut
+
+
+class TencentMapConfigUpdateIn(BaseModel):
+    is_enabled: bool | None = None
+
+
+class TencentMapTestRequest(BaseModel):
+    api_key: str = Field(default="", max_length=500)
+
+
+class TencentMapTestResponse(BaseModel):
+    ok: bool
+    message: str
+    server_name: str = ""
+    tool_count: int = 0
+    tool_names: list[str] = Field(default_factory=list)
+
+
 class AppleHealthProfile(BaseModel):
     biological_sex: str = ""
     age: int | None = None

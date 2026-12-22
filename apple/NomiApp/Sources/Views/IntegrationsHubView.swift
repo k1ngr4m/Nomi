@@ -9,7 +9,7 @@ import AppKit
 enum IntegrationCategory: String, CaseIterable, Identifiable {
     case all = "全部"
     case productivity = "办公协作"
-    case life = "生活服务"
+    case life = "生活出行"
     case native = "系统原生"
 
     var id: String { rawValue }
@@ -151,22 +151,41 @@ struct IntegrationsHubView: View {
                 }
 
                 if selectedCategory == .all || selectedCategory == .productivity {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("办公协作")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(NomiTheme.inkSecondary)
-                            .padding(.leading, 4)
+                    let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    let showTencentDocs = q.isEmpty
+                        || "腾讯文档表格智能表格演示文稿幻灯片会议纪要办公协作".contains(q)
+                        || "tencent".contains(q)
+                        || "docs".contains(q)
+                        || "mcp".contains(q)
+                        || "qq".contains(q)
 
-                        ForEach(filteredMailSpecs) { spec in
-                            let connected = connectedAccount(for: spec)
-                            integrationRow(
-                                title: spec.name,
-                                subtitle: connected != nil ? "已连接 · \(connected!.emailAddress)" : spec.subtitle,
-                                iconName: spec.iconName,
-                                iconColors: spec.iconColors,
-                                isConnected: connected != nil
-                            ) {
-                                selectedMailSpec = spec
+                    if showTencentDocs || !filteredMailSpecs.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("办公协作")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .padding(.leading, 4)
+
+                            if showTencentDocs {
+                                NavigationLink {
+                                    TencentDocsIntegrationDetailView(state: state)
+                                } label: {
+                                    tencentDocsIntegrationRow
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            ForEach(filteredMailSpecs) { spec in
+                                let connected = connectedAccount(for: spec)
+                                integrationRow(
+                                    title: spec.name,
+                                    subtitle: connected != nil ? "已连接 · \(connected!.emailAddress)" : spec.subtitle,
+                                    iconName: spec.iconName,
+                                    iconColors: spec.iconColors,
+                                    isConnected: connected != nil
+                                ) {
+                                    selectedMailSpec = spec
+                                }
                             }
                         }
                     }
@@ -174,26 +193,44 @@ struct IntegrationsHubView: View {
 
                 if selectedCategory == .all || selectedCategory == .life {
                     let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    let showTencentMap = q.isEmpty
+                        || "腾讯地图位置服务地点路线导航周边附近天气出行生活出行生活服务".contains(q)
+                        || "map".contains(q)
+                        || "tencent".contains(q)
+                        || "lbs".contains(q)
+                        || "mcp".contains(q)
+                        || "qq".contains(q)
                     let showWeather = q.isEmpty
-                        || "和风天气预报气象空气质量预警生活服务".contains(q)
+                        || "和风天气预报气象空气质量预警生活服务生活出行".contains(q)
                         || "weather".contains(q)
                         || "qweather".contains(q)
 
-                    if showWeather {
+                    if showTencentMap || showWeather {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("生活服务")
+                            Text("生活出行")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(NomiTheme.inkSecondary)
                                 .padding(.leading, 4)
 
-                            integrationRow(
-                                title: "和风天气",
-                                subtitle: weatherSubtitle,
-                                iconName: "cloud.sun.fill",
-                                iconColors: [Color(red: 0.14, green: 0.62, blue: 0.96), Color(red: 0.08, green: 0.42, blue: 0.86)],
-                                isConnected: state.qweatherConfig.isConfigured && state.qweatherConfig.isEnabled
-                            ) {
-                                showWeatherSetupSheet = true
+                            if showTencentMap {
+                                NavigationLink {
+                                    TencentMapIntegrationDetailView(state: state)
+                                } label: {
+                                    tencentMapIntegrationRow
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            if showWeather {
+                                integrationRow(
+                                    title: "和风天气",
+                                    subtitle: weatherSubtitle,
+                                    iconName: "cloud.sun.fill",
+                                    iconColors: [Color(red: 0.14, green: 0.62, blue: 0.96), Color(red: 0.08, green: 0.42, blue: 0.86)],
+                                    isConnected: state.qweatherConfig.isConfigured && state.qweatherConfig.isEnabled
+                                ) {
+                                    showWeatherSetupSheet = true
+                                }
                             }
                         }
                     }
@@ -356,6 +393,110 @@ struct IntegrationsHubView: View {
             return "\(status) · \(cfg.apiHost)"
         }
         return "对话与晨间简报按需查询实时天气、预报与预警"
+    }
+
+    private var tencentDocsSubtitle: String {
+        let cfg = state.tencentDocsConfig
+        if cfg.isConnected {
+            if !cfg.isEnabled {
+                return "已暂停 · 点击管理连接"
+            }
+            if cfg.toolCount > 0 {
+                return "已连接 · 已就绪（\(cfg.toolCount) 项能力）"
+            }
+            return "已连接 · 查找文档，整理和更新内容"
+        }
+        return "查找文档，整理和更新内容"
+    }
+
+    private var tencentDocsIntegrationRow: some View {
+        HStack(spacing: 14) {
+            tencentDocsBadge(size: 44, cornerRadius: 12)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("腾讯文档")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(tencentDocsSubtitle)
+                    .font(.caption)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if state.tencentDocsConfig.isConnected && state.tencentDocsConfig.isEnabled {
+                Image(systemName: "checkmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color.green)
+                    .frame(width: 32, height: 32)
+                    .background(Color.green.opacity(0.16), in: Circle())
+            } else {
+                Image(systemName: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                    .frame(width: 32, height: 32)
+                    .background(NomiTheme.hairline.opacity(0.6), in: Circle())
+            }
+        }
+        .padding(14)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(NomiTheme.hairline, lineWidth: 0.6)
+        )
+    }
+
+    private var tencentMapSubtitle: String {
+        let cfg = state.tencentMapConfig
+        if cfg.isConnected {
+            if !cfg.isEnabled {
+                return "已暂停 · 点击管理连接"
+            }
+            if cfg.toolCount > 0 {
+                return "已连接 · 已就绪（\(cfg.toolCount) 项能力）"
+            }
+            return "已连接 · 通过腾讯位置服务查询地点、路线、天气和位置信息"
+        }
+        return "通过腾讯位置服务查询地点、路线、天气和位置信息"
+    }
+
+    private var tencentMapIntegrationRow: some View {
+        HStack(spacing: 14) {
+            tencentMapBadge(size: 44, cornerRadius: 12)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("腾讯地图")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(tencentMapSubtitle)
+                    .font(.caption)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if state.tencentMapConfig.isConnected && state.tencentMapConfig.isEnabled {
+                Image(systemName: "checkmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color.green)
+                    .frame(width: 32, height: 32)
+                    .background(Color.green.opacity(0.16), in: Circle())
+            } else {
+                Image(systemName: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                    .frame(width: 32, height: 32)
+                    .background(NomiTheme.hairline.opacity(0.6), in: Circle())
+            }
+        }
+        .padding(14)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(NomiTheme.hairline, lineWidth: 0.6)
+        )
     }
 
     private var locationDisplayTitle: String {
@@ -1826,5 +1967,1610 @@ private struct AppleHealthIntegrationFlowSheet: View {
             items.append(("最新体重", String(format: "%.1f kg", weight)))
         }
         return items
+    }
+}
+
+// MARK: - Tencent Docs Connector (MCP)
+
+private struct TencentDocsCornerFold: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let fold = rect.width * 0.28
+        path.move(to: CGPoint(x: rect.maxX - fold, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + fold))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct TencentDocsGlyph: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        var path = Path()
+        // Stylized tilted "T" / paper-plane mark inspired by Tencent Docs
+        path.move(to: CGPoint(x: w * 0.16, y: h * 0.34))
+        path.addLine(to: CGPoint(x: w * 0.56, y: h * 0.37))
+        path.addLine(to: CGPoint(x: w * 0.61, y: h * 0.17))
+        path.addLine(to: CGPoint(x: w * 0.72, y: h * 0.39))
+        path.addLine(to: CGPoint(x: w * 0.85, y: h * 0.42))
+        path.addLine(to: CGPoint(x: w * 0.80, y: h * 0.54))
+        path.addLine(to: CGPoint(x: w * 0.56, y: h * 0.51))
+        path.addLine(to: CGPoint(x: w * 0.49, y: h * 0.83))
+        path.addLine(to: CGPoint(x: w * 0.37, y: h * 0.83))
+        path.addLine(to: CGPoint(x: w * 0.43, y: h * 0.50))
+        path.addLine(to: CGPoint(x: w * 0.22, y: h * 0.45))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private func tencentDocsBadge(size: CGFloat, cornerRadius: CGFloat) -> some View {
+    ZStack {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.16, green: 0.44, blue: 0.96),
+                        Color(red: 0.11, green: 0.32, blue: 0.88),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .overlay(alignment: .topTrailing) {
+                TencentDocsCornerFold()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.20, green: 0.90, blue: 0.78),
+                                Color(red: 0.11, green: 0.74, blue: 0.72),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            }
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+
+        TencentDocsGlyph()
+            .fill(Color.white)
+            .padding(size * 0.13)
+    }
+    .frame(width: size, height: size)
+}
+
+private struct TencentDocsPromptCard: Identifiable {
+    let id: String
+    let title: String
+    let description: String
+    let draftPrompt: String
+
+    static let presets: [TencentDocsPromptCard] = [
+        TencentDocsPromptCard(
+            id: "search",
+            title: "查找文档",
+            description: "根据你提供的名称或关键词查找有权访问的文档，列出匹配结果供你选择。",
+            draftPrompt: "帮我在腾讯文档里查找关于「」的文档，列出匹配结果供我选择。"
+        ),
+        TencentDocsPromptCard(
+            id: "summarize",
+            title: "总结文档要点",
+            description: "先确认文档，再根据实际读取的内容总结要点；无法读取的部分明确说明，不修改原文。",
+            draftPrompt: "帮我先确认腾讯文档中的「」，再根据实际读取的内容总结要点；无法读取的部分明确说明，不修改原文。"
+        ),
+        TencentDocsPromptCard(
+            id: "meeting-todos",
+            title: "提取会议待办",
+            description: "从你指定的会议文档中整理结论和待办；负责人、期限仅保留原文明确写出的信息。",
+            draftPrompt: "帮我从腾讯文档的会议文档「」中整理结论和待办事项；负责人、期限仅保留原文明确写出的信息。"
+        ),
+        TencentDocsPromptCard(
+            id: "organize-create",
+            title: "整理并制作文档",
+            description: "按你的要求整理资料与结构化数据，在腾讯文档中新建文档或更新指定内容。",
+            draftPrompt: "帮我在腾讯文档中新建一份关于「」的文档，先整理清晰的大纲与核心内容。"
+        ),
+    ]
+}
+
+private enum TencentDocsConnectStep {
+    case consent
+    case token
+}
+
+private struct TencentDocsIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    @State private var showConnectFlow: Bool = false
+    @State private var initialFlowStep: TencentDocsConnectStep = .consent
+    @State private var showManageSheet: Bool = false
+    @State private var pendingDraftAfterConnect: String?
+
+    private var config: TencentDocsConfig {
+        state.tencentDocsConfig
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Hero Card (matching Today AI Tencent Docs detail card)
+                VStack(spacing: 14) {
+                    tencentDocsBadge(size: 64, cornerRadius: 16)
+
+                    VStack(spacing: 6) {
+                        Text("腾讯文档")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text("查找文档，整理和更新内容")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+
+                    if config.isConnected {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(config.isEnabled ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(connectedBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                showManageSheet = true
+                            } label: {
+                                Text("管理连接")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                initialFlowStep = .token
+                                showConnectFlow = true
+                            } label: {
+                                Text("更新 Token")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.canvas)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.inkPrimary, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 2)
+
+                        if !config.lastError.isEmpty {
+                            Text(config.lastError)
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.accent)
+                                .multilineTextAlignment(.center)
+                                .padding(.top, 2)
+                        }
+                    } else {
+                        Button {
+                            pendingDraftAfterConnect = nil
+                            initialFlowStep = .consent
+                            showConnectFlow = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                if showConnectFlow {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(NomiTheme.canvas)
+                                }
+                                Text("连接")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(NomiTheme.canvas)
+                            .padding(.horizontal, 30)
+                            .padding(.vertical, 10)
+                            .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                // "为你推荐" Prompt Cards Section
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("为你推荐")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(TencentDocsPromptCard.presets) { card in
+                        recommendedCardView(card)
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task {
+            await state.refreshTencentDocsConfig()
+        }
+        .sheet(isPresented: $showConnectFlow) {
+            TencentDocsConnectFlowSheet(
+                state: state,
+                initialStep: initialFlowStep
+            ) {
+                if let draft = pendingDraftAfterConnect {
+                    pendingDraftAfterConnect = nil
+                    state.openStreamWithDraft(draft)
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showManageSheet) {
+            TencentDocsManageSheet(state: state) {
+                showManageSheet = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    initialFlowStep = .token
+                    showConnectFlow = true
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var connectedBadgeText: String {
+        if !config.isEnabled {
+            return "已暂停 · 对话中暂不调用"
+        }
+        if config.toolCount > 0 {
+            return "已连接 · 可用 \(config.toolCount) 项文档能力"
+        }
+        return "已连接"
+    }
+
+    private func recommendedCardView(_ card: TencentDocsPromptCard) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                tencentDocsBadge(size: 22, cornerRadius: 6)
+                Text("腾讯文档")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(NomiTheme.inkSecondary)
+            }
+
+            Text(card.title)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(NomiTheme.inkPrimary)
+
+            Text(card.description)
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                if config.isConnected && config.isEnabled {
+                    state.openStreamWithDraft(card.draftPrompt)
+                } else if config.isConnected && !config.isEnabled {
+                    showManageSheet = true
+                } else {
+                    pendingDraftAfterConnect = card.draftPrompt
+                    initialFlowStep = .consent
+                    showConnectFlow = true
+                }
+            } label: {
+                Text("试试看")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.canvas)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 9)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+        )
+    }
+}
+
+private struct TencentDocsConnectFlowSheet: View {
+    @Bindable var state: NomiAppState
+    let initialStep: TencentDocsConnectStep
+    var onConnected: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @State private var step: TencentDocsConnectStep = .consent
+    @State private var tokenInput: String = ""
+    @State private var isTokenVisible: Bool = false
+    @State private var isVerifying: Bool = false
+    @State private var errorMessage: String?
+
+    private var authURL: URL {
+        URL(string: state.tencentDocsConfig.authURL)
+            ?? URL(string: "https://docs.qq.com/scenario/open-claw.html?nlc=1")!
+    }
+
+    private var canSubmit: Bool {
+        !tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isVerifying
+    }
+
+    var body: some View {
+        Group {
+            switch step {
+            case .consent:
+                consentStepView
+            case .token:
+                tokenStepView
+            }
+        }
+        .background(NomiTheme.canvas)
+        .onAppear {
+            step = initialStep
+        }
+        #if os(macOS)
+        .frame(minWidth: 430, minHeight: 500)
+        #endif
+    }
+
+    // MARK: Step 1 — Consent & Privacy Intro Sheet
+
+    private var consentStepView: some View {
+        VStack(spacing: 22) {
+            HStack {
+                Spacer()
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                        .frame(width: 34, height: 34)
+                        .background(NomiTheme.surface, in: Circle())
+                        .overlay(Circle().stroke(NomiTheme.hairline, lineWidth: 0.6))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.top, 10)
+
+            VStack(spacing: 12) {
+                tencentDocsBadge(size: 56, cornerRadius: 14)
+
+                Text("腾讯文档")
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                Text("查找文档，整理和更新内容")
+                    .font(.subheadline)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+            }
+
+            VStack(alignment: .leading, spacing: 18) {
+                consentRow(
+                    icon: "sparkles",
+                    title: "让 Nomi 更好地帮你",
+                    desc: "连接腾讯文档后，Nomi 可以读取授权的文档、表格和演示文稿，帮你查找资料、总结重点，并按你的要求编辑内容、整理数据和制作文档。"
+                )
+                consentRow(
+                    icon: "lock",
+                    title: "数据由你掌控",
+                    desc: "你的数据已加密，仅供你本人使用，绝不会与他人共享。你可以随时在“应用与集成”中断开连接。"
+                )
+                consentRow(
+                    icon: "eye",
+                    title: "需要保持关注",
+                    desc: "AI 可能会出错，请核实重要信息和操作。"
+                )
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 4)
+
+            Spacer(minLength: 10)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    step = .token
+                }
+            } label: {
+                Text("继续")
+                    .font(.headline)
+                    .foregroundStyle(NomiTheme.canvas)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 24)
+    }
+
+    private func consentRow(icon: String, title: String, desc: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.body.weight(.medium))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .frame(width: 24, height: 24)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(desc)
+                    .font(.footnote)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineSpacing(3)
+            }
+        }
+    }
+
+    // MARK: Step 2 — Token Paste & Live Verification Sheet
+
+    private var tokenStepView: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            // Header bar with left circular X and centered title
+            ZStack {
+                Text("连接腾讯文档")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                HStack {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                            .frame(width: 34, height: 34)
+                            .background(NomiTheme.surface, in: Circle())
+                            .overlay(Circle().stroke(NomiTheme.hairline, lineWidth: 0.6))
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
+            }
+            .padding(.top, 12)
+
+            Text(guideAttributedText)
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .lineSpacing(4)
+                .tint(Color(red: 0.16, green: 0.48, blue: 0.96))
+
+            Button {
+                openURL(authURL)
+            } label: {
+                Text("前往腾讯文档获取 Token")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color(red: 0.16, green: 0.48, blue: 0.96))
+            }
+            .buttonStyle(.plain)
+
+            // Token Input Box with Visibility Toggle
+            HStack(spacing: 10) {
+                Group {
+                    if isTokenVisible {
+                        TextField("粘贴腾讯文档 Token", text: $tokenInput)
+                    } else {
+                        SecureField("粘贴腾讯文档 Token", text: $tokenInput)
+                    }
+                }
+                .textFieldStyle(.plain)
+                .font(.body)
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+
+                Button {
+                    isTokenVisible.toggle()
+                } label: {
+                    Image(systemName: isTokenVisible ? "eye" : "eye.slash")
+                        .font(.subheadline)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(NomiTheme.hairline, lineWidth: 0.8)
+            )
+
+            Text("Token 会加密保存，仅用于访问腾讯文档，保存后不会再次显示。")
+                .font(.caption)
+                .foregroundStyle(NomiTheme.inkSecondary)
+
+            if let errorMessage {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(NomiTheme.accent)
+                        .padding(.top, 2)
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundStyle(NomiTheme.accent)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(NomiTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            Spacer(minLength: 10)
+
+            Button {
+                Task { await verifyAndConnect() }
+            } label: {
+                HStack(spacing: 8) {
+                    if isVerifying {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(NomiTheme.canvas)
+                    }
+                    Text(isVerifying ? "正在验证并连接..." : "验证并连接")
+                        .font(.headline)
+                }
+                .foregroundStyle(canSubmit ? NomiTheme.canvas : NomiTheme.inkSecondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 15)
+                .background(
+                    canSubmit ? NomiTheme.inkPrimary : NomiTheme.hairline.opacity(0.8),
+                    in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSubmit)
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 24)
+    }
+
+    private var guideAttributedText: AttributedString {
+        var prefix = AttributedString("打开")
+        var link = AttributedString("腾讯文档授权说明页")
+        link.link = authURL
+        let suffix = AttributedString("并登录，在「龙虾原生接入流程」的第 3 个框中复制 Token（不要复制前两个框中的安装或更新指令），然后粘贴到下方。Token 验证成功后才会完成连接。")
+        prefix.append(link)
+        prefix.append(suffix)
+        return prefix
+    }
+
+    private func verifyAndConnect() async {
+        let trimmed = tokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        isVerifying = true
+        errorMessage = nil
+        defer { isVerifying = false }
+
+        let result = await state.connectTencentDocs(token: trimmed)
+        if result.ok {
+            dismiss()
+            onConnected?()
+        } else {
+            errorMessage = result.message
+        }
+    }
+}
+
+private struct TencentDocsManageSheet: View {
+    @Bindable var state: NomiAppState
+    let onReplaceToken: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var isTesting: Bool = false
+    @State private var testFeedback: String?
+    @State private var testIsError: Bool = false
+    @State private var showDisconnectConfirm: Bool = false
+
+    private var config: TencentDocsConfig {
+        state.tencentDocsConfig
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 12) {
+                        tencentDocsBadge(size: 40, cornerRadius: 10)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("腾讯文档")
+                                .font(.headline)
+                            Text(config.serverName.isEmpty ? "MCP 协议已连接" : config.serverName)
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+                        Spacer()
+                        Text(config.isEnabled ? "已开启" : "已暂停")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(config.isEnabled ? Color.green : Color.orange)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                (config.isEnabled ? Color.green : Color.orange).opacity(0.14),
+                                in: Capsule()
+                            )
+                    }
+                    .padding(.vertical, 4)
+
+                    Toggle("在对话中启用腾讯文档", isOn: Binding(
+                        get: { config.isEnabled },
+                        set: { newValue in
+                            Task { await state.setTencentDocsEnabled(newValue) }
+                        }
+                    ))
+                    .tint(NomiTheme.accent)
+                } footer: {
+                    Text("Token 已加密保存在你的 Nomi 服务器中且不会再次显示。暂停后对话将不再调用腾讯文档。")
+                        .font(.caption)
+                }
+
+                if config.toolCount > 0 {
+                    Section("已发现的文档能力（\(config.toolCount) 项）") {
+                        Text(config.toolNames.prefix(12).joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+                }
+
+                if let testFeedback {
+                    Section {
+                        Text(testFeedback)
+                            .font(.caption)
+                            .foregroundStyle(testIsError ? NomiTheme.accent : Color.green)
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await runTest() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if isTesting {
+                                ProgressView().controlSize(.small)
+                                Text("正在测试连接...")
+                            } else {
+                                Text("测试连接并刷新能力列表")
+                            }
+                            Spacer()
+                        }
+                    }
+                    .disabled(isTesting)
+
+                    Button {
+                        onReplaceToken()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("更换腾讯文档 Token")
+                            Spacer()
+                        }
+                    }
+
+                    Button(role: .destructive) {
+                        showDisconnectConfirm = true
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("断开连接")
+                            Spacer()
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("管理腾讯文档")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .confirmationDialog(
+                "确认断开腾讯文档连接？",
+                isPresented: $showDisconnectConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("断开连接", role: .destructive) {
+                    Task {
+                        await state.deleteTencentDocsConfig()
+                        dismiss()
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("断开后将立即删除已加密保存的腾讯文档 Token，之后可随时重新授权连接。")
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 480)
+        #endif
+    }
+
+    private func runTest() async {
+        isTesting = true
+        testFeedback = nil
+        testIsError = false
+        defer { isTesting = false }
+
+        let result = await state.testTencentDocsConnection()
+        testIsError = !result.ok
+        testFeedback = result.message
+    }
+}
+
+// MARK: - Tencent Map Connector (MCP)
+
+private struct TencentMapCompassTopRight: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        var path = Path()
+        // Sharp red-orange top-right compass needle blade
+        path.move(to: CGPoint(x: w * 0.80, y: h * 0.19))
+        path.addLine(to: CGPoint(x: w * 0.42, y: h * 0.43))
+        path.addLine(to: CGPoint(x: w * 0.59, y: h * 0.60))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct TencentMapCompassBottomLeft: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        var path = Path()
+        // Vibrant blue bottom-left compass needle blade
+        path.move(to: CGPoint(x: w * 0.20, y: h * 0.81))
+        path.addLine(to: CGPoint(x: w * 0.58, y: h * 0.57))
+        path.addLine(to: CGPoint(x: w * 0.41, y: h * 0.40))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private func tencentMapBadge(size: CGFloat, cornerRadius: CGFloat) -> some View {
+    ZStack {
+        // Light map tile backdrop with subtle grid lines
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.96, green: 0.98, blue: 1.0),
+                        Color(red: 0.89, green: 0.94, blue: 1.0),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+
+        // Subtle road grid overlay
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            Path { p in
+                p.move(to: CGPoint(x: 0, y: h * 0.34))
+                p.addLine(to: CGPoint(x: w, y: h * 0.34))
+                p.move(to: CGPoint(x: 0, y: h * 0.72))
+                p.addLine(to: CGPoint(x: w, y: h * 0.72))
+                p.move(to: CGPoint(x: w * 0.32, y: 0))
+                p.addLine(to: CGPoint(x: w * 0.32, y: h))
+                p.move(to: CGPoint(x: w * 0.72, y: 0))
+                p.addLine(to: CGPoint(x: w * 0.72, y: h))
+            }
+            .stroke(Color.white.opacity(0.85), lineWidth: max(1.5, size * 0.065))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+
+        // Compass needle (bottom-left blue + top-right coral red)
+        TencentMapCompassBottomLeft()
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.08, green: 0.58, blue: 1.0),
+                        Color(red: 0.04, green: 0.43, blue: 0.96),
+                    ],
+                    startPoint: .topTrailing,
+                    endPoint: .bottomLeading
+                )
+            )
+            .shadow(color: Color(red: 0.04, green: 0.43, blue: 0.96).opacity(0.22), radius: 2, x: 0, y: 1)
+
+        TencentMapCompassTopRight()
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color(red: 1.0, green: 0.27, blue: 0.14),
+                        Color(red: 0.98, green: 0.16, blue: 0.08),
+                    ],
+                    startPoint: .topTrailing,
+                    endPoint: .bottomLeading
+                )
+            )
+            .shadow(color: Color(red: 0.98, green: 0.18, blue: 0.10).opacity(0.24), radius: 2, x: 0, y: 1)
+    }
+    .frame(width: size, height: size)
+    .overlay(
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .stroke(Color.black.opacity(0.06), lineWidth: 0.6)
+    )
+}
+
+private struct TencentMapPromptCard: Identifiable {
+    let id: String
+    let title: String
+    let description: String
+    let draftPrompt: String
+
+    static let presets: [TencentMapPromptCard] = [
+        TencentMapPromptCard(
+            id: "nearby",
+            title: "查找附近地点",
+            description: "结合你当前位置或指定区域，快速搜索周边餐厅、咖啡馆、停车场或充电站。",
+            draftPrompt: "帮我用腾讯地图查一下我附近评分不错、适合坐一会儿的咖啡馆，列出名称和地址。"
+        ),
+        TencentMapPromptCard(
+            id: "routing",
+            title: "规划出行路线",
+            description: "支持驾车、公交地铁、步行与骑行多种路线规划，返回预估距离、耗时与换乘建议。",
+            draftPrompt: "帮我用腾讯地图规划从我当前位置到「」的驾车和地铁方案，对比一下预计耗时和距离。"
+        ),
+        TencentMapPromptCard(
+            id: "alongby",
+            title: "沿途搜索补给",
+            description: "先规划驾车路线，再沿途查找充电站、加油站、服务区或便利店，少绕远路。",
+            draftPrompt: "帮我用腾讯地图规划从「」开车到「」的路线，并查找沿途顺路的充电站。"
+        ),
+        TencentMapPromptCard(
+            id: "address-weather",
+            title: "查位置与天气",
+            description: "支持地址与经纬度互转、POI 详情查询，以及结合行政区划查询目的地天气。",
+            draftPrompt: "帮我用腾讯地图查一下「」的详细地址、经纬度坐标和当地天气。"
+        ),
+    ]
+}
+
+private enum TencentMapConnectStep {
+    case consent
+    case apiKey
+}
+
+private struct TencentMapIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    @State private var showConnectFlow: Bool = false
+    @State private var initialFlowStep: TencentMapConnectStep = .consent
+    @State private var showManageSheet: Bool = false
+    @State private var pendingDraftAfterConnect: String?
+
+    private var config: TencentMapConfig {
+        state.tencentMapConfig
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Hero Card
+                VStack(spacing: 14) {
+                    tencentMapBadge(size: 64, cornerRadius: 16)
+
+                    VStack(spacing: 6) {
+                        Text("腾讯地图")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text("通过腾讯位置服务查询地点、路线、天气和位置信息")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+
+                    if config.isConnected {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(config.isEnabled ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(connectedBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                showManageSheet = true
+                            } label: {
+                                Text("管理连接")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                initialFlowStep = .apiKey
+                                showConnectFlow = true
+                            } label: {
+                                Text("更新 Key")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.canvas)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.inkPrimary, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 2)
+
+                        if !config.lastError.isEmpty {
+                            Text(config.lastError)
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.accent)
+                                .multilineTextAlignment(.center)
+                                .padding(.top, 2)
+                        }
+                    } else {
+                        Button {
+                            pendingDraftAfterConnect = nil
+                            initialFlowStep = .consent
+                            showConnectFlow = true
+                        } label: {
+                            Text("连接")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NomiTheme.canvas)
+                                .padding(.horizontal, 30)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                // "为你推荐" Prompt Cards Section
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("为你推荐")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(TencentMapPromptCard.presets) { card in
+                        recommendedCardView(card)
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task {
+            await state.refreshTencentMapConfig()
+        }
+        .sheet(isPresented: $showConnectFlow) {
+            TencentMapConnectFlowSheet(
+                state: state,
+                initialStep: initialFlowStep
+            ) {
+                if let draft = pendingDraftAfterConnect {
+                    pendingDraftAfterConnect = nil
+                    state.openStreamWithDraft(draft)
+                }
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showManageSheet) {
+            TencentMapManageSheet(state: state) {
+                showManageSheet = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    initialFlowStep = .apiKey
+                    showConnectFlow = true
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var connectedBadgeText: String {
+        if !config.isEnabled {
+            return "已暂停 · 对话中暂不调用"
+        }
+        if config.toolCount > 0 {
+            return "已连接 · 可用 \(config.toolCount) 项地图能力"
+        }
+        return "已连接"
+    }
+
+    private func recommendedCardView(_ card: TencentMapPromptCard) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                tencentMapBadge(size: 22, cornerRadius: 6)
+                Text("腾讯地图")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(NomiTheme.inkSecondary)
+            }
+
+            Text(card.title)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(NomiTheme.inkPrimary)
+
+            Text(card.description)
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                if config.isConnected && config.isEnabled {
+                    state.openStreamWithDraft(card.draftPrompt)
+                } else if config.isConnected && !config.isEnabled {
+                    showManageSheet = true
+                } else {
+                    pendingDraftAfterConnect = card.draftPrompt
+                    initialFlowStep = .consent
+                    showConnectFlow = true
+                }
+            } label: {
+                Text("试试看")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.canvas)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 9)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+        )
+    }
+}
+
+private struct TencentMapConnectFlowSheet: View {
+    @Bindable var state: NomiAppState
+    let initialStep: TencentMapConnectStep
+    var onConnected: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @State private var step: TencentMapConnectStep = .consent
+    @State private var keyInput: String = ""
+    @State private var isKeyVisible: Bool = false
+    @State private var isVerifying: Bool = false
+    @State private var errorMessage: String?
+
+    private var guideURL: URL {
+        URL(string: state.tencentMapConfig.guideURL)
+            ?? URL(string: "https://lbs.qq.com/service/webService/webServiceGuide/webServiceOverview")!
+    }
+
+    private var quickKeyURL: URL {
+        URL(string: state.tencentMapConfig.quickKeyURL)
+            ?? URL(string: "https://lbs.qq.com/dev/console/key/add")!
+    }
+
+    private var faqURL: URL {
+        URL(string: state.tencentMapConfig.faqURL)
+            ?? URL(string: "https://lbs.qq.com/faq/accountQuota/faqKey")!
+    }
+
+    private var consoleURL: URL {
+        URL(string: state.tencentMapConfig.consoleURL)
+            ?? URL(string: "https://lbs.qq.com/dev/console/application/mine")!
+    }
+
+    private var canSubmit: Bool {
+        !keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isVerifying
+    }
+
+    var body: some View {
+        Group {
+            switch step {
+            case .consent:
+                consentStepView
+            case .apiKey:
+                apiKeyStepView
+            }
+        }
+        .background(NomiTheme.canvas)
+        .onAppear {
+            step = initialStep
+        }
+        #if os(macOS)
+        .frame(minWidth: 450, minHeight: 580)
+        #endif
+    }
+
+    // MARK: Step 1 — Consent & Compliance Intro Sheet
+
+    private var consentStepView: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                        .frame(width: 34, height: 34)
+                        .background(NomiTheme.surface, in: Circle())
+                        .overlay(Circle().stroke(NomiTheme.hairline, lineWidth: 0.6))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.top, 14)
+            .padding(.horizontal, 24)
+
+            ScrollView {
+                VStack(spacing: 22) {
+                    VStack(spacing: 12) {
+                        tencentMapBadge(size: 60, cornerRadius: 16)
+
+                        Text("腾讯地图")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text("通过腾讯位置服务查询地点、路线、天气和位置信息。")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.top, 4)
+
+                    VStack(alignment: .leading, spacing: 18) {
+                        consentRow(
+                            icon: "sparkles",
+                            title: "让 Nomi 更好地帮你",
+                            desc: "需要你自己的腾讯位置服务开发者 Key，且须开启 WebServiceAPI。调用受官方权限与额度约束。个人测试额度不等于商业授权。使用你自己的开发者 Key 查询位置信息，实际可访问范围受官方接口权限和额度限制。连接不等于授权发布、支付、叫车或预订，也不会自动访问个人收藏或历史。个人测试 Key 适用于个人学习、非企业或组织使用；企业或组织正式商用须另行办理腾讯位置服务商业授权，本次连接不代表已获该许可。可用工具以发现结果和该 Key 的权限为准，本文案不承诺官方文档中的全部能力。"
+                        )
+                        consentRow(
+                            icon: "lock",
+                            title: "数据由你掌控",
+                            desc: "你的数据已加密，仅供你本人使用，绝不会与他人共享。你可以随时在“应用与集成”中断开连接。"
+                        )
+                        consentRow(
+                            icon: "eye",
+                            title: "需要保持关注",
+                            desc: "AI 可能会出错，请核实重要信息和操作。"
+                        )
+                    }
+                    .padding(.horizontal, 4)
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 20)
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    step = .apiKey
+                }
+            } label: {
+                Text("继续")
+                    .font(.headline)
+                    .foregroundStyle(NomiTheme.canvas)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 24)
+            .padding(.top, 10)
+            .padding(.bottom, 24)
+        }
+    }
+
+    private func consentRow(icon: String, title: String, desc: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.body.weight(.medium))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .frame(width: 24, height: 24)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(desc)
+                    .font(.footnote)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineSpacing(3.5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: Step 2 — Developer Key Paste & Live Verification Sheet
+
+    private var apiKeyStepView: some View {
+        VStack(spacing: 0) {
+            // Header bar with left circular X and centered title
+            ZStack {
+                Text("连接腾讯地图")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                HStack {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                            .frame(width: 34, height: 34)
+                            .background(NomiTheme.surface, in: Circle())
+                            .overlay(Circle().stroke(NomiTheme.hairline, lineWidth: 0.6))
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        numberedGuideRow(1, step1AttributedText)
+                        numberedGuideRow(2, AttributedString("按官方页面登录或完成手机验证。为该 Key 开启 WebServiceAPI，并确认官方权限与额度。个人开发者额度适用于个人学习、非企业或组织使用。企业或其他非公益组织正式使用须另行办理腾讯位置服务商业授权，连接本服务不等于已获该许可。企业认证可能提供有限期测试额度，也不等于商业授权。"))
+                        numberedGuideRow(3, AttributedString("返回这里仅把完整原始 Key 填入下方字段，不要加 Bearer 前缀或查询参数名。点击「验证并连接」，等待验证成功。不要在聊天中发送凭据。"))
+                    }
+
+                    Button {
+                        openURL(quickKeyURL)
+                    } label: {
+                        Text("获取腾讯位置服务 Key")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color(red: 0.16, green: 0.48, blue: 0.96))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
+
+                    // Key Input Box with Visibility Toggle
+                    HStack(spacing: 10) {
+                        Group {
+                            if isKeyVisible {
+                                TextField("粘贴完整的腾讯位置服务 Key", text: $keyInput)
+                            } else {
+                                SecureField("粘贴完整的腾讯位置服务 Key", text: $keyInput)
+                            }
+                        }
+                        .textFieldStyle(.plain)
+                        .font(.body)
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+
+                        Button {
+                            isKeyVisible.toggle()
+                        } label: {
+                            Image(systemName: isKeyVisible ? "eye" : "eye.slash")
+                                .font(.subheadline)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 13)
+                    .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(NomiTheme.hairline, lineWidth: 0.8)
+                    )
+
+                    Text("个人开发者额度适用于个人学习、非企业或组织使用。企业或其他非公益组织正式使用须另行办理腾讯位置服务商业授权，连接本服务不等于已获该许可。企业认证可能提供有限期测试额度，也不等于商业授权。不要在聊天中发送凭据。")
+                        .font(.caption)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let errorMessage {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.accent)
+                                .padding(.top, 2)
+                            Text(errorMessage)
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.accent)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(NomiTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 16)
+            }
+
+            Button {
+                Task { await verifyAndConnect() }
+            } label: {
+                HStack(spacing: 8) {
+                    if isVerifying {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(NomiTheme.canvas)
+                    }
+                    Text(isVerifying ? "正在验证并连接..." : "验证并连接")
+                        .font(.headline)
+                }
+                .foregroundStyle(canSubmit ? NomiTheme.canvas : NomiTheme.inkSecondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 15)
+                .background(
+                    canSubmit ? NomiTheme.inkPrimary : NomiTheme.hairline.opacity(0.8),
+                    in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSubmit)
+            .padding(.horizontal, 24)
+            .padding(.top, 10)
+            .padding(.bottom, 24)
+        }
+    }
+
+    private func numberedGuideRow(_ index: Int, _ content: AttributedString) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text("\(index).")
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .frame(width: 18, alignment: .leading)
+            Text(content)
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .lineSpacing(4)
+                .tint(Color(red: 0.16, green: 0.48, blue: 0.96))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var step1AttributedText: AttributedString {
+        var result = AttributedString("打开")
+
+        var guideLink = AttributedString("腾讯位置服务 WebService API 入门指南")
+        guideLink.link = guideURL
+        guideLink.underlineStyle = .single
+        result.append(guideLink)
+
+        result.append(AttributedString("，申请开发者 Key，开启 WebServiceAPI 并为该 Key 分配额度。首次可使用官方"))
+
+        var quickLink = AttributedString("一键获取通道")
+        quickLink.link = quickKeyURL
+        quickLink.underlineStyle = .single
+        result.append(quickLink)
+
+        result.append(AttributedString("。若已有应用，可按"))
+
+        var faqLink = AttributedString("Key 常见问题")
+        faqLink.link = faqURL
+        faqLink.underlineStyle = .single
+        result.append(faqLink)
+
+        result.append(AttributedString("在"))
+
+        var consoleLink = AttributedString("控制台 - 应用管理 / 我的应用")
+        consoleLink.link = consoleURL
+        consoleLink.underlineStyle = .single
+        result.append(consoleLink)
+
+        result.append(AttributedString("中创建或复制 Key。"))
+        return result
+    }
+
+    private func verifyAndConnect() async {
+        let trimmed = keyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        isVerifying = true
+        errorMessage = nil
+        defer { isVerifying = false }
+
+        let result = await state.connectTencentMap(apiKey: trimmed)
+        if result.ok {
+            dismiss()
+            onConnected?()
+        } else {
+            errorMessage = result.message
+        }
+    }
+}
+
+private struct TencentMapManageSheet: View {
+    @Bindable var state: NomiAppState
+    let onReplaceKey: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var isTesting: Bool = false
+    @State private var testFeedback: String?
+    @State private var testIsError: Bool = false
+    @State private var showDisconnectConfirm: Bool = false
+
+    private var config: TencentMapConfig {
+        state.tencentMapConfig
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 12) {
+                        tencentMapBadge(size: 40, cornerRadius: 10)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("腾讯地图")
+                                .font(.headline)
+                            Text(config.serverName.isEmpty ? "腾讯位置服务 MCP 已连接" : config.serverName)
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+                        Spacer()
+                        Text(config.isEnabled ? "已开启" : "已暂停")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(config.isEnabled ? Color.green : Color.orange)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                (config.isEnabled ? Color.green : Color.orange).opacity(0.14),
+                                in: Capsule()
+                            )
+                    }
+                    .padding(.vertical, 4)
+
+                    Toggle("在对话中启用腾讯地图", isOn: Binding(
+                        get: { config.isEnabled },
+                        set: { newValue in
+                            Task { await state.setTencentMapEnabled(newValue) }
+                        }
+                    ))
+                    .tint(NomiTheme.accent)
+                } footer: {
+                    Text("开发者 Key 已加密保存在你的 Nomi 服务器中且不会再次显示。暂停后对话将不再调用腾讯位置服务。")
+                        .font(.caption)
+                }
+
+                if config.toolCount > 0 {
+                    Section("已发现的地图能力（\(config.toolCount) 项）") {
+                        Text(config.toolNames.prefix(16).joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+                }
+
+                if let testFeedback {
+                    Section {
+                        Text(testFeedback)
+                            .font(.caption)
+                            .foregroundStyle(testIsError ? NomiTheme.accent : Color.green)
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await runTest() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if isTesting {
+                                ProgressView().controlSize(.small)
+                                Text("正在测试连接...")
+                            } else {
+                                Text("测试连接并刷新能力列表")
+                            }
+                            Spacer()
+                        }
+                    }
+                    .disabled(isTesting)
+
+                    Button {
+                        onReplaceKey()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("更换腾讯位置服务 Key")
+                            Spacer()
+                        }
+                    }
+
+                    Button(role: .destructive) {
+                        showDisconnectConfirm = true
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("断开连接")
+                            Spacer()
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("管理腾讯地图")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .confirmationDialog(
+                "确认断开腾讯地图连接？",
+                isPresented: $showDisconnectConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("断开连接", role: .destructive) {
+                    Task {
+                        await state.deleteTencentMapConfig()
+                        dismiss()
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("断开后将立即删除已加密保存的腾讯位置服务 Key，之后可随时重新验证连接。")
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 480)
+        #endif
+    }
+
+    private func runTest() async {
+        isTesting = true
+        testFeedback = nil
+        testIsError = false
+        defer { isTesting = false }
+
+        let result = await state.testTencentMapConnection()
+        testIsError = !result.ok
+        testFeedback = result.message
     }
 }

@@ -795,6 +795,202 @@ public struct QWeatherTestResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct TencentDocsConfig: Codable, Sendable, Equatable {
+    public var isConnected: Bool
+    public var isEnabled: Bool
+    public var hasToken: Bool
+    public var serverName: String
+    public var toolCount: Int
+    public var toolNames: [String]
+    public var connectedAt: Date?
+    public var lastVerifiedAt: Date?
+    public var lastError: String
+    public var authURL: String
+
+    enum CodingKeys: String, CodingKey {
+        case isConnected = "is_connected"
+        case isEnabled = "is_enabled"
+        case hasToken = "has_token"
+        case serverName = "server_name"
+        case toolCount = "tool_count"
+        case toolNames = "tool_names"
+        case connectedAt = "connected_at"
+        case lastVerifiedAt = "last_verified_at"
+        case lastError = "last_error"
+        case authURL = "auth_url"
+    }
+
+    public init(
+        isConnected: Bool = false,
+        isEnabled: Bool = false,
+        hasToken: Bool = false,
+        serverName: String = "",
+        toolCount: Int = 0,
+        toolNames: [String] = [],
+        connectedAt: Date? = nil,
+        lastVerifiedAt: Date? = nil,
+        lastError: String = "",
+        authURL: String = "https://docs.qq.com/scenario/open-claw.html?nlc=1"
+    ) {
+        self.isConnected = isConnected
+        self.isEnabled = isEnabled
+        self.hasToken = hasToken
+        self.serverName = serverName
+        self.toolCount = toolCount
+        self.toolNames = toolNames
+        self.connectedAt = connectedAt
+        self.lastVerifiedAt = lastVerifiedAt
+        self.lastError = lastError
+        self.authURL = authURL
+    }
+}
+
+public struct TencentDocsConnectResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let config: TencentDocsConfig
+
+    public init(ok: Bool, message: String, config: TencentDocsConfig = TencentDocsConfig()) {
+        self.ok = ok
+        self.message = message
+        self.config = config
+    }
+}
+
+public struct TencentDocsTestResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let serverName: String
+    public let toolCount: Int
+    public let toolNames: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case message
+        case serverName = "server_name"
+        case toolCount = "tool_count"
+        case toolNames = "tool_names"
+    }
+
+    public init(
+        ok: Bool,
+        message: String,
+        serverName: String = "",
+        toolCount: Int = 0,
+        toolNames: [String] = []
+    ) {
+        self.ok = ok
+        self.message = message
+        self.serverName = serverName
+        self.toolCount = toolCount
+        self.toolNames = toolNames
+    }
+}
+
+public struct TencentMapConfig: Codable, Sendable, Equatable {
+    public var isConnected: Bool
+    public var isEnabled: Bool
+    public var hasKey: Bool
+    public var serverName: String
+    public var toolCount: Int
+    public var toolNames: [String]
+    public var connectedAt: Date?
+    public var lastVerifiedAt: Date?
+    public var lastError: String
+    public var guideURL: String
+    public var quickKeyURL: String
+    public var faqURL: String
+    public var consoleURL: String
+
+    enum CodingKeys: String, CodingKey {
+        case isConnected = "is_connected"
+        case isEnabled = "is_enabled"
+        case hasKey = "has_key"
+        case serverName = "server_name"
+        case toolCount = "tool_count"
+        case toolNames = "tool_names"
+        case connectedAt = "connected_at"
+        case lastVerifiedAt = "last_verified_at"
+        case lastError = "last_error"
+        case guideURL = "guide_url"
+        case quickKeyURL = "quick_key_url"
+        case faqURL = "faq_url"
+        case consoleURL = "console_url"
+    }
+
+    public init(
+        isConnected: Bool = false,
+        isEnabled: Bool = false,
+        hasKey: Bool = false,
+        serverName: String = "",
+        toolCount: Int = 0,
+        toolNames: [String] = [],
+        connectedAt: Date? = nil,
+        lastVerifiedAt: Date? = nil,
+        lastError: String = "",
+        guideURL: String = "https://lbs.qq.com/service/webService/webServiceGuide/webServiceOverview",
+        quickKeyURL: String = "https://lbs.qq.com/dev/console/key/add",
+        faqURL: String = "https://lbs.qq.com/faq/accountQuota/faqKey",
+        consoleURL: String = "https://lbs.qq.com/dev/console/application/mine"
+    ) {
+        self.isConnected = isConnected
+        self.isEnabled = isEnabled
+        self.hasKey = hasKey
+        self.serverName = serverName
+        self.toolCount = toolCount
+        self.toolNames = toolNames
+        self.connectedAt = connectedAt
+        self.lastVerifiedAt = lastVerifiedAt
+        self.lastError = lastError
+        self.guideURL = guideURL
+        self.quickKeyURL = quickKeyURL
+        self.faqURL = faqURL
+        self.consoleURL = consoleURL
+    }
+}
+
+public struct TencentMapConnectResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let config: TencentMapConfig
+
+    public init(ok: Bool, message: String, config: TencentMapConfig = TencentMapConfig()) {
+        self.ok = ok
+        self.message = message
+        self.config = config
+    }
+}
+
+public struct TencentMapTestResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let serverName: String
+    public let toolCount: Int
+    public let toolNames: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case message
+        case serverName = "server_name"
+        case toolCount = "tool_count"
+        case toolNames = "tool_names"
+    }
+
+    public init(
+        ok: Bool,
+        message: String,
+        serverName: String = "",
+        toolCount: Int = 0,
+        toolNames: [String] = []
+    ) {
+        self.ok = ok
+        self.message = message
+        self.serverName = serverName
+        self.toolCount = toolCount
+        self.toolNames = toolNames
+    }
+}
+
 public struct AppleHealthProfile: Codable, Sendable, Equatable {
     public var biologicalSex: String
     public var age: Int?

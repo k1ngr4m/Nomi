@@ -71,6 +71,12 @@ public final class NomiAppState {
     // Weather (QWeather)
     public var qweatherConfig: QWeatherConfig = QWeatherConfig()
 
+    // Tencent Docs (MCP)
+    public var tencentDocsConfig: TencentDocsConfig = TencentDocsConfig()
+
+    // Tencent Map (MCP)
+    public var tencentMapConfig: TencentMapConfig = TencentMapConfig()
+
     // Apple Health (HealthKit)
     public var appleHealth: AppleHealthState = AppleHealthState()
     public var isSyncingHealth: Bool = false
@@ -159,6 +165,8 @@ public final class NomiAppState {
             async let recentEmailTask = api.fetchRecentEmails(limit: 20)
             async let locationHistoryTask = api.fetchLocationHistory(limit: 20)
             async let qweatherTask = api.fetchQWeatherConfig()
+            async let tencentDocsTask = api.fetchTencentDocsConfig()
+            async let tencentMapTask = api.fetchTencentMapConfig()
             async let appleHealthTask = api.fetchAppleHealthSummary()
 
             self.messages = try await msgsTask
@@ -170,6 +178,8 @@ public final class NomiAppState {
             self.recentEmails = (try? await recentEmailTask) ?? []
             self.locationHistory = (try? await locationHistoryTask) ?? []
             self.qweatherConfig = (try? await qweatherTask) ?? QWeatherConfig()
+            self.tencentDocsConfig = (try? await tencentDocsTask) ?? TencentDocsConfig()
+            self.tencentMapConfig = (try? await tencentMapTask) ?? TencentMapConfig()
             self.appleHealth = (try? await appleHealthTask) ?? AppleHealthState()
             self.locationAuthState = locationManager.authorizationState
 
@@ -332,6 +342,8 @@ public final class NomiAppState {
         recentEmails = []
         locationHistory = []
         qweatherConfig = QWeatherConfig()
+        tencentDocsConfig = TencentDocsConfig()
+        tencentMapConfig = TencentMapConfig()
         appleHealth = AppleHealthState()
         connectedDevices = []
         updatingDevicePermissionKeys = []
@@ -822,6 +834,7 @@ public final class NomiAppState {
             "天气", "气温", "温度", "下雨", "下雪", "空气", "雾霾", "pm2.5", "aqi", "穿什么", "穿衣",
             "带伞", "雨伞", "防晒", "紫外线", "降温", "升温", "台风", "预报", "日出", "日落", "湿度", "风力", "冷不冷", "热不热",
             "导航", "路线", "怎么去", "怎么走", "通勤", "堵车", "路况", "打车", "开车去", "多远", "多久到",
+            "地铁", "公交", "骑行", "步行", "沿途", "顺路", "加油站", "充电站", "停车场", "腾讯地图",
             "where am i", "my location", "nearby", "near me", "weather", "forecast", "rain", "umbrella", "commute", "traffic", "directions"
         ]
         return keywords.contains { lower.contains($0) }
@@ -913,6 +926,124 @@ public final class NomiAppState {
             try await api.deleteQWeatherConfig()
             qweatherConfig = QWeatherConfig()
             showToast("已断开和风天气")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - Tencent Docs (MCP)
+
+    public func refreshTencentDocsConfig() async {
+        guard isConnected else { return }
+        if let fetched = try? await api.fetchTencentDocsConfig() {
+            tencentDocsConfig = fetched
+        }
+    }
+
+    public func connectTencentDocs(token: String) async -> TencentDocsConnectResult {
+        do {
+            let result = try await api.connectTencentDocs(token: token)
+            tencentDocsConfig = result.config
+            if result.ok {
+                showToast("已连接腾讯文档")
+            }
+            return result
+        } catch {
+            return TencentDocsConnectResult(
+                ok: false,
+                message: error.localizedDescription,
+                config: tencentDocsConfig
+            )
+        }
+    }
+
+    public func setTencentDocsEnabled(_ enabled: Bool) async {
+        let previous = tencentDocsConfig.isEnabled
+        tencentDocsConfig.isEnabled = enabled
+        do {
+            let updated = try await api.updateTencentDocsEnabled(enabled)
+            tencentDocsConfig = updated
+            showToast(enabled ? "已开启腾讯文档连接器" : "已暂停腾讯文档连接器")
+        } catch {
+            tencentDocsConfig.isEnabled = previous
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func testTencentDocsConnection(token: String = "") async -> TencentDocsTestResult {
+        do {
+            let result = try await api.testTencentDocsConnection(token: token)
+            await refreshTencentDocsConfig()
+            return result
+        } catch {
+            return TencentDocsTestResult(ok: false, message: error.localizedDescription)
+        }
+    }
+
+    public func deleteTencentDocsConfig() async {
+        do {
+            try await api.deleteTencentDocsConfig()
+            tencentDocsConfig = TencentDocsConfig()
+            showToast("已断开腾讯文档连接")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - Tencent Map (MCP)
+
+    public func refreshTencentMapConfig() async {
+        guard isConnected else { return }
+        if let fetched = try? await api.fetchTencentMapConfig() {
+            tencentMapConfig = fetched
+        }
+    }
+
+    public func connectTencentMap(apiKey: String) async -> TencentMapConnectResult {
+        do {
+            let result = try await api.connectTencentMap(apiKey: apiKey)
+            tencentMapConfig = result.config
+            if result.ok {
+                showToast("已连接腾讯地图")
+            }
+            return result
+        } catch {
+            return TencentMapConnectResult(
+                ok: false,
+                message: error.localizedDescription,
+                config: tencentMapConfig
+            )
+        }
+    }
+
+    public func setTencentMapEnabled(_ enabled: Bool) async {
+        let previous = tencentMapConfig.isEnabled
+        tencentMapConfig.isEnabled = enabled
+        do {
+            let updated = try await api.updateTencentMapEnabled(enabled)
+            tencentMapConfig = updated
+            showToast(enabled ? "已开启腾讯地图连接器" : "已暂停腾讯地图连接器")
+        } catch {
+            tencentMapConfig.isEnabled = previous
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func testTencentMapConnection(apiKey: String = "") async -> TencentMapTestResult {
+        do {
+            let result = try await api.testTencentMapConnection(apiKey: apiKey)
+            await refreshTencentMapConfig()
+            return result
+        } catch {
+            return TencentMapTestResult(ok: false, message: error.localizedDescription)
+        }
+    }
+
+    public func deleteTencentMapConfig() async {
+        do {
+            try await api.deleteTencentMapConfig()
+            tencentMapConfig = TencentMapConfig()
+            showToast("已断开腾讯地图连接")
         } catch {
             errorBanner = error.localizedDescription
         }

@@ -206,6 +206,100 @@ struct NomiCoreTests {
         #expect(encodedStr.contains("\"default_city\":\"杭州\""))
     }
 
+    @Test("NomiJSON decodes TencentDocsConfig, TencentDocsConnectResult, and TencentDocsTestResult")
+    func testTencentDocsCoding() throws {
+        let connectJSON = """
+        {
+          "ok": true,
+          "message": "连接成功 · 已验证 Tencent Docs MCP（可用 2 项文档能力）",
+          "config": {
+            "is_connected": true,
+            "is_enabled": true,
+            "has_token": true,
+            "server_name": "Tencent Docs MCP",
+            "tool_count": 2,
+            "tool_names": ["search_docs", "read_doc"],
+            "connected_at": "2026-12-22T08:00:00Z",
+            "last_verified_at": "2026-12-22T08:00:00Z",
+            "last_error": "",
+            "auth_url": "https://docs.qq.com/scenario/open-claw.html?nlc=1"
+          }
+        }
+        """
+        let connectData = try #require(connectJSON.data(using: .utf8))
+        let connectRes = try NomiJSON.makeDecoder().decode(TencentDocsConnectResult.self, from: connectData)
+        #expect(connectRes.ok == true)
+        #expect(connectRes.config.isConnected == true)
+        #expect(connectRes.config.isEnabled == true)
+        #expect(connectRes.config.toolCount == 2)
+        #expect(connectRes.config.toolNames == ["search_docs", "read_doc"])
+        #expect(connectRes.config.authURL == "https://docs.qq.com/scenario/open-claw.html?nlc=1")
+
+        let testJSON = """
+        {
+          "ok": true,
+          "message": "连接正常",
+          "server_name": "Tencent Docs MCP",
+          "tool_count": 2,
+          "tool_names": ["search_docs", "read_doc"]
+        }
+        """
+        let testData = try #require(testJSON.data(using: .utf8))
+        let testRes = try NomiJSON.makeDecoder().decode(TencentDocsTestResult.self, from: testData)
+        #expect(testRes.ok == true)
+        #expect(testRes.serverName == "Tencent Docs MCP")
+        #expect(testRes.toolCount == 2)
+    }
+
+    @Test("NomiJSON decodes TencentMapConfig, TencentMapConnectResult, and TencentMapTestResult")
+    func testTencentMapCoding() throws {
+        let connectJSON = """
+        {
+          "ok": true,
+          "message": "连接成功 · 已验证 Tencent Map LBS MCP Service（可用 3 项地图能力）",
+          "config": {
+            "is_connected": true,
+            "is_enabled": true,
+            "has_key": true,
+            "server_name": "Tencent Map LBS MCP Service",
+            "tool_count": 3,
+            "tool_names": ["placeSearchNearby", "directionDriving", "weather"],
+            "connected_at": "2026-12-22T08:00:00Z",
+            "last_verified_at": "2026-12-22T08:00:00Z",
+            "last_error": "",
+            "guide_url": "https://lbs.qq.com/service/webService/webServiceGuide/webServiceOverview",
+            "quick_key_url": "https://lbs.qq.com/dev/console/key/add",
+            "faq_url": "https://lbs.qq.com/faq/accountQuota/faqKey",
+            "console_url": "https://lbs.qq.com/dev/console/application/mine"
+          }
+        }
+        """
+        let connectData = try #require(connectJSON.data(using: .utf8))
+        let connectRes = try NomiJSON.makeDecoder().decode(TencentMapConnectResult.self, from: connectData)
+        #expect(connectRes.ok == true)
+        #expect(connectRes.config.isConnected == true)
+        #expect(connectRes.config.isEnabled == true)
+        #expect(connectRes.config.hasKey == true)
+        #expect(connectRes.config.toolCount == 3)
+        #expect(connectRes.config.toolNames == ["placeSearchNearby", "directionDriving", "weather"])
+        #expect(connectRes.config.quickKeyURL == "https://lbs.qq.com/dev/console/key/add")
+
+        let testJSON = """
+        {
+          "ok": true,
+          "message": "连接正常",
+          "server_name": "Tencent Map LBS MCP Service",
+          "tool_count": 3,
+          "tool_names": ["placeSearchNearby", "directionDriving", "weather"]
+        }
+        """
+        let testData = try #require(testJSON.data(using: .utf8))
+        let testRes = try NomiJSON.makeDecoder().decode(TencentMapTestResult.self, from: testData)
+        #expect(testRes.ok == true)
+        #expect(testRes.serverName == "Tencent Map LBS MCP Service")
+        #expect(testRes.toolCount == 3)
+    }
+
     @Test("NomiJSON decodes AppleHealthState and encodes AppleHealthSyncDraft")
     @MainActor
     func testAppleHealthCodingAndIntent() throws {

@@ -27,6 +27,8 @@ from app.services.memory_service import (
 )
 from app.services.settings_service import get_preferences, resolve_provider_spec
 from app.services.location_service import format_location_for_prompt, get_latest_location
+from app.services.tencent_docs_service import fetch_tencent_docs_context_for_chat
+from app.services.tencent_map_service import fetch_tencent_map_context_for_chat
 from app.services.weather_service import fetch_weather_context_for_chat
 from app.services.apple_health_service import (
     format_apple_health_for_prompt,
@@ -255,12 +257,19 @@ async def stream_user_turn(
         if row.role in ("user", "assistant") and row.content.strip()
     ]
     last_turn_used_weather = False
+    last_turn_used_tencent_docs = False
+    last_turn_used_tencent_map = False
     for row in reversed(history_rows):
         if row.role == "assistant":
             try:
                 prev_meta = json.loads(row.metadata_json)
-                if isinstance(prev_meta, dict) and prev_meta.get("weather_queried"):
-                    last_turn_used_weather = True
+                if isinstance(prev_meta, dict):
+                    if prev_meta.get("weather_queried"):
+                        last_turn_used_weather = True
+                    if prev_meta.get("tencent_docs_used"):
+                        last_turn_used_tencent_docs = True
+                    if prev_meta.get("tencent_map_used"):
+                        last_turn_used_tencent_map = True
             except Exception:
                 pass
             break
@@ -273,6 +282,30 @@ async def stream_user_turn(
         latest_location=latest_location,
         recent_messages=recent_pairs,
         last_turn_used_weather=last_turn_used_weather,
+        provider=provider,
+        router=router,
+    )
+
+    tencent_docs_text, tencent_docs_used = await fetch_tencent_docs_context_for_chat(
+        db=db,
+        user_id=user_id,
+        user_text=trimmed_content,
+        now_local=now_local,
+        recent_messages=recent_pairs,
+        last_turn_used_docs=last_turn_used_tencent_docs,
+        provider=provider,
+        router=router,
+    )
+
+    tencent_map_text, tencent_map_used = await fetch_tencent_map_context_for_chat(
+        db=db,
+        user_id=user_id,
+        user_text=trimmed_content,
+        now_local=now_local,
+        latest_location=latest_location,
+        recent_messages=recent_pairs,
+        last_turn_used_map=last_turn_used_tencent_map,
+        allow_weather_fallback=not bool(weather_text),
         provider=provider,
         router=router,
     )
@@ -294,6 +327,8 @@ async def stream_user_turn(
         location_text=format_location_for_prompt(latest_location, tz_name=tz_name),
         weather_text=weather_text,
         health_text=health_text,
+        tencent_docs_text=tencent_docs_text,
+        tencent_map_text=tencent_map_text,
     )
 
     llm_messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
@@ -325,6 +360,10 @@ async def stream_user_turn(
     }
     if weather_queried:
         metadata["weather_queried"] = weather_queried
+    if tencent_docs_used:
+        metadata["tencent_docs_used"] = tencent_docs_used
+    if tencent_map_used:
+        metadata["tencent_map_used"] = tencent_map_used
 
     assistant_msg = StreamMessage(
         user_id=user_id,

@@ -11,6 +11,8 @@ def build_stream_system_prompt(
     location_text: str = "",
     weather_text: str = "",
     health_text: str = "",
+    tencent_docs_text: str = "",
+    tencent_map_text: str = "",
 ) -> str:
     weather_section = (
         f"\n## 实时天气与气象数据（和风天气）\n{weather_text}\n"
@@ -22,6 +24,22 @@ def build_stream_system_prompt(
         f"\n## Apple 健康数据（只读同步）\n{health_text}\n"
         "- 如用户问及睡眠、步数、运动、心率、体重、疲劳或身体状态，请直接结合以上真实数据给出温和、可执行的健康生活建议（非医疗诊断），切勿编造未记录的指标。\n"
         if health_text
+        else ""
+    )
+    tencent_docs_section = (
+        f"\n## 腾讯文档实时调用结果（MCP）\n{tencent_docs_text}\n"
+        "- 请严格基于以上腾讯文档实际返回的内容回答用户：无法读取或缺失的部分请明确说明，切勿编造文档内容、负责人或截止期限。\n"
+        "- 若返回了多份候选文档且尚未明确哪一篇，请清晰列出匹配结果（标题/链接/类型）供用户选择。\n"
+        "- 除非上述工具结果已实际完成写入/更新/新建操作，否则不得声称已修改原文档。\n"
+        if tencent_docs_text
+        else ""
+    )
+    tencent_map_section = (
+        f"\n## 腾讯地图实时查询结果（腾讯位置服务 MCP）\n{tencent_map_text}\n"
+        "- 请严格基于以上腾讯地图返回的位置、周边地点、路线距离、预估用时、过路费、换乘方案或天气数据回答用户，切勿编造未查询到的地址、电话、距离或耗时。\n"
+        "- 若返回多个候选地点，请清晰列出名称、地址与大致距离供用户挑选。\n"
+        "- 提示用户路况与营业状态可能实时变化，重要出行请以地图实时导航为准。\n"
+        if tencent_map_text
         else ""
     )
     return f"""你是 Nomi，{user_name} 的专属主动式个人 AI 助理（理念类似 Today AI：“懂你所想，为你先行”）。
@@ -47,7 +65,7 @@ def build_stream_system_prompt(
 
 ## 当前位置
 {location_text or "暂无上报的位置信息。"}
-{weather_section}{health_section}
+{weather_section}{health_section}{tencent_docs_section}{tencent_map_section}
 ## 今日简报摘要
 {briefing_text or "今日尚未生成简报。"}
 """

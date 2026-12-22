@@ -644,6 +644,104 @@ public actor NomiAPIClient {
         return try await send(req)
     }
 
+    // MARK: - Tencent Docs (MCP)
+
+    public func fetchTencentDocsConfig() async throws -> TencentDocsConfig {
+        let req = try makeRequest(path: "/api/tencent-docs/config")
+        return try await send(req)
+    }
+
+    public func connectTencentDocs(token: String) async throws -> TencentDocsConnectResult {
+        struct Body: Encodable {
+            let token: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(token: token))
+        let req = try makeRequest(path: "/api/tencent-docs/connect", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func updateTencentDocsEnabled(_ isEnabled: Bool) async throws -> TencentDocsConfig {
+        struct Body: Encodable {
+            let is_enabled: Bool
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(is_enabled: isEnabled))
+        let req = try makeRequest(path: "/api/tencent-docs/config", method: "PUT", body: data)
+        return try await send(req)
+    }
+
+    public func testTencentDocsConnection(token: String = "") async throws -> TencentDocsTestResult {
+        struct Body: Encodable {
+            let token: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(token: token))
+        let req = try makeRequest(path: "/api/tencent-docs/test", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func deleteTencentDocsConfig() async throws {
+        let req = try makeRequest(path: "/api/tencent-docs/config", method: "DELETE")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 {
+            throw NomiAPIError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+    }
+
+    // MARK: - Tencent Map (MCP)
+
+    public func fetchTencentMapConfig() async throws -> TencentMapConfig {
+        let req = try makeRequest(path: "/api/tencent-map/config")
+        return try await send(req)
+    }
+
+    public func connectTencentMap(apiKey: String) async throws -> TencentMapConnectResult {
+        struct Body: Encodable {
+            let api_key: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(api_key: apiKey))
+        let req = try makeRequest(path: "/api/tencent-map/connect", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func updateTencentMapEnabled(_ isEnabled: Bool) async throws -> TencentMapConfig {
+        struct Body: Encodable {
+            let is_enabled: Bool
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(is_enabled: isEnabled))
+        let req = try makeRequest(path: "/api/tencent-map/config", method: "PUT", body: data)
+        return try await send(req)
+    }
+
+    public func testTencentMapConnection(apiKey: String = "") async throws -> TencentMapTestResult {
+        struct Body: Encodable {
+            let api_key: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(api_key: apiKey))
+        let req = try makeRequest(path: "/api/tencent-map/test", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func deleteTencentMapConfig() async throws {
+        let req = try makeRequest(path: "/api/tencent-map/config", method: "DELETE")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 {
+            throw NomiAPIError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+    }
+
     // MARK: - Apple Health
 
     public func fetchAppleHealthSummary() async throws -> AppleHealthState {
