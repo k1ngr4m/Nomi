@@ -301,3 +301,135 @@ class ChangePasswordRequest(BaseModel):
 
 class ShortcutTokenResponse(BaseModel):
     shortcut_token: str
+
+
+class QWeatherConfigIn(BaseModel):
+    is_enabled: bool | None = None
+    api_host: str | None = Field(default=None, max_length=200)
+    api_key: str | None = Field(default=None, max_length=2000)
+    default_city: str | None = Field(default=None, max_length=120)
+
+
+class QWeatherConfigOut(BaseModel):
+    is_enabled: bool = False
+    api_host: str = ""
+    api_key_masked: str = ""
+    has_api_key: bool = False
+    auth_mode: Literal["none", "api_key", "jwt"] = "none"
+    default_city: str = ""
+    is_configured: bool = False
+
+
+class QWeatherTestRequest(BaseModel):
+    api_host: str = Field(default="", max_length=200)
+    api_key: str = Field(default="", max_length=2000)
+
+
+class QWeatherTestResponse(BaseModel):
+    ok: bool
+    message: str
+    sample_city: str = ""
+    auth_mode: Literal["none", "api_key", "jwt"] = "none"
+
+
+class AppleHealthProfile(BaseModel):
+    biological_sex: str = ""
+    age: int | None = None
+    blood_type: str = ""
+    height_cm: float | None = None
+    latest_weight_kg: float | None = None
+    latest_bmi: float | None = None
+    latest_body_fat_pct: float | None = None
+
+
+class AppleHealthDailySummary(BaseModel):
+    date: str = Field(..., min_length=8, max_length=10)  # YYYY-MM-DD
+    steps: int | None = None
+    active_energy_kcal: float | None = None
+    basal_energy_kcal: float | None = None
+    exercise_minutes: float | None = None
+    stand_minutes: float | None = None
+    stand_hours: int | None = None
+    move_goal_kcal: float | None = None
+    exercise_goal_min: float | None = None
+    stand_goal_hours: int | None = None
+    distance_km: float | None = None
+    cycling_km: float | None = None
+    swimming_km: float | None = None
+    flights_climbed: int | None = None
+    sleep_hours: float | None = None
+    sleep_deep_hours: float | None = None
+    sleep_core_hours: float | None = None
+    sleep_rem_hours: float | None = None
+    sleep_awake_hours: float | None = None
+    sleep_in_bed_hours: float | None = None
+    mindful_minutes: float | None = None
+    heart_rate_avg: float | None = None
+    heart_rate_min: float | None = None
+    heart_rate_max: float | None = None
+    resting_heart_rate: float | None = None
+    walking_heart_rate_avg: float | None = None
+    hrv_ms: float | None = None
+    spo2_pct: float | None = None
+    respiratory_rate: float | None = None
+    body_temp_c: float | None = None
+    wrist_temp_c: float | None = None
+    blood_pressure_systolic: float | None = None
+    blood_pressure_diastolic: float | None = None
+    blood_glucose_mmol: float | None = None
+    water_ml: float | None = None
+    dietary_energy_kcal: float | None = None
+    protein_g: float | None = None
+    carbs_g: float | None = None
+    fat_g: float | None = None
+    caffeine_mg: float | None = None
+    daylight_minutes: float | None = None
+    headphone_audio_db: float | None = None
+    env_audio_db: float | None = None
+    vo2_max: float | None = None
+    extra_metrics: dict[str, str] = Field(default_factory=dict)
+
+
+class AppleHealthMetricItem(BaseModel):
+    key: str = Field(..., min_length=1, max_length=64)
+    label: str = Field(..., min_length=1, max_length=80)
+    category: str = Field(default="other", max_length=40)
+    value_text: str = Field(..., min_length=1, max_length=80)
+    recorded_at: datetime | None = None
+
+
+class AppleHealthWorkout(BaseModel):
+    activity_type: str = Field(..., min_length=1, max_length=80)
+    start_at: datetime
+    end_at: datetime
+    duration_minutes: float = Field(ge=0)
+    energy_kcal: float | None = None
+    distance_km: float | None = None
+    source_name: str = ""
+
+
+class AppleHealthConfigIn(BaseModel):
+    is_enabled: bool
+
+
+class AppleHealthSyncRequest(BaseModel):
+    device_name: str = Field(default="", max_length=120)
+    timezone: str = Field(default="Asia/Shanghai", max_length=64)
+    synced_at: datetime | None = None
+    profile: AppleHealthProfile = Field(default_factory=AppleHealthProfile)
+    daily_summaries: list[AppleHealthDailySummary] = Field(default_factory=list, max_length=31)
+    latest_metrics: list[AppleHealthMetricItem] = Field(default_factory=list, max_length=80)
+    recent_workouts: list[AppleHealthWorkout] = Field(default_factory=list, max_length=60)
+
+
+class AppleHealthStateOut(BaseModel):
+    is_enabled: bool = False
+    has_data: bool = False
+    synced_at: datetime | None = None
+    device_name: str = ""
+    days_covered: int = 0
+    profile: AppleHealthProfile = Field(default_factory=AppleHealthProfile)
+    today: AppleHealthDailySummary | None = None
+    daily_summaries: list[AppleHealthDailySummary] = Field(default_factory=list)
+    latest_metrics: list[AppleHealthMetricItem] = Field(default_factory=list)
+    recent_workouts: list[AppleHealthWorkout] = Field(default_factory=list)

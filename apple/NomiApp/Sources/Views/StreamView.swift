@@ -99,6 +99,9 @@ struct StreamView: View {
                 .onChange(of: state.messages.last?.content) { _, _ in
                     proxy.scrollTo("stream-bottom-anchor", anchor: .bottom)
                 }
+                .onChange(of: state.navigateToStreamTrigger) { _, _ in
+                    isComposerFocused = true
+                }
             }
 
             composerBar

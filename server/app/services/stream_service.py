@@ -27,6 +27,12 @@ from app.services.memory_service import (
 )
 from app.services.settings_service import get_preferences, resolve_provider_spec
 from app.services.location_service import format_location_for_prompt, get_latest_location
+from app.services.weather_service import fetch_weather_context_for_chat
+from app.services.apple_health_service import (
+    format_apple_health_for_prompt,
+    get_apple_health_state,
+    is_health_detailed_query,
+)
 
 logger = logging.getLogger(__name__)
 ACTION_BLOCK_RE = re.compile(r"```nomi_action\s*([\s\S]*?)```", re.MULTILINE)
@@ -230,16 +236,7 @@ async def stream_user_turn(
     recent_emails = await list_recent_emails(db, user_id, limit=12)
     today_briefing = await get_today_briefing(db, user_id)
     latest_location = await get_latest_location(db, user_id)
-
-    system_prompt = build_stream_system_prompt(
-        user_name=prefs.user_name,
-        now_local=now_local,
-        memories_text=format_memories_for_prompt(relevant_memories),
-        schedule_text=format_schedule_for_prompt(upcoming_events, tz_name=tz_name),
-        briefing_text=today_briefing.summary_markdown if today_briefing else "",
-        emails_text=format_emails_for_prompt(recent_emails, tz_name=tz_name),
-        location_text=format_location_for_prompt(latest_location, tz_name=tz_name),
-    )
+    apple_health_state = await get_apple_health_state(db, user_id)
 
     recent_res = await db.execute(
         select(StreamMessage)
@@ -251,6 +248,53 @@ async def stream_user_turn(
         .limit(18)
     )
     history_rows = list(reversed(recent_res.scalars().all()))
+
+    recent_pairs = [
+        (row.role, row.content)
+        for row in history_rows
+        if row.role in ("user", "assistant") and row.content.strip()
+    ]
+    last_turn_used_weather = False
+    for row in reversed(history_rows):
+        if row.role == "assistant":
+            try:
+                prev_meta = json.loads(row.metadata_json)
+                if isinstance(prev_meta, dict) and prev_meta.get("weather_queried"):
+                    last_turn_used_weather = True
+            except Exception:
+                pass
+            break
+
+    weather_text, weather_queried = await fetch_weather_context_for_chat(
+        db=db,
+        user_id=user_id,
+        user_text=trimmed_content,
+        now_local=now_local,
+        latest_location=latest_location,
+        recent_messages=recent_pairs,
+        last_turn_used_weather=last_turn_used_weather,
+        provider=provider,
+        router=router,
+    )
+
+    health_detailed = is_health_detailed_query(trimmed_content) or any(
+        is_health_detailed_query(content) for _, content in recent_pairs[-2:]
+    )
+    health_text = format_apple_health_for_prompt(
+        apple_health_state, tz_name=tz_name, detailed=health_detailed
+    )
+
+    system_prompt = build_stream_system_prompt(
+        user_name=prefs.user_name,
+        now_local=now_local,
+        memories_text=format_memories_for_prompt(relevant_memories),
+        schedule_text=format_schedule_for_prompt(upcoming_events, tz_name=tz_name),
+        briefing_text=today_briefing.summary_markdown if today_briefing else "",
+        emails_text=format_emails_for_prompt(recent_emails, tz_name=tz_name),
+        location_text=format_location_for_prompt(latest_location, tz_name=tz_name),
+        weather_text=weather_text,
+        health_text=health_text,
+    )
 
     llm_messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
     for row in history_rows:
@@ -275,10 +319,12 @@ async def stream_user_turn(
     full_raw = "".join(accumulated)
     cleaned_text, actions = _extract_client_actions(full_raw)
 
-    metadata = {
+    metadata: dict[str, Any] = {
         "client_actions": actions,
         "memory_ids": [m.id for m in relevant_memories],
     }
+    if weather_queried:
+        metadata["weather_queried"] = weather_queried
 
     assistant_msg = StreamMessage(
         user_id=user_id,

@@ -232,6 +232,7 @@
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Nomi;
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Nomi 需要访问你的系统日历，以生成晨间简报并在对话中为你创建日程。";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Nomi 仅以只读方式读取你的 Apple 健康数据（活动、睡眠、心率、体能训练与身体指标等），用于在对话与晨间简报中提供更贴合身体状态的建议。";
 				INFOPLIST_KEY_NSLocationUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Nomi 需要访问你的提醒事项，以汇总未完成待办并在对话中为你添加提醒。";
@@ -268,6 +269,7 @@
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Nomi;
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Nomi 需要访问你的系统日历，以生成晨间简报并在对话中为你创建日程。";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Nomi 仅以只读方式读取你的 Apple 健康数据（活动、睡眠、心率、体能训练与身体指标等），用于在对话与晨间简报中提供更贴合身体状态的建议。";
 				INFOPLIST_KEY_NSLocationUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Nomi 需要访问你的提醒事项，以汇总未完成待办并在对话中为你添加提醒。";

@@ -575,4 +575,62 @@ public actor NomiAPIClient {
             throw NomiAPIError.serverError(statusCode: 500, message: "Failed to delete location snapshot")
         }
     }
+
+    // MARK: - Weather (QWeather)
+
+    public func fetchQWeatherConfig() async throws -> QWeatherConfig {
+        let req = try makeRequest(path: "/api/weather/config")
+        return try await send(req)
+    }
+
+    public func updateQWeatherConfig(_ draft: QWeatherConfigDraft) async throws -> QWeatherConfig {
+        let data = try NomiJSON.makeEncoder().encode(draft)
+        let req = try makeRequest(path: "/api/weather/config", method: "PUT", body: data)
+        return try await send(req)
+    }
+
+    public func deleteQWeatherConfig() async throws {
+        let req = try makeRequest(path: "/api/weather/config", method: "DELETE")
+        let (_, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw NomiAPIError.serverError(statusCode: 500, message: "断开和风天气失败")
+        }
+    }
+
+    public func testQWeatherConnection(apiHost: String, apiKey: String) async throws -> QWeatherTestResult {
+        struct Body: Encodable {
+            let api_host: String
+            let api_key: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(api_host: apiHost, api_key: apiKey))
+        let req = try makeRequest(path: "/api/weather/test", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    // MARK: - Apple Health
+
+    public func fetchAppleHealthSummary() async throws -> AppleHealthState {
+        let req = try makeRequest(path: "/api/apple-health/summary")
+        return try await send(req)
+    }
+
+    public func updateAppleHealthEnabled(_ isEnabled: Bool) async throws -> AppleHealthState {
+        struct Body: Encodable {
+            let is_enabled: Bool
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(is_enabled: isEnabled))
+        let req = try makeRequest(path: "/api/apple-health/config", method: "PUT", body: data)
+        return try await send(req)
+    }
+
+    public func syncAppleHealth(_ draft: AppleHealthSyncDraft) async throws -> AppleHealthState {
+        let data = try NomiJSON.makeEncoder().encode(draft)
+        let req = try makeRequest(path: "/api/apple-health/sync", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func clearAppleHealthData() async throws -> AppleHealthState {
+        let req = try makeRequest(path: "/api/apple-health/data", method: "DELETE")
+        return try await send(req)
+    }
 }

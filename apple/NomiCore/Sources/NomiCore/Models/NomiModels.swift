@@ -709,3 +709,475 @@ public struct ShortcutTokenResponse: Codable, Sendable, Equatable {
         case shortcutToken = "shortcut_token"
     }
 }
+
+public struct QWeatherConfig: Codable, Sendable, Equatable {
+    public var isEnabled: Bool
+    public var apiHost: String
+    public var apiKeyMasked: String
+    public var hasAPIKey: Bool
+    public var authMode: String
+    public var defaultCity: String
+    public var isConfigured: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case isEnabled = "is_enabled"
+        case apiHost = "api_host"
+        case apiKeyMasked = "api_key_masked"
+        case hasAPIKey = "has_api_key"
+        case authMode = "auth_mode"
+        case defaultCity = "default_city"
+        case isConfigured = "is_configured"
+    }
+
+    public init(
+        isEnabled: Bool = false,
+        apiHost: String = "",
+        apiKeyMasked: String = "",
+        hasAPIKey: Bool = false,
+        authMode: String = "none",
+        defaultCity: String = "",
+        isConfigured: Bool = false
+    ) {
+        self.isEnabled = isEnabled
+        self.apiHost = apiHost
+        self.apiKeyMasked = apiKeyMasked
+        self.hasAPIKey = hasAPIKey
+        self.authMode = authMode
+        self.defaultCity = defaultCity
+        self.isConfigured = isConfigured
+    }
+}
+
+public struct QWeatherConfigDraft: Encodable, Sendable {
+    public var isEnabled: Bool?
+    public var apiHost: String?
+    public var apiKey: String?
+    public var defaultCity: String?
+
+    enum CodingKeys: String, CodingKey {
+        case isEnabled = "is_enabled"
+        case apiHost = "api_host"
+        case apiKey = "api_key"
+        case defaultCity = "default_city"
+    }
+
+    public init(
+        isEnabled: Bool? = nil,
+        apiHost: String? = nil,
+        apiKey: String? = nil,
+        defaultCity: String? = nil
+    ) {
+        self.isEnabled = isEnabled
+        self.apiHost = apiHost
+        self.apiKey = apiKey
+        self.defaultCity = defaultCity
+    }
+}
+
+public struct QWeatherTestResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let sampleCity: String
+    public let authMode: String
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case message
+        case sampleCity = "sample_city"
+        case authMode = "auth_mode"
+    }
+
+    public init(ok: Bool, message: String, sampleCity: String = "", authMode: String = "none") {
+        self.ok = ok
+        self.message = message
+        self.sampleCity = sampleCity
+        self.authMode = authMode
+    }
+}
+
+public struct AppleHealthProfile: Codable, Sendable, Equatable {
+    public var biologicalSex: String
+    public var age: Int?
+    public var bloodType: String
+    public var heightCm: Double?
+    public var latestWeightKg: Double?
+    public var latestBMI: Double?
+    public var latestBodyFatPct: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case biologicalSex = "biological_sex"
+        case age
+        case bloodType = "blood_type"
+        case heightCm = "height_cm"
+        case latestWeightKg = "latest_weight_kg"
+        case latestBMI = "latest_bmi"
+        case latestBodyFatPct = "latest_body_fat_pct"
+    }
+
+    public init(
+        biologicalSex: String = "",
+        age: Int? = nil,
+        bloodType: String = "",
+        heightCm: Double? = nil,
+        latestWeightKg: Double? = nil,
+        latestBMI: Double? = nil,
+        latestBodyFatPct: Double? = nil
+    ) {
+        self.biologicalSex = biologicalSex
+        self.age = age
+        self.bloodType = bloodType
+        self.heightCm = heightCm
+        self.latestWeightKg = latestWeightKg
+        self.latestBMI = latestBMI
+        self.latestBodyFatPct = latestBodyFatPct
+    }
+}
+
+public struct AppleHealthDailySummary: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { date }
+    public var date: String
+    public var steps: Int?
+    public var activeEnergyKcal: Double?
+    public var basalEnergyKcal: Double?
+    public var exerciseMinutes: Double?
+    public var standMinutes: Double?
+    public var standHours: Int?
+    public var moveGoalKcal: Double?
+    public var exerciseGoalMin: Double?
+    public var standGoalHours: Int?
+    public var distanceKm: Double?
+    public var cyclingKm: Double?
+    public var swimmingKm: Double?
+    public var flightsClimbed: Int?
+    public var sleepHours: Double?
+    public var sleepDeepHours: Double?
+    public var sleepCoreHours: Double?
+    public var sleepRemHours: Double?
+    public var sleepAwakeHours: Double?
+    public var sleepInBedHours: Double?
+    public var mindfulMinutes: Double?
+    public var heartRateAvg: Double?
+    public var heartRateMin: Double?
+    public var heartRateMax: Double?
+    public var restingHeartRate: Double?
+    public var walkingHeartRateAvg: Double?
+    public var hrvMs: Double?
+    public var spo2Pct: Double?
+    public var respiratoryRate: Double?
+    public var bodyTempC: Double?
+    public var wristTempC: Double?
+    public var bloodPressureSystolic: Double?
+    public var bloodPressureDiastolic: Double?
+    public var bloodGlucoseMmol: Double?
+    public var waterMl: Double?
+    public var dietaryEnergyKcal: Double?
+    public var proteinG: Double?
+    public var carbsG: Double?
+    public var fatG: Double?
+    public var caffeineMg: Double?
+    public var daylightMinutes: Double?
+    public var headphoneAudioDb: Double?
+    public var envAudioDb: Double?
+    public var vo2Max: Double?
+    public var extraMetrics: [String: String]
+
+    enum CodingKeys: String, CodingKey {
+        case date
+        case steps
+        case activeEnergyKcal = "active_energy_kcal"
+        case basalEnergyKcal = "basal_energy_kcal"
+        case exerciseMinutes = "exercise_minutes"
+        case standMinutes = "stand_minutes"
+        case standHours = "stand_hours"
+        case moveGoalKcal = "move_goal_kcal"
+        case exerciseGoalMin = "exercise_goal_min"
+        case standGoalHours = "stand_goal_hours"
+        case distanceKm = "distance_km"
+        case cyclingKm = "cycling_km"
+        case swimmingKm = "swimming_km"
+        case flightsClimbed = "flights_climbed"
+        case sleepHours = "sleep_hours"
+        case sleepDeepHours = "sleep_deep_hours"
+        case sleepCoreHours = "sleep_core_hours"
+        case sleepRemHours = "sleep_rem_hours"
+        case sleepAwakeHours = "sleep_awake_hours"
+        case sleepInBedHours = "sleep_in_bed_hours"
+        case mindfulMinutes = "mindful_minutes"
+        case heartRateAvg = "heart_rate_avg"
+        case heartRateMin = "heart_rate_min"
+        case heartRateMax = "heart_rate_max"
+        case restingHeartRate = "resting_heart_rate"
+        case walkingHeartRateAvg = "walking_heart_rate_avg"
+        case hrvMs = "hrv_ms"
+        case spo2Pct = "spo2_pct"
+        case respiratoryRate = "respiratory_rate"
+        case bodyTempC = "body_temp_c"
+        case wristTempC = "wrist_temp_c"
+        case bloodPressureSystolic = "blood_pressure_systolic"
+        case bloodPressureDiastolic = "blood_pressure_diastolic"
+        case bloodGlucoseMmol = "blood_glucose_mmol"
+        case waterMl = "water_ml"
+        case dietaryEnergyKcal = "dietary_energy_kcal"
+        case proteinG = "protein_g"
+        case carbsG = "carbs_g"
+        case fatG = "fat_g"
+        case caffeineMg = "caffeine_mg"
+        case daylightMinutes = "daylight_minutes"
+        case headphoneAudioDb = "headphone_audio_db"
+        case envAudioDb = "env_audio_db"
+        case vo2Max = "vo2_max"
+        case extraMetrics = "extra_metrics"
+    }
+
+    public init(
+        date: String,
+        steps: Int? = nil,
+        activeEnergyKcal: Double? = nil,
+        basalEnergyKcal: Double? = nil,
+        exerciseMinutes: Double? = nil,
+        standMinutes: Double? = nil,
+        standHours: Int? = nil,
+        moveGoalKcal: Double? = nil,
+        exerciseGoalMin: Double? = nil,
+        standGoalHours: Int? = nil,
+        distanceKm: Double? = nil,
+        cyclingKm: Double? = nil,
+        swimmingKm: Double? = nil,
+        flightsClimbed: Int? = nil,
+        sleepHours: Double? = nil,
+        sleepDeepHours: Double? = nil,
+        sleepCoreHours: Double? = nil,
+        sleepRemHours: Double? = nil,
+        sleepAwakeHours: Double? = nil,
+        sleepInBedHours: Double? = nil,
+        mindfulMinutes: Double? = nil,
+        heartRateAvg: Double? = nil,
+        heartRateMin: Double? = nil,
+        heartRateMax: Double? = nil,
+        restingHeartRate: Double? = nil,
+        walkingHeartRateAvg: Double? = nil,
+        hrvMs: Double? = nil,
+        spo2Pct: Double? = nil,
+        respiratoryRate: Double? = nil,
+        bodyTempC: Double? = nil,
+        wristTempC: Double? = nil,
+        bloodPressureSystolic: Double? = nil,
+        bloodPressureDiastolic: Double? = nil,
+        bloodGlucoseMmol: Double? = nil,
+        waterMl: Double? = nil,
+        dietaryEnergyKcal: Double? = nil,
+        proteinG: Double? = nil,
+        carbsG: Double? = nil,
+        fatG: Double? = nil,
+        caffeineMg: Double? = nil,
+        daylightMinutes: Double? = nil,
+        headphoneAudioDb: Double? = nil,
+        envAudioDb: Double? = nil,
+        vo2Max: Double? = nil,
+        extraMetrics: [String: String] = [:]
+    ) {
+        self.date = date
+        self.steps = steps
+        self.activeEnergyKcal = activeEnergyKcal
+        self.basalEnergyKcal = basalEnergyKcal
+        self.exerciseMinutes = exerciseMinutes
+        self.standMinutes = standMinutes
+        self.standHours = standHours
+        self.moveGoalKcal = moveGoalKcal
+        self.exerciseGoalMin = exerciseGoalMin
+        self.standGoalHours = standGoalHours
+        self.distanceKm = distanceKm
+        self.cyclingKm = cyclingKm
+        self.swimmingKm = swimmingKm
+        self.flightsClimbed = flightsClimbed
+        self.sleepHours = sleepHours
+        self.sleepDeepHours = sleepDeepHours
+        self.sleepCoreHours = sleepCoreHours
+        self.sleepRemHours = sleepRemHours
+        self.sleepAwakeHours = sleepAwakeHours
+        self.sleepInBedHours = sleepInBedHours
+        self.mindfulMinutes = mindfulMinutes
+        self.heartRateAvg = heartRateAvg
+        self.heartRateMin = heartRateMin
+        self.heartRateMax = heartRateMax
+        self.restingHeartRate = restingHeartRate
+        self.walkingHeartRateAvg = walkingHeartRateAvg
+        self.hrvMs = hrvMs
+        self.spo2Pct = spo2Pct
+        self.respiratoryRate = respiratoryRate
+        self.bodyTempC = bodyTempC
+        self.wristTempC = wristTempC
+        self.bloodPressureSystolic = bloodPressureSystolic
+        self.bloodPressureDiastolic = bloodPressureDiastolic
+        self.bloodGlucoseMmol = bloodGlucoseMmol
+        self.waterMl = waterMl
+        self.dietaryEnergyKcal = dietaryEnergyKcal
+        self.proteinG = proteinG
+        self.carbsG = carbsG
+        self.fatG = fatG
+        self.caffeineMg = caffeineMg
+        self.daylightMinutes = daylightMinutes
+        self.headphoneAudioDb = headphoneAudioDb
+        self.envAudioDb = envAudioDb
+        self.vo2Max = vo2Max
+        self.extraMetrics = extraMetrics
+    }
+}
+
+public struct AppleHealthMetricItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { key }
+    public var key: String
+    public var label: String
+    public var category: String
+    public var valueText: String
+    public var recordedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case key
+        case label
+        case category
+        case valueText = "value_text"
+        case recordedAt = "recorded_at"
+    }
+
+    public init(
+        key: String,
+        label: String,
+        category: String = "other",
+        valueText: String,
+        recordedAt: Date? = nil
+    ) {
+        self.key = key
+        self.label = label
+        self.category = category
+        self.valueText = valueText
+        self.recordedAt = recordedAt
+    }
+}
+
+public struct AppleHealthWorkout: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { "\(activityType)-\(startAt.timeIntervalSince1970)" }
+    public var activityType: String
+    public var startAt: Date
+    public var endAt: Date
+    public var durationMinutes: Double
+    public var energyKcal: Double?
+    public var distanceKm: Double?
+    public var sourceName: String
+
+    enum CodingKeys: String, CodingKey {
+        case activityType = "activity_type"
+        case startAt = "start_at"
+        case endAt = "end_at"
+        case durationMinutes = "duration_minutes"
+        case energyKcal = "energy_kcal"
+        case distanceKm = "distance_km"
+        case sourceName = "source_name"
+    }
+
+    public init(
+        activityType: String,
+        startAt: Date,
+        endAt: Date,
+        durationMinutes: Double,
+        energyKcal: Double? = nil,
+        distanceKm: Double? = nil,
+        sourceName: String = ""
+    ) {
+        self.activityType = activityType
+        self.startAt = startAt
+        self.endAt = endAt
+        self.durationMinutes = durationMinutes
+        self.energyKcal = energyKcal
+        self.distanceKm = distanceKm
+        self.sourceName = sourceName
+    }
+}
+
+public struct AppleHealthSyncDraft: Encodable, Sendable {
+    public var deviceName: String
+    public var timezone: String
+    public var syncedAt: Date
+    public var profile: AppleHealthProfile
+    public var dailySummaries: [AppleHealthDailySummary]
+    public var latestMetrics: [AppleHealthMetricItem]
+    public var recentWorkouts: [AppleHealthWorkout]
+
+    enum CodingKeys: String, CodingKey {
+        case deviceName = "device_name"
+        case timezone
+        case syncedAt = "synced_at"
+        case profile
+        case dailySummaries = "daily_summaries"
+        case latestMetrics = "latest_metrics"
+        case recentWorkouts = "recent_workouts"
+    }
+
+    public init(
+        deviceName: String = "",
+        timezone: String = TimeZone.current.identifier,
+        syncedAt: Date = Date(),
+        profile: AppleHealthProfile = AppleHealthProfile(),
+        dailySummaries: [AppleHealthDailySummary] = [],
+        latestMetrics: [AppleHealthMetricItem] = [],
+        recentWorkouts: [AppleHealthWorkout] = []
+    ) {
+        self.deviceName = deviceName
+        self.timezone = timezone
+        self.syncedAt = syncedAt
+        self.profile = profile
+        self.dailySummaries = dailySummaries
+        self.latestMetrics = latestMetrics
+        self.recentWorkouts = recentWorkouts
+    }
+}
+
+public struct AppleHealthState: Codable, Sendable, Equatable {
+    public var isEnabled: Bool
+    public var hasData: Bool
+    public var syncedAt: Date?
+    public var deviceName: String
+    public var daysCovered: Int
+    public var profile: AppleHealthProfile
+    public var today: AppleHealthDailySummary?
+    public var dailySummaries: [AppleHealthDailySummary]
+    public var latestMetrics: [AppleHealthMetricItem]
+    public var recentWorkouts: [AppleHealthWorkout]
+
+    enum CodingKeys: String, CodingKey {
+        case isEnabled = "is_enabled"
+        case hasData = "has_data"
+        case syncedAt = "synced_at"
+        case deviceName = "device_name"
+        case daysCovered = "days_covered"
+        case profile
+        case today
+        case dailySummaries = "daily_summaries"
+        case latestMetrics = "latest_metrics"
+        case recentWorkouts = "recent_workouts"
+    }
+
+    public init(
+        isEnabled: Bool = false,
+        hasData: Bool = false,
+        syncedAt: Date? = nil,
+        deviceName: String = "",
+        daysCovered: Int = 0,
+        profile: AppleHealthProfile = AppleHealthProfile(),
+        today: AppleHealthDailySummary? = nil,
+        dailySummaries: [AppleHealthDailySummary] = [],
+        latestMetrics: [AppleHealthMetricItem] = [],
+        recentWorkouts: [AppleHealthWorkout] = []
+    ) {
+        self.isEnabled = isEnabled
+        self.hasData = hasData
+        self.syncedAt = syncedAt
+        self.deviceName = deviceName
+        self.daysCovered = daysCovered
+        self.profile = profile
+        self.today = today
+        self.dailySummaries = dailySummaries
+        self.latestMetrics = latestMetrics
+        self.recentWorkouts = recentWorkouts
+    }
+}

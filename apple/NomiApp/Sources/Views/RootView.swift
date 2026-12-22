@@ -3,6 +3,7 @@ import NomiCore
 
 struct RootView: View {
     @Bindable var state: NomiAppState
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showMemories: Bool = false
     @State private var showSettings: Bool = false
 
@@ -29,6 +30,15 @@ struct RootView: View {
         .task {
             await state.bootstrap()
         }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                Task { await state.handleAppBecameActive() }
+            }
+        }
+        .onChange(of: state.navigateToStreamTrigger) { _, _ in
+            showSettings = false
+            showMemories = false
+        }
     }
 
     private var launchingView: some View {
@@ -48,7 +58,7 @@ struct RootView: View {
     // MARK: - iOS Bottom Tab Navigation Layout
 
     private var iOSLayout: some View {
-        TabView {
+        TabView(selection: $state.selectedTab) {
             NavigationStack {
                 StreamView(state: state, showInlineBriefingCard: true)
                     .navigationTitle("Nomi")
@@ -57,16 +67,19 @@ struct RootView: View {
             .tabItem {
                 Label("对话", systemImage: "sparkles")
             }
+            .tag(NomiAppTab.stream)
 
             MemoryDrawerView(state: state, isEmbedded: true)
                 .tabItem {
                     Label("记忆", systemImage: "brain")
                 }
+                .tag(NomiAppTab.memories)
 
             SettingsView(state: state, isEmbedded: true)
                 .tabItem {
                     Label("我的", systemImage: "person.crop.circle")
                 }
+                .tag(NomiAppTab.settings)
         }
         .tint(NomiTheme.accent)
     }

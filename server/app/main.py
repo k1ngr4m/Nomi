@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.db.database import get_session_factory, init_db
 from app.db.models import User
 from app.routers import (
+    apple_health,
     auth,
     briefings,
     calendar,
@@ -24,6 +25,7 @@ from app.routers import (
     memories,
     settings,
     stream,
+    weather,
 )
 from app.services.briefing_service import generate_today_briefing
 from app.services.email_service import sync_email_accounts
@@ -113,6 +115,8 @@ def create_app() -> FastAPI:
     app.include_router(calendar.router)
     app.include_router(emails.router)
     app.include_router(location.router)
+    app.include_router(weather.router)
+    app.include_router(apple_health.router)
     app.include_router(settings.router)
     return app
 

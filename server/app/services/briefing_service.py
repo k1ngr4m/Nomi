@@ -19,6 +19,11 @@ from app.services.memory_service import format_memories_for_prompt, list_memorie
 from app.services.push_service import send_push_webhook
 from app.services.settings_service import get_preferences, resolve_provider_spec
 from app.services.location_service import format_location_for_prompt, get_latest_location
+from app.services.weather_service import fetch_weather_context_for_briefing
+from app.services.apple_health_service import (
+    format_apple_health_for_prompt,
+    get_apple_health_state,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +131,7 @@ async def generate_today_briefing(
     recent_emails = await list_recent_emails(db, user_id, limit=10)
     memories = await list_memories(db, user_id, limit=12)
     latest_location = await get_latest_location(db, user_id)
+    apple_health_state = await get_apple_health_state(db, user_id)
     recent_res = await db.execute(
         select(StreamMessage)
         .where(StreamMessage.user_id == user_id)
@@ -143,6 +149,19 @@ async def generate_today_briefing(
     emails_text = format_emails_for_prompt(recent_emails, tz_name=prefs.timezone)
     memories_text = format_memories_for_prompt(memories)
     location_text = format_location_for_prompt(latest_location, tz_name=prefs.timezone)
+    try:
+        now_local = datetime.now(ZoneInfo(prefs.timezone))
+    except Exception:
+        now_local = datetime.now(timezone.utc)
+    weather_text = await fetch_weather_context_for_briefing(
+        db=db,
+        user_id=user_id,
+        now_local=now_local,
+        latest_location=latest_location,
+    )
+    health_text = format_apple_health_for_prompt(
+        apple_health_state, tz_name=prefs.timezone, detailed=True
+    )
     provider = await resolve_provider_spec(db, user_id, provider_id=provider_id)
 
     title = f"早安，{prefs.user_name}"
@@ -158,6 +177,8 @@ async def generate_today_briefing(
             recent_chat_text=recent_chat_text,
             emails_text=emails_text,
             location_text=location_text,
+            weather_text=weather_text,
+            health_text=health_text,
         )
         try:
             raw = await router.complete_chat(
@@ -176,6 +197,8 @@ async def generate_today_briefing(
             logger.warning("LLM briefing generation failed, using structured fallback: %s", exc)
 
     if not summary_markdown:
+        weather_block = f"\n\n### 今日天气\n\n{weather_text}" if weather_text else ""
+        health_block = f"\n\n### 健康与睡眠概览\n\n{health_text}" if health_text else ""
         if events:
             highlights = [
                 f"{ev.start_at.strftime('%H:%M') + ' ' if ev.start_at else ''}{ev.title}"
@@ -186,6 +209,7 @@ async def generate_today_briefing(
                 f"{schedule_text}\n\n"
                 f"共有 **{len(events)}** 项近期安排。"
                 "配置大模型 API Key 后，Nomi 将为你提供更深度的智能总结与主动准备建议。"
+                f"{weather_block}{health_block}"
             )
         else:
             highlights = ["今日暂无已同步日程", "可随时在对话流中告诉我今天的重点计划"]
@@ -193,6 +217,7 @@ async def generate_today_briefing(
                 f"### {today} 晨间概览\n\n"
                 "今天暂时还没有同步到日历事件或提醒事项。你可以直接在下方对话流中告诉我今天的安排，"
                 "或在设置中开启系统日历同步。"
+                f"{weather_block}{health_block}"
             )
 
     now = datetime.now(timezone.utc)

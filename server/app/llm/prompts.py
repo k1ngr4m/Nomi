@@ -9,7 +9,21 @@ def build_stream_system_prompt(
     briefing_text: str,
     emails_text: str = "",
     location_text: str = "",
+    weather_text: str = "",
+    health_text: str = "",
 ) -> str:
+    weather_section = (
+        f"\n## 实时天气与气象数据（和风天气）\n{weather_text}\n"
+        "- 请直接基于以上和风天气实时/预报数据回答用户的天气、穿衣、带伞、空气质量或出行问题，切勿编造未提供的数据。\n"
+        if weather_text
+        else ""
+    )
+    health_section = (
+        f"\n## Apple 健康数据（只读同步）\n{health_text}\n"
+        "- 如用户问及睡眠、步数、运动、心率、体重、疲劳或身体状态，请直接结合以上真实数据给出温和、可执行的健康生活建议（非医疗诊断），切勿编造未记录的指标。\n"
+        if health_text
+        else ""
+    )
     return f"""你是 Nomi，{user_name} 的专属主动式个人 AI 助理（理念类似 Today AI：“懂你所想，为你先行”）。
 
 当前本地时间：{now_local.strftime('%Y-%m-%d %H:%M (%A)')}
@@ -33,7 +47,7 @@ def build_stream_system_prompt(
 
 ## 当前位置
 {location_text or "暂无上报的位置信息。"}
-
+{weather_section}{health_section}
 ## 今日简报摘要
 {briefing_text or "今日尚未生成简报。"}
 """
@@ -63,12 +77,24 @@ def build_briefing_prompt(
     recent_chat_text: str,
     emails_text: str = "",
     location_text: str = "",
+    weather_text: str = "",
+    health_text: str = "",
 ) -> str:
+    weather_section = (
+        f"\n## 今日天气与气象信息（和风天气）\n{weather_text}\n"
+        if weather_text
+        else ""
+    )
+    health_section = (
+        f"\n## 近期 Apple 健康与睡眠数据\n{health_text}\n"
+        if health_text
+        else ""
+    )
     return f"""请为 {user_name} 生成 {date_str} 的「今日晨间简报」。
 
 要求：
 1. 语气温暖、简洁、有条理，像一位贴心的私人助理在早晨问候。
-2. 结合今日日程、未完成提醒、近期未读邮件、当前所在位置（便于结合通勤、出行或所在地提供贴心建议）、长期记忆中的在研项目/偏好，以及最近的对话重点。
+2. 结合今日日程、未完成提醒、近期未读邮件、当前所在位置与今日实时/预报天气（如有天气信息，务必自然融入气温、降水/带伞、预警、空气质量或穿衣出行建议）、Apple 健康与昨晚睡眠/运动恢复状态（如有健康数据，自然融入作息、饮水或运动节奏建议）、长期记忆中的在研项目/偏好，以及最近的对话重点。
 3. 严格返回 JSON 对象（不要用 markdown 代码块外的多余解释）：
 {{
   "title": "简短有温度的标题，例如：早安，今天的 3 个重点",
@@ -84,7 +110,7 @@ def build_briefing_prompt(
 
 ## 当前位置
 {location_text or "暂无上报的位置信息。"}
-
+{weather_section}{health_section}
 ## 长期记忆
 {memories_text or "暂无长期记忆。"}
 

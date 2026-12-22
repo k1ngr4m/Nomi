@@ -158,4 +158,132 @@ struct NomiCoreTests {
         #expect(auth.user.shortcutToken == "nomi_sc_xyz789")
         #expect(auth.user.isAdmin == true)
     }
+
+    @Test("NomiJSON decodes QWeatherConfig, QWeatherTestResult and encodes QWeatherConfigDraft")
+    func testQWeatherCoding() throws {
+        let json = """
+        {
+          "is_enabled": true,
+          "api_host": "demo.re.qweatherapi.com",
+          "api_key_masked": "qw-k...6789",
+          "has_api_key": true,
+          "auth_mode": "api_key",
+          "default_city": "上海",
+          "is_configured": true
+        }
+        """
+        let data = try #require(json.data(using: .utf8))
+        let cfg = try NomiJSON.makeDecoder().decode(QWeatherConfig.self, from: data)
+        #expect(cfg.isEnabled == true)
+        #expect(cfg.apiHost == "demo.re.qweatherapi.com")
+        #expect(cfg.hasAPIKey == true)
+        #expect(cfg.authMode == "api_key")
+        #expect(cfg.defaultCity == "上海")
+        #expect(cfg.isConfigured == true)
+
+        let testJson = """
+        {
+          "ok": true,
+          "message": "连接成功（API Key 鉴权）",
+          "sample_city": "北京 (101010100)",
+          "auth_mode": "api_key"
+        }
+        """
+        let testData = try #require(testJson.data(using: .utf8))
+        let testResult = try NomiJSON.makeDecoder().decode(QWeatherTestResult.self, from: testData)
+        #expect(testResult.ok == true)
+        #expect(testResult.sampleCity == "北京 (101010100)")
+
+        let draft = QWeatherConfigDraft(
+            isEnabled: true,
+            apiHost: "demo.re.qweatherapi.com",
+            apiKey: "secret-key",
+            defaultCity: "杭州"
+        )
+        let encoded = try NomiJSON.makeEncoder().encode(draft)
+        let encodedStr = try #require(String(data: encoded, encoding: .utf8))
+        #expect(encodedStr.contains("\"api_host\":\"demo.re.qweatherapi.com\""))
+        #expect(encodedStr.contains("\"default_city\":\"杭州\""))
+    }
+
+    @Test("NomiJSON decodes AppleHealthState and encodes AppleHealthSyncDraft")
+    @MainActor
+    func testAppleHealthCodingAndIntent() throws {
+        let json = """
+        {
+          "is_enabled": true,
+          "has_data": true,
+          "synced_at": "2026-12-22T06:00:00Z",
+          "device_name": "iPhone 16 Pro",
+          "days_covered": 1,
+          "profile": {
+            "biological_sex": "男",
+            "age": 29,
+            "blood_type": "O+",
+            "height_cm": 176.5,
+            "latest_weight_kg": 69.2,
+            "latest_bmi": 22.2,
+            "latest_body_fat_pct": 16.8
+          },
+          "today": {
+            "date": "2026-12-22",
+            "steps": 8420,
+            "active_energy_kcal": 485.0,
+            "sleep_hours": 7.2,
+            "resting_heart_rate": 58.0,
+            "extra_metrics": {"步行速度": "4.8 km/h"}
+          },
+          "daily_summaries": [
+            {
+              "date": "2026-12-22",
+              "steps": 8420,
+              "active_energy_kcal": 485.0,
+              "sleep_hours": 7.2,
+              "resting_heart_rate": 58.0,
+              "extra_metrics": {"步行速度": "4.8 km/h"}
+            }
+          ],
+          "latest_metrics": [
+            {
+              "key": "blood_pressure",
+              "label": "血压",
+              "category": "vitals",
+              "value_text": "118/76 mmHg",
+              "recorded_at": "2026-12-21T22:00:00Z"
+            }
+          ],
+          "recent_workouts": [
+            {
+              "activity_type": "跑步",
+              "start_at": "2026-12-22T00:10:00Z",
+              "end_at": "2026-12-22T00:45:00Z",
+              "duration_minutes": 35.0,
+              "energy_kcal": 340.0,
+              "distance_km": 5.4,
+              "source_name": "Apple Watch"
+            }
+          ]
+        }
+        """
+        let data = try #require(json.data(using: .utf8))
+        let state = try NomiJSON.makeDecoder().decode(AppleHealthState.self, from: data)
+        #expect(state.isEnabled == true)
+        #expect(state.hasData == true)
+        #expect(state.today?.steps == 8420)
+        #expect(state.today?.sleepHours == 7.2)
+        #expect(state.recentWorkouts.first?.activityType == "跑步")
+
+        let draft = AppleHealthSyncDraft(
+            deviceName: "iPhone",
+            dailySummaries: [AppleHealthDailySummary(date: "2026-12-22", steps: 5000, sleepHours: 7.5)]
+        )
+        let encoded = try NomiJSON.makeEncoder().encode(draft)
+        let encodedStr = try #require(String(data: encoded, encoding: .utf8))
+        #expect(encodedStr.contains("\"steps\":5000"))
+        #expect(encodedStr.contains("\"sleep_hours\":7.5"))
+
+        #expect(NomiAppState.messageNeedsHealth("我昨晚睡眠怎么样？") == true)
+        #expect(NomiAppState.messageNeedsHealth("今天步数够不够？") == true)
+        #expect(NomiAppState.messageNeedsHealth("帮我润色一段邮件") == false)
+    }
 }

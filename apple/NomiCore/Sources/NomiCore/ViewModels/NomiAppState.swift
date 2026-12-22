@@ -4,9 +4,19 @@ import Observation
 import UIKit
 #endif
 
+public enum NomiAppTab: String, Sendable, Hashable {
+    case stream
+    case memories
+    case settings
+}
+
 @Observable
 @MainActor
 public final class NomiAppState {
+    // Navigation
+    public var selectedTab: NomiAppTab = .stream
+    public var navigateToStreamTrigger: Int = 0
+
     // Authentication & Connection Status
     public var currentUser: NomiUser?
     public var isAuthenticated: Bool { currentUser != nil }
@@ -50,11 +60,21 @@ public final class NomiAppState {
     public var isSyncingLocation: Bool = false
     public var locationAuthState: LocationAuthorizationState = .notDetermined
 
+    // Weather (QWeather)
+    public var qweatherConfig: QWeatherConfig = QWeatherConfig()
+
+    // Apple Health (HealthKit)
+    public var appleHealth: AppleHealthState = AppleHealthState()
+    public var isSyncingHealth: Bool = false
+    public var isHealthKitSupportedOnDevice: Bool { healthKit.isAvailable }
+
     private let sessionStore: AuthSessionStore
     private let api: NomiAPIClient
     private let eventKit = EventKitManager()
     private let locationManager = LocationManager()
+    private let healthKit = HealthKitManager()
     private let notifications = LocalNotificationManager()
+    private var lastAutoHealthSyncAt: Date?
 
     public init(
         sessionStore: AuthSessionStore = AuthSessionStore(),
@@ -117,6 +137,8 @@ public final class NomiAppState {
             async let emailAccTask = api.fetchEmailAccounts()
             async let recentEmailTask = api.fetchRecentEmails(limit: 20)
             async let locationHistoryTask = api.fetchLocationHistory(limit: 20)
+            async let qweatherTask = api.fetchQWeatherConfig()
+            async let appleHealthTask = api.fetchAppleHealthSummary()
 
             self.messages = try await msgsTask
             self.todayBriefing = try await briefingTask
@@ -126,6 +148,8 @@ public final class NomiAppState {
             self.emailAccounts = (try? await emailAccTask) ?? []
             self.recentEmails = (try? await recentEmailTask) ?? []
             self.locationHistory = (try? await locationHistoryTask) ?? []
+            self.qweatherConfig = (try? await qweatherTask) ?? QWeatherConfig()
+            self.appleHealth = (try? await appleHealthTask) ?? AppleHealthState()
             self.locationAuthState = locationManager.authorizationState
 
             await notifications.scheduleDailyBriefingReminder(
@@ -133,6 +157,9 @@ public final class NomiAppState {
                 minute: preferences.briefingMinute
             )
             await syncSystemCalendar(requestPermissionIfNeeded: true)
+            if appleHealth.isEnabled && healthKit.isAvailable {
+                await syncAppleHealth(requestPermissionIfNeeded: false, silent: true)
+            }
         } catch NomiAPIError.unauthorized {
             await clearLocalSession()
             authError = "登录状态已过期，请重新登录。"
@@ -268,6 +295,16 @@ public final class NomiAppState {
         emailAccounts = []
         recentEmails = []
         locationHistory = []
+        qweatherConfig = QWeatherConfig()
+        appleHealth = AppleHealthState()
+        lastAutoHealthSyncAt = nil
+        selectedTab = .stream
+    }
+
+    public func openStreamWithDraft(_ text: String) {
+        composerText = text
+        selectedTab = .stream
+        navigateToStreamTrigger += 1
     }
 
     // MARK: - Continuous Stream
@@ -304,6 +341,14 @@ public final class NomiAppState {
                     timeoutSeconds: 5,
                     silent: true
                 )
+            }
+        }
+
+        if appleHealth.isEnabled && Self.messageNeedsHealth(trimmed) {
+            if healthKit.isAvailable {
+                await syncAppleHealth(requestPermissionIfNeeded: false, silent: true)
+            } else {
+                await refreshAppleHealthSummary()
             }
         }
 
@@ -357,6 +402,9 @@ public final class NomiAppState {
                 timeoutSeconds: 5,
                 silent: true
             )
+        }
+        if appleHealth.isEnabled && healthKit.isAvailable {
+            await syncAppleHealth(requestPermissionIfNeeded: false, silent: true)
         }
         do {
             let briefing = try await api.generateTodayBriefing(force: true)
@@ -594,9 +642,10 @@ public final class NomiAppState {
         let keywords = [
             "我在哪", "我在哪儿", "我在哪里", "当前位置", "现在位置", "所在位置", "我的位置", "定位",
             "附近", "周边", "周围", "边上", "旁边", "这附近", "这里有", "离我", "最近",
-            "天气", "气温", "下雨", "下雪", "空气质量", "穿什么", "带伞",
+            "天气", "气温", "温度", "下雨", "下雪", "空气", "雾霾", "pm2.5", "aqi", "穿什么", "穿衣",
+            "带伞", "雨伞", "防晒", "紫外线", "降温", "升温", "台风", "预报", "日出", "日落", "湿度", "风力", "冷不冷", "热不热",
             "导航", "路线", "怎么去", "怎么走", "通勤", "堵车", "路况", "打车", "开车去", "多远", "多久到",
-            "where am i", "my location", "nearby", "near me", "weather", "commute", "traffic", "directions"
+            "where am i", "my location", "nearby", "near me", "weather", "forecast", "rain", "umbrella", "commute", "traffic", "directions"
         ]
         return keywords.contains { lower.contains($0) }
     }
@@ -639,6 +688,160 @@ public final class NomiAppState {
         do {
             try await api.deleteLocationSnapshot(id: item.id)
             locationHistory.removeAll { $0.id == item.id }
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - Weather (QWeather)
+
+    @discardableResult
+    public func saveQWeatherConfig(_ draft: QWeatherConfigDraft) async -> QWeatherConfig? {
+        do {
+            let updated = try await api.updateQWeatherConfig(draft)
+            qweatherConfig = updated
+            showToast(updated.isEnabled ? "和风天气已开启" : "和风天气配置已保存")
+            return updated
+        } catch {
+            errorBanner = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func setQWeatherEnabled(_ enabled: Bool) async {
+        let previous = qweatherConfig.isEnabled
+        qweatherConfig.isEnabled = enabled
+        do {
+            let updated = try await api.updateQWeatherConfig(QWeatherConfigDraft(isEnabled: enabled))
+            qweatherConfig = updated
+            showToast(enabled ? "已开启天气预报" : "已关闭天气预报")
+        } catch {
+            qweatherConfig.isEnabled = previous
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func testQWeatherConnection(apiHost: String, apiKey: String) async -> QWeatherTestResult {
+        do {
+            return try await api.testQWeatherConnection(apiHost: apiHost, apiKey: apiKey)
+        } catch {
+            return QWeatherTestResult(ok: false, message: error.localizedDescription)
+        }
+    }
+
+    public func deleteQWeatherConfig() async {
+        do {
+            try await api.deleteQWeatherConfig()
+            qweatherConfig = QWeatherConfig()
+            showToast("已断开和风天气")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - Apple Health (HealthKit)
+
+    public static func messageNeedsHealth(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        let keywords = [
+            "健康", "apple health", "healthkit", "睡眠", "睡了", "睡得", "失眠", "熬夜", "深睡", "正念",
+            "步数", "走了", "运动", "锻炼", "跑步", "健身", "体能训练", "三环", "活动环", "卡路里", "热量", "消耗",
+            "心率", "静息心率", "hrv", "血氧", "血压", "血糖", "体温", "呼吸",
+            "体重", "体脂", "bmi", "腰围", "最大摄氧量", "vo2",
+            "喝水", "饮水", "营养", "蛋白质", "碳水", "咖啡因", "日光", "耳机音量",
+            "好累", "有点累", "疲劳", "疲惫", "精力", "恢复", "身体状态",
+            "sleep", "steps", "workout", "exercise", "calories", "heart rate", "weight", "health", "fitness"
+        ]
+        return keywords.contains { lower.contains($0) }
+    }
+
+    public func handleAppBecameActive() async {
+        guard isAuthenticated, isConnected, appleHealth.isEnabled else { return }
+        if let last = lastAutoHealthSyncAt, Date().timeIntervalSince(last) < 300 {
+            return
+        }
+        lastAutoHealthSyncAt = Date()
+        if healthKit.isAvailable {
+            await syncAppleHealth(requestPermissionIfNeeded: false, silent: true)
+        } else {
+            await refreshAppleHealthSummary()
+        }
+    }
+
+    public func refreshAppleHealthSummary() async {
+        guard isConnected else { return }
+        if let fetched = try? await api.fetchAppleHealthSummary() {
+            appleHealth = fetched
+        }
+    }
+
+    public func connectAndSyncAppleHealth() async {
+        guard healthKit.isAvailable else {
+            await refreshAppleHealthSummary()
+            return
+        }
+        await syncAppleHealth(requestPermissionIfNeeded: true, silent: false)
+    }
+
+    @discardableResult
+    public func syncAppleHealth(
+        requestPermissionIfNeeded: Bool = false,
+        silent: Bool = false
+    ) async -> AppleHealthState? {
+        guard !isSyncingHealth else { return nil }
+        guard healthKit.isAvailable else {
+            await refreshAppleHealthSummary()
+            return appleHealth
+        }
+        isSyncingHealth = true
+        defer { isSyncingHealth = false }
+
+        do {
+            if requestPermissionIfNeeded {
+                try await healthKit.requestReadAuthorization()
+            }
+            let draft = try await healthKit.fetchHealthSnapshot(days: 14, deviceName: currentDeviceName)
+            guard isConnected else { return nil }
+            let synced = try await api.syncAppleHealth(draft)
+            appleHealth = synced
+            lastAutoHealthSyncAt = Date()
+            if !silent {
+                if synced.hasData {
+                    showToast("已同步 \(synced.daysCovered) 天 Apple 健康数据")
+                } else {
+                    showToast("已连接 Apple 健康（暂未读取到健康记录，请在系统「健康」中确认授权）")
+                }
+            }
+            return synced
+        } catch {
+            if !silent {
+                errorBanner = error.localizedDescription
+            }
+            return nil
+        }
+    }
+
+    public func setAppleHealthEnabled(_ enabled: Bool) async {
+        let previous = appleHealth.isEnabled
+        appleHealth.isEnabled = enabled
+        do {
+            let updated = try await api.updateAppleHealthEnabled(enabled)
+            appleHealth = updated
+            showToast(enabled ? "已开启 Apple 健康" : "已暂停 Apple 健康")
+            if enabled && healthKit.isAvailable && !updated.hasData {
+                await syncAppleHealth(requestPermissionIfNeeded: true, silent: false)
+            }
+        } catch {
+            appleHealth.isEnabled = previous
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func clearAppleHealthData() async {
+        do {
+            let cleared = try await api.clearAppleHealthData()
+            appleHealth = cleared
+            showToast("已清空已同步的健康数据")
         } catch {
             errorBanner = error.localizedDescription
         }
