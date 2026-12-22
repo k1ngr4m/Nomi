@@ -482,3 +482,230 @@ public enum MarkdownBlockParser {
         return alignments + Array(repeating: .leading, count: count - alignments.count)
     }
 }
+
+// MARK: - CJK-Safe Inline Markdown Normalization
+
+public enum MarkdownInlineParser {
+    /// Private-use sentinel inserted inside emphasis delimiters touching punctuation so
+    /// CommonMark flanking rules parse CJK bold/strikethrough reliably, then stripped after parsing.
+    private static let sentinel: Character = "\u{E000}"
+
+    public static func parseInline(_ text: String) -> AttributedString {
+        let prepared = normalizeForCommonMark(text)
+        guard var attributed = try? AttributedString(
+            markdown: prepared,
+            options: AttributedString.MarkdownParsingOptions(
+                interpretedSyntax: .inlineOnlyPreservingWhitespace
+            )
+        ) else {
+            return AttributedString(text)
+        }
+        stripSentinel(from: &attributed)
+        return attributed
+    }
+
+    /// Normalizes `***...***`, `**...**`, and `~~...~~` spans so CJK punctuation adjacent to
+    /// delimiters (e.g. `**今晚建议：**留出...` or `这是**「重点」**内容`) parses properly under
+    /// CommonMark flanking rules while leaving inline code spans and escaped markers intact.
+    public static func normalizeForCommonMark(_ text: String) -> String {
+        let chars = Array(text)
+        let n = chars.count
+        var out = ""
+        out.reserveCapacity(text.count + 16)
+        var i = 0
+
+        while i < n {
+            let ch = chars[i]
+
+            // 1. Preserve backslash escapes verbatim
+            if ch == "\\", i + 1 < n {
+                out.append(ch)
+                out.append(chars[i + 1])
+                i += 2
+                continue
+            }
+
+            // 2. Preserve inline code spans (`...`, ``...``, etc.) verbatim
+            if ch == "`" {
+                var tickCount = 0
+                while i + tickCount < n, chars[i + tickCount] == "`" {
+                    tickCount += 1
+                }
+                if let closeIdx = findClosingBackticks(chars, from: i + tickCount, count: tickCount) {
+                    for k in i..<(closeIdx + tickCount) {
+                        out.append(chars[k])
+                    }
+                    i = closeIdx + tickCount
+                    continue
+                } else {
+                    for k in i..<(i + tickCount) {
+                        out.append(chars[k])
+                    }
+                    i += tickCount
+                    continue
+                }
+            }
+
+            // 3. Handle ***, **, ~~ paired emphasis spans
+            if let delimLen = matchOpeningDelimiter(chars, at: i) {
+                let delimChar = chars[i]
+                let contentStart = i + delimLen
+                // Require opening delimiter to be followed by non-whitespace (avoids `2 ** 3 ** 4`)
+                if contentStart < n,
+                   !chars[contentStart].isWhitespace,
+                   let closeIdx = findClosingDelimiter(
+                       chars,
+                       from: contentStart,
+                       delimChar: delimChar,
+                       delimLen: delimLen
+                   ) {
+                    let rawInner = String(chars[contentStart..<closeIdx])
+                    let trimmedEnd = rawInner.trimmingSuffixSpaces()
+                    let trailingSpaces = rawInner.count - trimmedEnd.count
+                    if !trimmedEnd.isEmpty {
+                        let delimStr = String(repeating: delimChar, count: delimLen)
+                        let normalizedInner = normalizeForCommonMark(trimmedEnd)
+                        let needsStartSentinel = normalizedInner.first.map(isBoundaryPunctuation) ?? false
+                        let needsEndSentinel = normalizedInner.last.map(isBoundaryPunctuation) ?? false
+
+                        out.append(delimStr)
+                        if needsStartSentinel {
+                            out.append(sentinel)
+                        }
+                        out.append(normalizedInner)
+                        if needsEndSentinel {
+                            out.append(sentinel)
+                        }
+                        out.append(delimStr)
+                        if trailingSpaces > 0 {
+                            out.append(String(repeating: " ", count: trailingSpaces))
+                        }
+                        i = closeIdx + delimLen
+                        continue
+                    }
+                }
+            }
+
+            out.append(ch)
+            i += 1
+        }
+
+        return out
+    }
+
+    private static func matchOpeningDelimiter(_ chars: [Character], at index: Int) -> Int? {
+        let ch = chars[index]
+        guard ch == "*" || ch == "~" else { return nil }
+        var runLen = 0
+        while index + runLen < chars.count, chars[index + runLen] == ch {
+            runLen += 1
+        }
+        if ch == "*" {
+            if runLen == 3 { return 3 }
+            if runLen == 2 { return 2 }
+            return nil
+        }
+        if ch == "~", runLen == 2 {
+            return 2
+        }
+        return nil
+    }
+
+    private static func findClosingBackticks(_ chars: [Character], from start: Int, count: Int) -> Int? {
+        var j = start
+        let n = chars.count
+        while j < n {
+            if chars[j] == "`" {
+                var run = 0
+                while j + run < n, chars[j + run] == "`" {
+                    run += 1
+                }
+                if run == count {
+                    return j
+                }
+                j += run
+                continue
+            }
+            j += 1
+        }
+        return nil
+    }
+
+    private static func findClosingDelimiter(
+        _ chars: [Character],
+        from start: Int,
+        delimChar: Character,
+        delimLen: Int
+    ) -> Int? {
+        var j = start
+        let n = chars.count
+        while j < n {
+            let ch = chars[j]
+            if ch == "\\" {
+                j += 2
+                continue
+            }
+            // Do not cross blank lines
+            if ch == "\n", j + 1 < n, chars[j + 1] == "\n" {
+                return nil
+            }
+            // Skip inline code inside emphasis
+            if ch == "`" {
+                var ticks = 0
+                while j + ticks < n, chars[j + ticks] == "`" {
+                    ticks += 1
+                }
+                if let closeTick = findClosingBackticks(chars, from: j + ticks, count: ticks) {
+                    j = closeTick + ticks
+                    continue
+                }
+                j += ticks
+                continue
+            }
+            if ch == delimChar {
+                var run = 0
+                while j + run < n, chars[j + run] == delimChar {
+                    run += 1
+                }
+                if run == delimLen, j > start {
+                    return j
+                }
+                j += run
+                continue
+            }
+            j += 1
+        }
+        return nil
+    }
+
+    private static func isBoundaryPunctuation(_ ch: Character) -> Bool {
+        ch.unicodeScalars.allSatisfy { scalar in
+            let cat = scalar.properties.generalCategory
+            switch cat {
+            case .connectorPunctuation, .dashPunctuation, .openPunctuation,
+                 .closePunctuation, .initialPunctuation, .finalPunctuation,
+                 .otherPunctuation, .mathSymbol, .currencySymbol,
+                 .modifierSymbol, .otherSymbol:
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    private static func stripSentinel(from attributed: inout AttributedString) {
+        while let range = attributed.range(of: String(sentinel)) {
+            attributed.removeSubrange(range)
+        }
+    }
+}
+
+private extension String {
+    func trimmingSuffixSpaces() -> String {
+        var s = self
+        while s.last == " " || s.last == "\t" {
+            s.removeLast()
+        }
+        return s
+    }
+}

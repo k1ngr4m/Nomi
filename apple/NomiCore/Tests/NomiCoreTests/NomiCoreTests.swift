@@ -434,4 +434,34 @@ struct NomiCoreTests {
         #expect(streamingBlocks.count == 2)
         #expect(streamingBlocks[1] == .codeBlock(language: "python", code: "def hello():\n    return 42", isClosed: false))
     }
+
+    @Test("MarkdownInlineParser renders CJK punctuation-flanked bold and strikethrough cleanly")
+    func testMarkdownInlineCJKFlanking() {
+        let samples = [
+            ("**今晚建议：**留出 8 小时左右的睡眠窗口", "今晚建议：留出 8 小时左右的睡眠窗口", "今晚建议："),
+            ("**今晚建议： **留出 8 小时", "今晚建议： 留出 8 小时", "今晚建议："),
+            ("这是**「重点」**内容", "这是「重点」内容", "「重点」"),
+            ("**（补充）**说明", "（补充）说明", "（补充）"),
+        ]
+
+        for (raw, expectedPlain, expectedBold) in samples {
+            let parsed = MarkdownInlineParser.parseInline(raw)
+            let plain = String(parsed.characters)
+            #expect(plain == expectedPlain)
+            #expect(!plain.contains("**"))
+            #expect(!plain.contains("\u{E000}"))
+            let boldRuns = parsed.runs
+                .filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+                .map { String(parsed[$0.range].characters) }
+            #expect(boldRuns.contains(expectedBold))
+        }
+
+        // Inline code spans with ** must NOT be modified
+        let codeSample = MarkdownInlineParser.parseInline("请保留 `**原文**` 里的星号")
+        #expect(String(codeSample.characters) == "请保留 **原文** 里的星号")
+
+        // Math expression `2 ** 3 ** 4` should stay untouched
+        let mathSample = MarkdownInlineParser.parseInline("2 ** 3 ** 4")
+        #expect(String(mathSample.characters) == "2 ** 3 ** 4")
+    }
 }

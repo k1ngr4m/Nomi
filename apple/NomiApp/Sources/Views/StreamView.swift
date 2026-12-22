@@ -234,13 +234,15 @@ struct StreamView: View {
                                     .foregroundStyle(NomiTheme.inkSecondary)
                             }
                         }
-                        .frame(width: 30, height: 34)
+                        .frame(width: 34, height: 34)
                         .contentShape(Rectangle())
                     }
                     #if os(macOS)
-                    .menuStyle(.borderlessButton)
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
                     #endif
                     .menuIndicator(.hidden)
+                    .frame(width: 34, height: 34)
                     .disabled(isProcessingAttachment || pendingAttachments.count >= maxAttachmentCount)
                     .help("添加图片或文件")
 

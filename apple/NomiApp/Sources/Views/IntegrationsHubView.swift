@@ -201,11 +201,12 @@ struct IntegrationsHubView: View {
 
                 if selectedCategory == .all || selectedCategory == .native {
                     let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                    let showCalendar = q.isEmpty || "日历提醒苹果系统".contains(q) || "apple".contains(q) || "calendar".contains(q)
+                    let showCalendar = q.isEmpty || "日历日程苹果系统".contains(q) || "apple".contains(q) || "calendar".contains(q)
+                    let showReminders = q.isEmpty || "提醒事项待办清单苹果系统".contains(q) || "apple".contains(q) || "reminder".contains(q) || "todo".contains(q)
                     let showLocation = q.isEmpty || "定位位置坐标地理天气出行".contains(q) || "location".contains(q) || "iphone".contains(q) || "gps".contains(q)
                     let showHealth = q.isEmpty || "苹果健康睡眠步数心率运动体能训练血氧体重健康数据".contains(q) || "apple".contains(q) || "health".contains(q)
 
-                    if showCalendar || showLocation || showHealth {
+                    if showCalendar || showReminders || showLocation || showHealth {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("系统原生")
                                 .font(.caption.weight(.semibold))
@@ -214,15 +215,25 @@ struct IntegrationsHubView: View {
 
                             if showCalendar {
                                 integrationRow(
-                                    title: "Apple 日历与提醒事项",
-                                    subtitle: state.upcomingEvents.isEmpty
-                                        ? "同步日程与待办，生成晨间简报"
-                                        : "已同步 \(state.upcomingEvents.count) 条近期日程与提醒",
+                                    title: "Apple 日历",
+                                    subtitle: calendarSubtitle,
                                     iconName: "calendar",
                                     iconColors: [NomiTheme.accent, Color(red: 0.85, green: 0.34, blue: 0.24)],
-                                    isConnected: !state.upcomingEvents.isEmpty
+                                    isConnected: state.calendarAuthStatus.isAuthorized && state.isLocalSharingEnabled(.calendar)
                                 ) {
-                                    Task { await state.syncSystemCalendar(requestPermissionIfNeeded: true) }
+                                    Task { await state.syncCalendarOnly(requestPermissionIfNeeded: true) }
+                                }
+                            }
+
+                            if showReminders {
+                                integrationRow(
+                                    title: "提醒事项",
+                                    subtitle: remindersSubtitle,
+                                    iconName: "checklist",
+                                    iconColors: [Color(red: 0.20, green: 0.56, blue: 0.98), Color(red: 0.28, green: 0.38, blue: 0.90)],
+                                    isConnected: state.remindersAuthStatus.isAuthorized && state.isLocalSharingEnabled(.reminders)
+                                ) {
+                                    Task { await state.syncRemindersOnly(requestPermissionIfNeeded: true) }
                                 }
                             }
 
@@ -254,7 +265,10 @@ struct IntegrationsHubView: View {
         }
         .background(NomiTheme.canvas)
         .navigationTitle("应用与集成")
-        .searchable(text: $searchText, prompt: "搜索邮箱、天气、健康、定位或日历...")
+        .searchable(text: $searchText, prompt: "搜索")
+        .task {
+            await state.refreshEventKitAuthStatuses()
+        }
         .sheet(item: $selectedMailSpec) { spec in
             MailIntegrationFlowSheet(
                 state: state,
@@ -274,6 +288,34 @@ struct IntegrationsHubView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+    }
+
+    private var calendarSubtitle: String {
+        let count = state.calendarEvents.count
+        if count > 0 {
+            return "已同步 \(count) 条近期日程"
+        }
+        if state.calendarAuthStatus.isAuthorized && state.isLocalSharingEnabled(.calendar) {
+            return "已连接 · 未来 7 天暂无日程"
+        }
+        if state.calendarAuthStatus == .denied {
+            return "未授权 · 请在系统设置中开启日历权限"
+        }
+        return "同步系统日程，融入对话与晨间简报"
+    }
+
+    private var remindersSubtitle: String {
+        let count = state.reminderItems.count
+        if count > 0 {
+            return "已同步 \(count) 条待办提醒"
+        }
+        if state.remindersAuthStatus.isAuthorized && state.isLocalSharingEnabled(.reminders) {
+            return "已连接 · 暂无未完成提醒"
+        }
+        if state.remindersAuthStatus == .denied {
+            return "未授权 · 请在系统设置中开启提醒事项权限"
+        }
+        return "同步待办与提醒，生成晨间简报"
     }
 
     private var appleHealthSubtitle: String {

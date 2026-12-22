@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -11,7 +12,34 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-_FIXED_TEMPERATURE_MODEL_RE = re.compile(r"^(gpt-5|o1|o3|o4)($|[-.])")
+_FIXED_TEMPERATURE_MODEL_RE = re.compile(r"^(gpt-5|gpt-6|o1|o3|o4)($|[-.])")
+_TRANSIENT_CONNECT_ERRORS = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.ProxyError,
+    httpx.RemoteProtocolError,
+)
+
+
+def format_llm_error(exc: Exception) -> str:
+    """Return a clear, non-empty error summary even when httpx exceptions have empty str(exc)."""
+    exc_name = type(exc).__name__
+    detail = str(exc).strip()
+    if isinstance(exc, (httpx.ConnectError, httpx.ProxyError)):
+        if detail:
+            return f"连接模型服务失败（{exc_name}: {detail}），请稍后重试"
+        return f"连接模型服务失败（{exc_name}，网络或代理 TLS 握手中断），请稍后重试"
+    if isinstance(exc, httpx.TimeoutException):
+        if detail:
+            return f"请求模型服务超时（{exc_name}: {detail}），请稍后重试"
+        return f"请求模型服务超时（{exc_name}），请稍后重试"
+    if isinstance(exc, httpx.RemoteProtocolError):
+        if detail:
+            return f"模型服务连接异常中断（{exc_name}: {detail}），请稍后重试"
+        return f"模型服务连接异常中断（{exc_name}），请稍后重试"
+    if detail:
+        return detail
+    return f"{exc_name}（未知错误，请稍后重试）"
 
 
 def _supports_custom_temperature(model: str) -> bool:
@@ -101,15 +129,31 @@ class LLMRouter:
             )
             return
 
-        if provider.provider_type == "anthropic":
-            async for chunk in self._stream_anthropic(provider, messages, temperature):
-                yield chunk
-        elif provider.provider_type == "gemini":
-            async for chunk in self._stream_gemini(provider, messages, temperature):
-                yield chunk
-        else:
-            async for chunk in self._stream_openai_compatible(provider, messages, temperature):
-                yield chunk
+        for attempt in range(2):
+            yielded_any = False
+            try:
+                if provider.provider_type == "anthropic":
+                    stream = self._stream_anthropic(provider, messages, temperature)
+                elif provider.provider_type == "gemini":
+                    stream = self._stream_gemini(provider, messages, temperature)
+                else:
+                    stream = self._stream_openai_compatible(provider, messages, temperature)
+
+                async for chunk in stream:
+                    yielded_any = True
+                    yield chunk
+                return
+            except _TRANSIENT_CONNECT_ERRORS as exc:
+                if attempt == 0 and not yielded_any:
+                    logger.warning(
+                        "Transient LLM connection error (%s: %s) for %s; retrying once",
+                        type(exc).__name__,
+                        str(exc) or "empty",
+                        provider.chat_model,
+                    )
+                    await asyncio.sleep(0.4)
+                    continue
+                raise
 
     async def complete_chat(
         self,

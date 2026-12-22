@@ -4,7 +4,7 @@ from typing import Any
 import httpx
 import pytest
 
-from app.llm.router import LLMRouter, ProviderSpec, _supports_custom_temperature
+from app.llm.router import LLMRouter, ProviderSpec, _supports_custom_temperature, format_llm_error
 
 
 def _make_sse_response(chunks: list[str]) -> httpx.Response:
@@ -24,6 +24,9 @@ def test_supports_custom_temperature_classification() -> None:
     assert not _supports_custom_temperature("gpt-5")
     assert not _supports_custom_temperature("gpt-5.6-luna")
     assert not _supports_custom_temperature("openai/gpt-5-mini")
+    assert not _supports_custom_temperature("gpt-6")
+    assert not _supports_custom_temperature("gpt-6-astra")
+    assert not _supports_custom_temperature("openai/gpt-6.1")
     assert not _supports_custom_temperature("o1-mini")
     assert not _supports_custom_temperature("o3")
     assert not _supports_custom_temperature("o4-mini")
@@ -150,3 +153,58 @@ async def test_stream_error_includes_upstream_detail(
 
     assert "HTTP 400" in str(exc_info.value)
     assert "Invalid model name specified" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_transient_connect_error_retries_once_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise httpx.ConnectError("")
+        return _make_sse_response(["连接恢复"])
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda *args, **kwargs: real_async_client(*args, transport=transport, **kwargs),
+    )
+
+    provider = ProviderSpec(
+        provider_type="openai_compatible",
+        base_url="https://api.openai.com/v1",
+        api_key="sk-test",
+        chat_model="gpt-6-astra",
+    )
+    router = LLMRouter()
+    result = await router.complete_chat(
+        provider, [{"role": "user", "content": "hi"}], temperature=0.6
+    )
+
+    assert result == "连接恢复"
+    assert attempts == 2
+
+
+def test_format_llm_error_handles_empty_exception_messages() -> None:
+    msg = format_llm_error(httpx.ConnectError(""))
+    assert "ConnectError" in msg
+    assert "TLS" in msg
+
+    timeout_msg = format_llm_error(httpx.ReadTimeout(""))
+    assert "ReadTimeout" in timeout_msg
+    assert "超时" in timeout_msg
+
+    proto_msg = format_llm_error(httpx.RemoteProtocolError(""))
+    assert "RemoteProtocolError" in proto_msg
+
+    plain_msg = format_llm_error(RuntimeError(""))
+    assert "RuntimeError" in plain_msg
+
+    detailed_msg = format_llm_error(RuntimeError("rate limit exceeded"))
+    assert detailed_msg == "rate limit exceeded"

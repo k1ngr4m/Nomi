@@ -39,6 +39,14 @@ public final class NomiAppState {
     public var todayBriefing: Briefing?
     public var isGeneratingBriefing: Bool = false
     public var upcomingEvents: [SyncedEventPayload] = []
+    public var calendarEvents: [SyncedEventPayload] {
+        upcomingEvents.filter { $0.kind == "calendar" }
+    }
+    public var reminderItems: [SyncedEventPayload] {
+        upcomingEvents.filter { $0.kind == "reminder" }
+    }
+    public var calendarAuthStatus: DeviceSystemAuthStatus = .notDetermined
+    public var remindersAuthStatus: DeviceSystemAuthStatus = .notDetermined
     public var isSyncingCalendar: Bool = false
 
     // Memories
@@ -454,6 +462,116 @@ public final class NomiAppState {
 
     // MARK: - EventKit Calendar & Reminders
 
+    public func refreshEventKitAuthStatuses() async {
+        let ekAuth = await eventKit.authorizationStates()
+        calendarAuthStatus = ekAuth.calendar
+        remindersAuthStatus = ekAuth.reminders
+    }
+
+    public func syncCalendarOnly(requestPermissionIfNeeded: Bool = true) async {
+        isSyncingCalendar = true
+        defer { isSyncingCalendar = false }
+
+        if requestPermissionIfNeeded {
+            _ = await eventKit.requestCalendarAccess()
+        }
+        let ekAuth = await eventKit.authorizationStates()
+        calendarAuthStatus = ekAuth.calendar
+        remindersAuthStatus = ekAuth.reminders
+
+        if !ekAuth.calendar.isAuthorized {
+            if requestPermissionIfNeeded {
+                showToast("未获得日历权限，请在系统设置中允许 Nomi 访问日历")
+            }
+            return
+        }
+
+        let includeReminders = isLocalSharingEnabled(.reminders)
+        let fetched = await eventKit.fetchUpcomingEvents(
+            daysAhead: 7,
+            includeCalendar: true,
+            includeReminders: includeReminders
+        )
+        upcomingEvents = fetched
+        guard isConnected else { return }
+        do {
+            try await api.syncCalendarEvents(fetched, replaceMissing: true)
+            let now = Date()
+            deviceIdentityStore.recordUpload(for: .calendar, at: now)
+            if let updated = try? await api.updateDevicePermissions(
+                deviceID: localDeviceID,
+                patches: [
+                    DevicePermissionPatch(
+                        key: .calendar,
+                        sharingEnabled: true,
+                        systemStatus: ekAuth.calendar,
+                        lastUploadedAt: now
+                    )
+                ]
+            ) {
+                mergeDevice(updated)
+            }
+            if requestPermissionIfNeeded {
+                let calCount = fetched.filter { $0.kind == "calendar" }.count
+                showToast("已同步 \(calCount) 条近期日程")
+            }
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func syncRemindersOnly(requestPermissionIfNeeded: Bool = true) async {
+        isSyncingCalendar = true
+        defer { isSyncingCalendar = false }
+
+        if requestPermissionIfNeeded {
+            _ = await eventKit.requestRemindersAccess()
+        }
+        let ekAuth = await eventKit.authorizationStates()
+        calendarAuthStatus = ekAuth.calendar
+        remindersAuthStatus = ekAuth.reminders
+
+        if !ekAuth.reminders.isAuthorized {
+            if requestPermissionIfNeeded {
+                showToast("未获得提醒事项权限，请在系统设置中允许 Nomi 访问提醒事项")
+            }
+            return
+        }
+
+        let includeCalendar = isLocalSharingEnabled(.calendar)
+        let fetched = await eventKit.fetchUpcomingEvents(
+            daysAhead: 7,
+            includeCalendar: includeCalendar,
+            includeReminders: true
+        )
+        upcomingEvents = fetched
+        guard isConnected else { return }
+        do {
+            try await api.syncCalendarEvents(fetched, replaceMissing: true)
+            let now = Date()
+            deviceIdentityStore.recordUpload(for: .reminders, at: now)
+            if let updated = try? await api.updateDevicePermissions(
+                deviceID: localDeviceID,
+                patches: [
+                    DevicePermissionPatch(
+                        key: .reminders,
+                        sharingEnabled: true,
+                        systemStatus: ekAuth.reminders,
+                        lastUploadedAt: now
+                    )
+                ]
+            ) {
+                mergeDevice(updated)
+            }
+            if requestPermissionIfNeeded {
+                let remCount = fetched.filter { $0.kind == "reminder" }.count
+                showToast("已同步 \(remCount) 条待办提醒")
+            }
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
     public func syncSystemCalendar(
         requestPermissionIfNeeded: Bool = true,
         includeCalendar: Bool? = nil,
@@ -474,6 +592,10 @@ public final class NomiAppState {
                 _ = await eventKit.requestRemindersAccess()
             }
         }
+        let ekAuth = await eventKit.authorizationStates()
+        calendarAuthStatus = ekAuth.calendar
+        remindersAuthStatus = ekAuth.reminders
+
         let fetched = await eventKit.fetchUpcomingEvents(
             daysAhead: 7,
             includeCalendar: shouldIncludeCalendar,
@@ -481,7 +603,6 @@ public final class NomiAppState {
         )
         upcomingEvents = fetched
         guard isConnected else { return }
-        let ekAuth = await eventKit.authorizationStates()
         do {
             try await api.syncCalendarEvents(fetched, replaceMissing: true)
             let now = Date()
@@ -1155,6 +1276,8 @@ public final class NomiAppState {
         refreshLocationAuthState()
         let locationStatus = Self.mapLocationAuthStatus(locationAuthState)
         let ekAuth = await eventKit.authorizationStates()
+        calendarAuthStatus = ekAuth.calendar
+        remindersAuthStatus = ekAuth.reminders
 
         var reports: [DevicePermissionReport] = [
             DevicePermissionReport(

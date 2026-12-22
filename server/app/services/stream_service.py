@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import StreamMessage
 from app.llm.prompts import build_stream_system_prompt
-from app.llm.router import LLMRouter, llm_router
+from app.llm.router import LLMRouter, format_llm_error, llm_router
 from app.schemas import StreamAttachmentIn, StreamMessageOut
 from app.services.briefing_service import get_today_briefing
 from app.services.calendar_service import format_schedule_for_prompt, list_upcoming_events
@@ -312,7 +312,7 @@ async def stream_user_turn(
             yield _sse_event("delta", {"text": token})
     except Exception as exc:
         logger.exception("LLM streaming error")
-        err_text = f"抱歉，调用大模型时出现错误：{exc}"
+        err_text = f"抱歉，调用大模型时出现错误：{format_llm_error(exc)}"
         accumulated.append(err_text)
         yield _sse_event("delta", {"text": err_text})
 

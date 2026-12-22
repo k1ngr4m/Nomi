@@ -171,14 +171,7 @@ struct NomiMarkdownView: View {
     // MARK: - Inline Markdown Styling
 
     static func styledInlineMarkdown(_ text: String) -> AttributedString {
-        guard var attributed = try? AttributedString(
-            markdown: text,
-            options: AttributedString.MarkdownParsingOptions(
-                interpretedSyntax: .inlineOnlyPreservingWhitespace
-            )
-        ) else {
-            return AttributedString(text)
-        }
+        var attributed = MarkdownInlineParser.parseInline(text)
 
         for run in attributed.runs {
             let range = run.range
