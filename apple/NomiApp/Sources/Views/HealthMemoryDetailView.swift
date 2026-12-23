@@ -225,31 +225,15 @@ struct HealthMemoryDetailView: View {
         #endif
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    if health.isEnabled && state.isHealthKitSupportedOnDevice {
-                        Task {
-                            await state.syncAppleHealth(requestPermissionIfNeeded: false, silent: false)
-                        }
-                    } else {
-                        showHealthManageSheet = true
-                    }
+                NavigationLink {
+                    HealthDataSourcesView(state: state)
                 } label: {
-                    ZStack(alignment: .bottomTrailing) {
-                        if state.isSyncingHealth {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "icloud")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(NomiTheme.inkPrimary)
-                        }
-                        Circle()
-                            .fill(health.isEnabled && health.hasData ? Color.green : Color.orange)
-                            .frame(width: 7, height: 7)
-                            .overlay(Circle().stroke(NomiTheme.canvas, lineWidth: 1.2))
-                            .offset(x: 2, y: 2)
-                    }
+                    HealthSyncCloudLabel(
+                        isSyncing: state.isSyncingHealth,
+                        isHealthy: health.isEnabled && health.hasData
+                    )
                 }
-                .help(health.isEnabled ? "同步 Apple 健康数据" : "管理 Apple 健康连接")
+                .help("查看已连接的数据源")
 
                 Button {
                     showNewHealthMemory = true
@@ -775,6 +759,255 @@ private struct SevenDayLineSparkline: View {
                 context.fill(Path(ellipseIn: dotRect), with: .color(NomiTheme.elevated))
                 context.stroke(Path(ellipseIn: dotRect), with: .color(lineColor), lineWidth: 1.4)
             }
+        }
+    }
+}
+
+// MARK: - Shared Cloud Status Button Label
+
+struct HealthSyncCloudLabel: View {
+    let isSyncing: Bool
+    let isHealthy: Bool
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            if isSyncing {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: "icloud")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+            }
+            Circle()
+                .fill(isHealthy ? Color.green : Color.orange)
+                .frame(width: 7, height: 7)
+                .overlay(Circle().stroke(NomiTheme.canvas, lineWidth: 1.2))
+                .offset(x: 2, y: 2)
+        }
+    }
+}
+
+// MARK: - Connected Data Sources View ("已连接的数据源")
+
+struct HealthDataSourcesView: View {
+    @Bindable var state: NomiAppState
+    @State private var showManageSheet: Bool = false
+
+    private var health: AppleHealthState { state.appleHealth }
+
+    private let syncGreen = Color(red: 0.14, green: 0.66, blue: 0.39)
+
+    private var statusDisplay: (text: String, color: Color) {
+        if state.isSyncingHealth {
+            return ("同步中...", NomiTheme.accent)
+        }
+        if !health.isEnabled {
+            return (health.hasData ? "已暂停" : "未连接", Color.orange)
+        }
+        if health.hasData {
+            return ("已同步", syncGreen)
+        }
+        return ("等待同步", Color.orange)
+    }
+
+    private var lastSyncedText: String {
+        guard let syncedAt = health.syncedAt else { return "尚未同步" }
+        let interval = max(0, Date().timeIntervalSince(syncedAt))
+        if interval < 60 {
+            return "刚刚"
+        }
+        if interval < 3600 {
+            return "\(Int(interval / 60))分钟前"
+        }
+        if interval < 86400 {
+            return "\(Int(interval / 3600))小时前"
+        }
+        let days = Int(interval / 86400)
+        if days <= 7 {
+            return "\(days)天前"
+        }
+        return MemoryDateFormatters.monthDay(syncedAt)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("已连接的数据源")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                    .padding(.top, 4)
+
+                // Apple Health Source Card
+                VStack(alignment: .leading, spacing: 14) {
+                    // Header: Apple Health App Icon + Name
+                    HStack(spacing: 12) {
+                        ZStack(alignment: .topTrailing) {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(Color.white)
+                                .frame(width: 42, height: 42)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .stroke(NomiTheme.hairline.opacity(0.9), lineWidth: 0.8)
+                                )
+                                .shadow(color: Color.black.opacity(0.05), radius: 4, y: 1)
+
+                            Image(systemName: "heart.fill")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(
+                                    LinearGradient(
+                                        colors: [
+                                            Color(red: 1.0, green: 0.25, blue: 0.42),
+                                            Color(red: 0.94, green: 0.10, blue: 0.32),
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .padding(.top, 7)
+                                .padding(.trailing, 7)
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Apple Health")
+                                .font(.headline.weight(.semibold))
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                            if !health.deviceName.isEmpty {
+                                Text(health.deviceName)
+                                    .font(.caption)
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                            }
+                        }
+
+                        Spacer()
+                    }
+
+                    // Inner grouped status & last-sync card
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("状态")
+                                .font(.subheadline)
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                            Spacer()
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(statusDisplay.color)
+                                    .frame(width: 7, height: 7)
+                                Text(statusDisplay.text)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(statusDisplay.color)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+
+                        Divider()
+                            .overlay(NomiTheme.hairline.opacity(0.65))
+                            .padding(.horizontal, 14)
+
+                        HStack {
+                            Text("上次同步")
+                                .font(.subheadline)
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                            Spacer()
+                            Text(lastSyncedText)
+                                .font(.subheadline)
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                    }
+                    .background(
+                        NomiTheme.elevated,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                    )
+
+                    // Bottom centered "立即同步" action
+                    Button {
+                        Task {
+                            if state.isHealthKitSupportedOnDevice {
+                                await state.syncAppleHealth(requestPermissionIfNeeded: true, silent: false)
+                            } else {
+                                await state.refreshAppleHealthSummary()
+                                state.toastMessage = "已刷新云端健康摘要"
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if state.isSyncingHealth {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(syncGreen)
+                                Text("正在同步...")
+                                    .font(.subheadline.weight(.medium))
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.subheadline.weight(.medium))
+                                Text(state.isHealthKitSupportedOnDevice ? "立即同步" : "立即刷新")
+                                    .font(.subheadline.weight(.medium))
+                            }
+                        }
+                        .foregroundStyle(syncGreen)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(state.isSyncingHealth)
+                }
+                .padding(16)
+                .background(
+                    NomiTheme.surface,
+                    in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.85), lineWidth: 0.85)
+                )
+
+                // Subtle secondary link to manage permissions / clear data
+                Button {
+                    showManageSheet = true
+                } label: {
+                    HStack {
+                        Label("管理 Apple Health 连接与数据", systemImage: "slider.horizontal.3")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkSecondary.opacity(0.6))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    .background(
+                        NomiTheme.elevated,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 28)
+        }
+        .background(NomiTheme.canvas.ignoresSafeArea())
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task {
+            await state.refreshAppleHealthSummary()
+        }
+        .sheet(isPresented: $showManageSheet) {
+            AppleHealthIntegrationFlowSheet(state: state)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
     }
 }

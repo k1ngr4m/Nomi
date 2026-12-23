@@ -1559,31 +1559,15 @@ struct HealthDataListView: View {
         #endif
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    if state.appleHealth.isEnabled && state.isHealthKitSupportedOnDevice {
-                        Task {
-                            await state.syncAppleHealth(requestPermissionIfNeeded: false, silent: false)
-                        }
-                    } else {
-                        showManageSheet = true
-                    }
+                NavigationLink {
+                    HealthDataSourcesView(state: state)
                 } label: {
-                    ZStack(alignment: .bottomTrailing) {
-                        if state.isSyncingHealth {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "icloud")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(NomiTheme.inkPrimary)
-                        }
-                        Circle()
-                            .fill(state.appleHealth.isEnabled && state.appleHealth.hasData ? Color.green : Color.orange)
-                            .frame(width: 7, height: 7)
-                            .overlay(Circle().stroke(NomiTheme.canvas, lineWidth: 1.2))
-                            .offset(x: 2, y: 2)
-                    }
+                    HealthSyncCloudLabel(
+                        isSyncing: state.isSyncingHealth,
+                        isHealthy: state.appleHealth.isEnabled && state.appleHealth.hasData
+                    )
                 }
-                .help("同步或管理 Apple 健康")
+                .help("查看已连接的数据源")
             }
         }
         .task {
