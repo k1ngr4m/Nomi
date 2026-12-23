@@ -60,9 +60,10 @@ struct NomiCoreTests {
         #expect(msg.metadata.clientActions?.first?.title == "Nomi 产品评审")
     }
 
-    @Test("NomiJSON decodes Briefing payload")
+    @Test("NomiJSON decodes Briefing payload with legacy defaults and structured cards")
     func testBriefingDecoding() throws {
-        let json = """
+        // Legacy briefing without period / cards
+        let legacyJSON = """
         {
           "id": "b-1",
           "briefing_date": "2026-12-18",
@@ -73,11 +74,70 @@ struct NomiCoreTests {
           "generated_at": "2026-12-18T00:00:00Z"
         }
         """
-        let data = try #require(json.data(using: .utf8))
-        let briefing = try NomiJSON.makeDecoder().decode(Briefing.self, from: data)
-        #expect(briefing.briefingDate == "2026-12-18")
-        #expect(briefing.highlights.count == 2)
-        #expect(briefing.isRead == false)
+        let legacyData = try #require(legacyJSON.data(using: .utf8))
+        let legacy = try NomiJSON.makeDecoder().decode(Briefing.self, from: legacyData)
+        #expect(legacy.briefingDate == "2026-12-18")
+        #expect(legacy.period == .morning)
+        #expect(legacy.cards.isEmpty)
+        #expect(legacy.highlights.count == 2)
+        #expect(legacy.isRead == false)
+
+        // Structured evening briefing with DayBriefings bundle
+        let bundleJSON = """
+        {
+          "date": "2026-12-23",
+          "morning": null,
+          "evening": {
+            "id": "b-eve-1",
+            "briefing_date": "2026-12-23",
+            "period": "evening",
+            "title": "晚安，今天的复盘与明日预告",
+            "summary_markdown": "### 晚间复盘",
+            "highlights": ["还有 1 项待办收尾"],
+            "cards": [
+              {
+                "id": "card-1",
+                "category": "今日复盘",
+                "badge": "待收尾",
+                "icon": "moon.stars",
+                "accent": "indigo",
+                "title": "还有 1 项待办待收尾",
+                "summary": "睡前快速核对",
+                "blocks": [
+                  {
+                    "tone": "warning",
+                    "icon": "exclamationmark.triangle",
+                    "label": "待核实",
+                    "content": "确认明早 10 点的会议材料"
+                  },
+                  {
+                    "tone": "action",
+                    "icon": "sparkles",
+                    "label": "今晚一步",
+                    "content": "整理好文档后安心休息"
+                  }
+                ],
+                "primary_action_label": "同步系统日历",
+                "primary_action_type": "sync_calendar",
+                "primary_action_prompt": "",
+                "ask_prompt": "帮我复盘今天"
+              }
+            ],
+            "is_read": false,
+            "generated_at": "2026-12-23T13:15:00Z"
+          }
+        }
+        """
+        let bundleData = try #require(bundleJSON.data(using: .utf8))
+        let bundle = try NomiJSON.makeDecoder().decode(DayBriefings.self, from: bundleData)
+        #expect(bundle.date == "2026-12-23")
+        #expect(bundle.morning == nil)
+        let evening = try #require(bundle.evening)
+        #expect(evening.period == .evening)
+        #expect(evening.cards.count == 1)
+        #expect(evening.cards[0].blocks.count == 2)
+        #expect(evening.cards[0].blocks[0].tone == .warning)
+        #expect(evening.cards[0].primaryActionType == .syncCalendar)
     }
 
     @Test("NomiJSON decodes LocationSnapshot and encodes LocationUpdateDraft")

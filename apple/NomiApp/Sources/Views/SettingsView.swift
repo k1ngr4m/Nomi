@@ -133,19 +133,14 @@ struct SettingsView: View {
                         PreferencesSettingsView(state: state)
                     } label: {
                         HStack {
-                            Label("个人偏好与晨间简报", systemImage: "sun.horizon")
+                            Label("个人偏好与晨晚报", systemImage: "sun.horizon")
                                 .font(.subheadline)
                                 .foregroundStyle(NomiTheme.inkPrimary)
                             Spacer()
-                            let trimmedName = state.preferences.userName.trimmingCharacters(in: .whitespacesAndNewlines)
-                            Text(
-                                trimmedName.isEmpty
-                                    ? "\(state.preferences.briefingHour):00"
-                                    : "\(trimmedName) · \(state.preferences.briefingHour):00"
-                            )
-                            .font(.caption)
-                            .foregroundStyle(NomiTheme.inkSecondary)
-                            .lineLimit(1)
+                            Text("晨 \(state.preferences.morningScheduleText) · 晚 \(state.preferences.eveningScheduleText)")
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .lineLimit(1)
                         }
                     }
 
@@ -204,7 +199,7 @@ struct SettingsView: View {
 
 // MARK: - 修改 / 设置密码
 
-private struct ChangePasswordSheet: View {
+struct ChangePasswordSheet: View {
     @Bindable var state: NomiAppState
     @Environment(\.dismiss) private var dismiss
 
@@ -294,25 +289,63 @@ private struct ChangePasswordSheet: View {
     }
 }
 
-// MARK: - 二级设置：个人偏好与晨间简报
+// MARK: - 二级设置：个人偏好与晨晚报
 
 private struct PreferencesSettingsView: View {
     @Bindable var state: NomiAppState
 
     @State private var isSaving: Bool = false
     @State private var saveFeedback: String?
+    private let minuteOptions = [0, 15, 30, 45]
 
     var body: some View {
         Form {
-            Section("个人偏好与晨间简报") {
+            Section("个人信息") {
                 TextField("称呼", text: $state.preferences.userName)
-                Stepper("简报小时：\(state.preferences.briefingHour):00", value: $state.preferences.briefingHour, in: 5...12)
                 TextField("可选推送 Webhook (Bark / ntfy)", text: $state.preferences.pushWebhookURL)
                     .autocorrectionDisabled()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif
+            }
 
+            Section("早间简报（晨报）") {
+                Toggle("自动生成早间简报", isOn: $state.preferences.morningBriefingEnabled)
+                if state.preferences.morningBriefingEnabled {
+                    Stepper("小时：\(state.preferences.briefingHour) 点", value: $state.preferences.briefingHour, in: 5...12)
+                    Picker("分钟", selection: $state.preferences.briefingMinute) {
+                        ForEach(minuteOptions, id: \.self) { m in
+                            Text(String(format: "%02d 分", m)).tag(m)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+
+            Section("晚间简报（晚报）") {
+                Toggle("自动生成晚间简报", isOn: $state.preferences.eveningBriefingEnabled)
+                if state.preferences.eveningBriefingEnabled {
+                    Stepper("小时：\(state.preferences.eveningBriefingHour) 点", value: $state.preferences.eveningBriefingHour, in: 18...23)
+                    Picker("分钟", selection: $state.preferences.eveningBriefingMinute) {
+                        ForEach(minuteOptions, id: \.self) { m in
+                            Text(String(format: "%02d 分", m)).tag(m)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+
+            Section {
+                TextEditor(text: $state.preferences.briefingPreferencesPrompt)
+                    .frame(minHeight: 80)
+                    .font(.subheadline)
+            } header: {
+                Text("简报内容偏好")
+            } footer: {
+                Text("自定义晨报与晚报关注重点，例如：聚焦日程与未读邮件、融入天气穿衣与睡眠恢复建议。")
+            }
+
+            Section {
                 HStack {
                     Button(isSaving ? "正在保存..." : "保存个人偏好") {
                         Task {
@@ -339,242 +372,595 @@ private struct PreferencesSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("个人偏好与晨间简报")
+        .navigationTitle("个人偏好与晨晚报")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
     }
 }
 
-// MARK: - 二级设置：模型供应商
+// MARK: - 共享供应商预设与品牌图标组件
+
+struct NomiProviderPreset: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let providerType: String
+    let baseURL: String
+    let defaultModel: String
+    let assetName: String?
+
+    static let allPresets: [NomiProviderPreset] = [
+        NomiProviderPreset(
+            id: "openai",
+            name: "OpenAI",
+            providerType: "openai_compatible",
+            baseURL: "https://api.openai.com/v1",
+            defaultModel: "gpt-4o-mini",
+            assetName: "ProviderOpenAI"
+        ),
+        NomiProviderPreset(
+            id: "deepseek",
+            name: "DeepSeek",
+            providerType: "openai_compatible",
+            baseURL: "https://api.deepseek.com/v1",
+            defaultModel: "deepseek-chat",
+            assetName: "ProviderDeepSeek"
+        ),
+        NomiProviderPreset(
+            id: "claude",
+            name: "Claude",
+            providerType: "anthropic",
+            baseURL: "https://api.anthropic.com",
+            defaultModel: "claude-3-5-sonnet-latest",
+            assetName: "ProviderClaude"
+        ),
+        NomiProviderPreset(
+            id: "gemini",
+            name: "Gemini",
+            providerType: "gemini",
+            baseURL: "https://generativelanguage.googleapis.com/v1beta",
+            defaultModel: "gemini-2.0-flash",
+            assetName: "ProviderGemini"
+        ),
+        NomiProviderPreset(
+            id: "custom",
+            name: "自定义供应商",
+            providerType: "openai_compatible",
+            baseURL: "https://api.openai.com/v1",
+            defaultModel: "gpt-4o-mini",
+            assetName: nil
+        ),
+    ]
+}
+
+struct NomiProviderLogoBadge: View {
+    let assetName: String?
+    var fallbackSymbol: String = "slider.horizontal.3"
+    var size: CGFloat = 40
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            if let assetName {
+                RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: size, height: size)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                            .stroke(
+                                colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.06),
+                                lineWidth: 0.75
+                            )
+                    )
+
+                Image(assetName)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size * 0.60, height: size * 0.60)
+                    .foregroundStyle(Color(red: 0.09, green: 0.10, blue: 0.12))
+            } else {
+                RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color(red: 0.94, green: 0.945, blue: 0.96))
+                    .frame(width: size, height: size)
+
+                Image(systemName: fallbackSymbol)
+                    .font(.system(size: size * 0.42, weight: .semibold))
+                    .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.85) : Color(red: 0.25, green: 0.28, blue: 0.34))
+            }
+        }
+    }
+
+    static func assetName(for provider: ModelProvider) -> String? {
+        let lowerName = provider.name.lowercased()
+        let lowerURL = provider.baseURL.lowercased()
+        if provider.providerType == "anthropic" || lowerName.contains("claude") || lowerURL.contains("anthropic") {
+            return "ProviderClaude"
+        }
+        if provider.providerType == "gemini" || lowerName.contains("gemini") || lowerURL.contains("generativelanguage") {
+            return "ProviderGemini"
+        }
+        if lowerName.contains("deepseek") || lowerURL.contains("deepseek") {
+            return "ProviderDeepSeek"
+        }
+        if lowerName.contains("openai") || lowerURL.contains("api.openai.com") {
+            return "ProviderOpenAI"
+        }
+        return nil
+    }
+}
+
+// MARK: - 二级设置：模型供应商（iOS 现代卡片流）
 
 private struct ModelProvidersSettingsView: View {
     @Bindable var state: NomiAppState
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var showAddProviderSheet: Bool = false
     @State private var editingProvider: ModelProvider?
+    @State private var switchingDefaultID: String?
+    @State private var providerToDelete: ModelProvider?
+
+    private var canvasColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.075, green: 0.078, blue: 0.090)
+            : Color(red: 0.957, green: 0.957, blue: 0.965)
+    }
+
+    private var cardFill: Color {
+        colorScheme == .dark
+            ? Color(red: 0.135, green: 0.142, blue: 0.160)
+            : Color.white
+    }
+
+    private var cardBorder: Color {
+        colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.04)
+    }
+
+    private var primaryInk: Color {
+        colorScheme == .dark ? Color(white: 0.94) : Color(red: 0.10, green: 0.11, blue: 0.13)
+    }
+
+    private var secondaryInk: Color {
+        colorScheme == .dark ? Color(white: 0.58) : Color(red: 0.50, green: 0.52, blue: 0.56)
+    }
 
     var body: some View {
-        Form {
-            Section("模型供应商") {
-                if state.providers.isEmpty {
-                    Text("尚未配置模型 API Key，点击下方按钮添加。")
-                        .font(.caption)
-                        .foregroundStyle(NomiTheme.inkSecondary)
-                } else {
-                    ForEach(state.providers) { p in
-                        HStack(spacing: 10) {
-                            Button {
-                                editingProvider = p
-                            } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        Text(p.name)
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(NomiTheme.inkPrimary)
-                                        if p.isDefault {
-                                            Text("默认")
-                                                .font(.caption2)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(NomiTheme.accentSoft, in: Capsule())
-                                                .foregroundStyle(NomiTheme.accent)
-                                        }
-                                    }
-                                    Text("\(p.chatModel) · \(p.apiKeyMasked)")
-                                        .font(.caption)
-                                        .foregroundStyle(NomiTheme.inkSecondary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-
-                            Button("编辑") {
-                                editingProvider = p
-                            }
-                            .font(.caption)
-                            .tint(NomiTheme.accent)
-
-                            Button(role: .destructive) {
-                                Task { await state.deleteProvider(p) }
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.plain)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Configured Providers Card
+                VStack(alignment: .leading, spacing: 10) {
+                    if state.providers.isEmpty {
+                        VStack(spacing: 10) {
+                            Image(systemName: "cpu")
+                                .font(.title2)
+                                .foregroundStyle(secondaryInk.opacity(0.6))
+                            Text("尚未配置模型供应商")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(primaryInk)
+                            Text("点击下方「添加大模型供应商」接入 OpenAI、DeepSeek、Claude 或 Gemini。")
+                                .font(.caption)
+                                .foregroundStyle(secondaryInk)
+                                .multilineTextAlignment(.center)
                         }
-                        .padding(.vertical, 2)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 30)
+                        .padding(.horizontal, 20)
+                        .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(cardBorder, lineWidth: 0.7))
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(Array(state.providers.enumerated()), id: \.element.id) { index, provider in
+                                configuredProviderRow(provider)
+
+                                if index < state.providers.count - 1 {
+                                    Divider()
+                                        .padding(.leading, 72)
+                                }
+                            }
+                        }
+                        .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(cardBorder, lineWidth: 0.7))
+
+                        Text("点击右侧圆点可一键切换默认模型，点击行可编辑配置或长按删除。")
+                            .font(.caption)
+                            .foregroundStyle(secondaryInk)
+                            .padding(.horizontal, 6)
                     }
                 }
 
-                Button {
-                    showAddProviderSheet = true
-                } label: {
-                    Label("添加大模型供应商", systemImage: "plus.circle.fill")
-                        .foregroundStyle(NomiTheme.accent)
+                // Add Provider Section (Matches Screenshot 1 bottom card)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("自主接入模型")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(secondaryInk)
+                        .padding(.leading, 6)
+
+                    Button {
+                        showAddProviderSheet = true
+                    } label: {
+                        HStack(spacing: 14) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color(red: 0.955, green: 0.958, blue: 0.968))
+                                    .frame(width: 40, height: 40)
+                                Image(systemName: "plus")
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(primaryInk)
+                            }
+
+                            Text("添加大模型供应商")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(primaryInk)
+
+                            Spacer()
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 15)
+                        .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(cardBorder, lineWidth: 0.7))
+                    }
+                    .buttonStyle(.plain)
+
+                    Text("支持接入 OpenAI、DeepSeek、Claude、Gemini 及任意 OpenAI 兼容接口。")
+                        .font(.caption)
+                        .foregroundStyle(secondaryInk)
+                        .padding(.horizontal, 6)
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 32)
         }
-        .formStyle(.grouped)
-        .navigationTitle("模型供应商")
+        .background(canvasColor.ignoresSafeArea())
+        .navigationTitle("模型")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .sheet(isPresented: $showAddProviderSheet) {
             ProviderEditorSheet(state: state, editingProvider: nil)
+                #if os(iOS)
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(28)
+                #endif
         }
         .sheet(item: $editingProvider) { provider in
             ProviderEditorSheet(state: state, editingProvider: provider)
+                #if os(iOS)
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(28)
+                #endif
+        }
+        .confirmationDialog(
+            "确认删除「\(providerToDelete?.name ?? "")」？",
+            isPresented: Binding(
+                get: { providerToDelete != nil },
+                set: { if !$0 { providerToDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除供应商", role: .destructive) {
+                if let target = providerToDelete {
+                    providerToDelete = nil
+                    Task { await state.deleteProvider(target) }
+                }
+            }
+            Button("取消", role: .cancel) {
+                providerToDelete = nil
+            }
+        } message: {
+            Text("删除后将移除该供应商配置，已保存的对话与记忆不会受影响。")
+        }
+    }
+
+    private func configuredProviderRow(_ provider: ModelProvider) -> some View {
+        HStack(spacing: 14) {
+            Button {
+                editingProvider = provider
+            } label: {
+                HStack(spacing: 14) {
+                    NomiProviderLogoBadge(
+                        assetName: NomiProviderLogoBadge.assetName(for: provider),
+                        fallbackSymbol: "cpu",
+                        size: 40
+                    )
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 7) {
+                            Text(provider.name)
+                                .font(.system(size: 15.5, weight: .semibold))
+                                .foregroundStyle(primaryInk)
+                                .lineLimit(1)
+
+                            if provider.isDefault {
+                                Text("默认")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(secondaryInk)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.05),
+                                        in: Capsule()
+                                    )
+                            }
+                        }
+
+                        Text("\(provider.chatModel) · \(provider.apiKeyMasked)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(secondaryInk)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            // Quick default radio toggle
+            Button {
+                guard !provider.isDefault, switchingDefaultID == nil else { return }
+                Task { await setAsDefault(provider) }
+            } label: {
+                if switchingDefaultID == provider.id {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 22, height: 22)
+                } else {
+                    providerRadioCircle(isSelected: provider.isDefault)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(provider.isDefault ? "当前默认模型" : "设为默认模型")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .contextMenu {
+            Button {
+                editingProvider = provider
+            } label: {
+                Label("编辑配置", systemImage: "pencil")
+            }
+            if !provider.isDefault {
+                Button {
+                    Task { await setAsDefault(provider) }
+                } label: {
+                    Label("设为默认模型", systemImage: "checkmark.circle")
+                }
+            }
+            Divider()
+            Button(role: .destructive) {
+                providerToDelete = provider
+            } label: {
+                Label("删除供应商", systemImage: "trash")
+            }
+        }
+    }
+
+    private func providerRadioCircle(isSelected: Bool) -> some View {
+        ZStack {
+            if isSelected {
+                Circle()
+                    .fill(colorScheme == .dark ? Color.white : Color(red: 0.12, green: 0.13, blue: 0.15))
+                    .frame(width: 21, height: 21)
+                Circle()
+                    .fill(colorScheme == .dark ? Color(red: 0.12, green: 0.13, blue: 0.15) : Color.white)
+                    .frame(width: 7, height: 7)
+            } else {
+                Circle()
+                    .stroke(secondaryInk.opacity(0.42), lineWidth: 1.5)
+                    .frame(width: 21, height: 21)
+            }
+        }
+        .frame(width: 28, height: 28)
+        .contentShape(Rectangle())
+    }
+
+    private func setAsDefault(_ provider: ModelProvider) async {
+        switchingDefaultID = provider.id
+        defer { switchingDefaultID = nil }
+        let draft = ModelProviderDraft(
+            name: provider.name,
+            providerType: provider.providerType,
+            baseURL: provider.baseURL,
+            apiKey: "",
+            chatModel: provider.chatModel,
+            embeddingModel: provider.embeddingModel,
+            isDefault: true
+        )
+        await state.updateProvider(id: provider.id, draft: draft)
+    }
+}
+
+// MARK: - 添加 / 编辑模型供应商 Sheet（匹配移动端参考图 2 & 3）
+
+struct ProviderEditorSheet: View {
+    @Bindable var state: NomiAppState
+    let editingProvider: ModelProvider?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var selectedPreset: NomiProviderPreset?
+
+    private var canvasColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.082, green: 0.086, blue: 0.098)
+            : Color(red: 0.960, green: 0.960, blue: 0.968)
+    }
+
+    private var cardFill: Color {
+        colorScheme == .dark
+            ? Color(red: 0.138, green: 0.145, blue: 0.165)
+            : Color.white
+    }
+
+    private var cardBorder: Color {
+        colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.04)
+    }
+
+    private var primaryInk: Color {
+        colorScheme == .dark ? Color(white: 0.94) : Color(red: 0.10, green: 0.11, blue: 0.13)
+    }
+
+    private var secondaryInk: Color {
+        colorScheme == .dark ? Color(white: 0.58) : Color(red: 0.50, green: 0.52, blue: 0.56)
+    }
+
+    var body: some View {
+        Group {
+            if let editingProvider {
+                MobileProviderDetailForm(
+                    state: state,
+                    editingProvider: editingProvider,
+                    preset: nil,
+                    leadingIcon: "xmark",
+                    onBackOrClose: { dismiss() },
+                    onSaved: { dismiss() }
+                )
+            } else if let preset = selectedPreset {
+                MobileProviderDetailForm(
+                    state: state,
+                    editingProvider: nil,
+                    preset: preset,
+                    leadingIcon: "chevron.left",
+                    onBackOrClose: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            selectedPreset = nil
+                        }
+                    },
+                    onSaved: { dismiss() }
+                )
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            } else {
+                presetPickerView
+                    .transition(.opacity)
+            }
+        }
+        .background(canvasColor.ignoresSafeArea())
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 500)
+        #endif
+    }
+
+    // MARK: Sheet Step 1 - Provider Picker (Matches Reference Screenshot 2)
+
+    private var presetPickerView: some View {
+        VStack(spacing: 0) {
+            // Custom Sheet Header: Circular X + Centered Title
+            ZStack {
+                Text("添加大模型供应商")
+                    .font(.system(size: 16.5, weight: .semibold))
+                    .foregroundStyle(primaryInk)
+
+                HStack {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(primaryInk)
+                            .frame(width: 36, height: 36)
+                            .background(cardFill, in: Circle())
+                            .overlay(Circle().stroke(cardBorder, lineWidth: 0.8))
+                            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.2 : 0.05), radius: 5, y: 2)
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 18)
+            .padding(.bottom, 16)
+
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(Array(NomiProviderPreset.allPresets.enumerated()), id: \.element.id) { index, preset in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                selectedPreset = preset
+                            }
+                        } label: {
+                            HStack(spacing: 14) {
+                                NomiProviderLogoBadge(
+                                    assetName: preset.assetName,
+                                    fallbackSymbol: "slider.horizontal.3",
+                                    size: 38
+                                )
+
+                                Text(preset.name)
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundStyle(primaryInk)
+
+                                Spacer()
+
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(secondaryInk.opacity(0.65))
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 15)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if index < NomiProviderPreset.allPresets.count - 1 {
+                            Divider()
+                                .padding(.leading, 68)
+                        }
+                    }
+                }
+                .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(cardBorder, lineWidth: 0.7))
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
+            }
         }
     }
 }
 
-private struct ProviderEditorSheet: View {
+// MARK: - Sheet Step 2: 具体供应商配置页（匹配移动端参考图 3）
+
+private struct MobileProviderDetailForm: View {
     @Bindable var state: NomiAppState
     let editingProvider: ModelProvider?
-    @Environment(\.dismiss) private var dismiss
+    let preset: NomiProviderPreset?
+    let leadingIcon: String
+    let onBackOrClose: () -> Void
+    let onSaved: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var draft = ModelProviderDraft()
     @State private var availableModels: [String] = []
-    @State private var isLoadingModels: Bool = false
+    @State private var isLoadingModels = false
     @State private var modelsSourceNote: String?
-    @State private var useCustomModelInput: Bool = false
-    @State private var isSaving: Bool = false
+    @State private var useCustomModelInput = false
+    @State private var revealAPIKey = false
+    @State private var isSaving = false
 
-    private static let customSentinel = "__custom_model__"
+    private var cardFill: Color {
+        colorScheme == .dark
+            ? Color(red: 0.138, green: 0.145, blue: 0.165)
+            : Color.white
+    }
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                if editingProvider == nil {
-                    Section("快捷预设") {
-                        HStack(spacing: 8) {
-                            presetButton("OpenAI", type: "openai_compatible", url: "https://api.openai.com/v1", model: "gpt-4o-mini")
-                            presetButton("DeepSeek", type: "openai_compatible", url: "https://api.deepseek.com/v1", model: "deepseek-chat")
-                            presetButton("Claude", type: "anthropic", url: "https://api.anthropic.com", model: "claude-3-5-sonnet-latest")
-                            presetButton("Gemini", type: "gemini", url: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-2.0-flash")
-                        }
-                    }
-                }
+    private var cardBorder: Color {
+        colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.04)
+    }
 
-                Section("供应商信息") {
-                    TextField("名称", text: $draft.name)
-                    Picker("接口协议", selection: $draft.providerType) {
-                        Text("OpenAI 兼容").tag("openai_compatible")
-                        Text("Anthropic Claude").tag("anthropic")
-                        Text("Google Gemini").tag("gemini")
-                    }
-                    .onChange(of: draft.providerType) { _, _ in
-                        availableModels = curatedModels(for: draft.providerType, baseURL: draft.baseURL)
-                        if !availableModels.contains(draft.chatModel), let first = availableModels.first, !useCustomModelInput {
-                            draft.chatModel = first
-                        }
-                    }
+    private var primaryInk: Color {
+        colorScheme == .dark ? Color(white: 0.94) : Color(red: 0.10, green: 0.11, blue: 0.13)
+    }
 
-                    TextField("Base URL", text: $draft.baseURL)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.URL)
-                        #endif
+    private var secondaryInk: Color {
+        colorScheme == .dark ? Color(white: 0.58) : Color(red: 0.50, green: 0.52, blue: 0.56)
+    }
 
-                    SecureField(
-                        editingProvider == nil ? "API Key" : "API Key（留空则保持原 Key 不变）",
-                        text: $draft.apiKey
-                    )
-                }
-
-                Section("模型选择") {
-                    Picker("对话模型", selection: modelPickerBinding) {
-                        ForEach(displayedModels, id: \.self) { model in
-                            Text(model).tag(model)
-                        }
-                        Divider()
-                        Text("自定义输入...").tag(Self.customSentinel)
-                    }
-
-                    if useCustomModelInput {
-                        TextField("输入自定义模型 ID", text: $draft.chatModel)
-                            .autocorrectionDisabled()
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            #endif
-                    }
-
-                    HStack {
-                        Button {
-                            Task { await loadLiveModels() }
-                        } label: {
-                            HStack(spacing: 6) {
-                                if isLoadingModels {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Image(systemName: "arrow.clockwise")
-                                }
-                                Text(isLoadingModels ? "正在拉取模型列表..." : "从供应商拉取可用模型")
-                            }
-                        }
-                        .disabled(isLoadingModels)
-                        .tint(NomiTheme.accent)
-
-                        Spacer()
-
-                        if let note = modelsSourceNote {
-                            Text(note)
-                                .font(.caption2)
-                                .foregroundStyle(NomiTheme.inkSecondary)
-                        }
-                    }
-
-                    TextField("向量模型（可选，如 text-embedding-3-small）", text: $draft.embeddingModel)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-
-                    Toggle("设为默认模型", isOn: $draft.isDefault)
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle(editingProvider == nil ? "添加模型供应商" : "编辑模型供应商")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "保存中..." : "保存") {
-                        Task { await saveAndDismiss() }
-                    }
-                    .disabled(!canSave || isSaving)
-                    .tint(NomiTheme.accent)
-                }
-            }
-            .onAppear {
-                if let p = editingProvider {
-                    draft = ModelProviderDraft(
-                        name: p.name,
-                        providerType: p.providerType,
-                        baseURL: p.baseURL,
-                        apiKey: "",
-                        chatModel: p.chatModel,
-                        embeddingModel: p.embeddingModel,
-                        isDefault: p.isDefault
-                    )
-                }
-                let presets = curatedModels(for: draft.providerType, baseURL: draft.baseURL)
-                availableModels = presets
-                if !draft.chatModel.isEmpty && !presets.contains(draft.chatModel) {
-                    availableModels.insert(draft.chatModel, at: 0)
-                }
-            }
-            .task {
-                // Automatically fetch live models when editing an existing provider
-                if editingProvider != nil {
-                    await loadLiveModels()
-                }
-            }
-        }
-        .frame(minWidth: 420, minHeight: 500)
+    private var titleText: String {
+        if let editingProvider { return editingProvider.name }
+        return preset?.name ?? "添加供应商"
     }
 
     private var displayedModels: [String] {
@@ -583,22 +969,6 @@ private struct ProviderEditorSheet: View {
             list.insert(draft.chatModel, at: 0)
         }
         return list
-    }
-
-    private var modelPickerBinding: Binding<String> {
-        Binding(
-            get: {
-                useCustomModelInput ? Self.customSentinel : draft.chatModel
-            },
-            set: { newValue in
-                if newValue == Self.customSentinel {
-                    useCustomModelInput = true
-                } else {
-                    useCustomModelInput = false
-                    draft.chatModel = newValue
-                }
-            }
-        )
     }
 
     private var canSave: Bool {
@@ -610,17 +980,369 @@ private struct ProviderEditorSheet: View {
         return hasName && hasModel && !draft.apiKey.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
-    private func presetButton(_ name: String, type: String, url: String, model: String) -> some View {
-        Button(name) {
-            draft.name = name
-            draft.providerType = type
-            draft.baseURL = url
-            draft.chatModel = model
-            useCustomModelInput = false
-            availableModels = curatedModels(for: type, baseURL: url)
+    var body: some View {
+        VStack(spacing: 0) {
+            // Top Bar: Circular Back/Close + Centered Title + Circular Checkmark Submit (Matches Screenshot 3)
+            ZStack {
+                Text(titleText)
+                    .font(.system(size: 16.5, weight: .semibold))
+                    .foregroundStyle(primaryInk)
+
+                HStack {
+                    Button(action: onBackOrClose) {
+                        Image(systemName: leadingIcon)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(primaryInk)
+                            .frame(width: 36, height: 36)
+                            .background(cardFill, in: Circle())
+                            .overlay(Circle().stroke(cardBorder, lineWidth: 0.8))
+                            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.2 : 0.05), radius: 5, y: 2)
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Button {
+                        Task { await saveAndDismiss() }
+                    } label: {
+                        Group {
+                            if isSaving {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 14.5, weight: .semibold))
+                                    .foregroundStyle(
+                                        canSave
+                                            ? (colorScheme == .dark ? Color(red: 0.10, green: 0.11, blue: 0.13) : Color.white)
+                                            : secondaryInk.opacity(0.6)
+                                    )
+                            }
+                        }
+                        .frame(width: 36, height: 36)
+                        .background(
+                            canSave
+                                ? (colorScheme == .dark ? Color.white : Color(red: 0.12, green: 0.13, blue: 0.15))
+                                : (colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)),
+                            in: Circle()
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSave || isSaving)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    // Section 1: API 密钥
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("API 密钥")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(secondaryInk)
+                                .padding(.leading, 4)
+
+                            Spacer()
+
+                            Button {
+                                Task { await loadLiveModels() }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if isLoadingModels {
+                                        ProgressView().controlSize(.mini)
+                                    }
+                                    Text(isLoadingModels ? "拉取中..." : "拉取模型")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(secondaryInk)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isLoadingModels)
+                            .padding(.trailing, 4)
+                        }
+
+                        HStack(spacing: 10) {
+                            Group {
+                                if revealAPIKey {
+                                    TextField(
+                                        editingProvider == nil ? "输入 API Key" : "留空则保持原 Key 不变",
+                                        text: $draft.apiKey
+                                    )
+                                } else {
+                                    SecureField(
+                                        editingProvider == nil ? "输入 API Key" : "留空则保持原 Key 不变",
+                                        text: $draft.apiKey
+                                    )
+                                }
+                            }
+                            .textFieldStyle(.plain)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                            .font(.system(size: 15))
+                            .foregroundStyle(primaryInk)
+
+                            Button {
+                                revealAPIKey.toggle()
+                            } label: {
+                                Image(systemName: revealAPIKey ? "eye" : "eye.slash")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(secondaryInk)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 15)
+                        .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(cardBorder, lineWidth: 0.7))
+
+                        if let note = modelsSourceNote {
+                            Text(note)
+                                .font(.caption)
+                                .foregroundStyle(secondaryInk)
+                                .padding(.leading, 6)
+                        }
+                    }
+
+                    // Section 2: 选择模型
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("选择模型")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(secondaryInk)
+                            .padding(.leading, 4)
+
+                        VStack(spacing: 0) {
+                            ForEach(displayedModels, id: \.self) { model in
+                                let isSelected = !useCustomModelInput && draft.chatModel == model
+                                Button {
+                                    useCustomModelInput = false
+                                    draft.chatModel = model
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Text(model)
+                                            .font(.system(size: 15, weight: isSelected ? .medium : .regular))
+                                            .foregroundStyle(primaryInk)
+                                        Spacer()
+                                        radioIndicator(isSelected: isSelected)
+                                    }
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, 15)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Divider().padding(.leading, 18)
+                            }
+
+                            VStack(alignment: .leading, spacing: 10) {
+                                Button {
+                                    useCustomModelInput = true
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Text("自定义模型 ID")
+                                            .font(.system(size: 15, weight: useCustomModelInput ? .medium : .regular))
+                                            .foregroundStyle(primaryInk)
+                                        Spacer()
+                                        radioIndicator(isSelected: useCustomModelInput)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                if useCustomModelInput {
+                                    TextField("输入自定义模型 ID", text: $draft.chatModel)
+                                        .textFieldStyle(.plain)
+                                        .autocorrectionDisabled()
+                                        #if os(iOS)
+                                        .textInputAutocapitalization(.never)
+                                        #endif
+                                        .font(.system(size: 14.5))
+                                        .foregroundStyle(primaryInk)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 10)
+                                        .background(
+                                            colorScheme == .dark ? Color.white.opacity(0.06) : Color(red: 0.955, green: 0.960, blue: 0.968),
+                                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        )
+                                }
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 15)
+                        }
+                        .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(cardBorder, lineWidth: 0.7))
+                    }
+
+                    // Section 3: 供应商信息
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("供应商信息")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(secondaryInk)
+                            .padding(.leading, 4)
+
+                        VStack(spacing: 0) {
+                            fieldRow(label: "名称") {
+                                TextField("供应商名称", text: $draft.name)
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(primaryInk)
+                            }
+
+                            Divider().padding(.leading, 18)
+
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("接口协议")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(secondaryInk)
+
+                                Picker("", selection: $draft.providerType) {
+                                    Text("OpenAI 兼容").tag("openai_compatible")
+                                    Text("Claude").tag("anthropic")
+                                    Text("Gemini").tag("gemini")
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                                .onChange(of: draft.providerType) { _, _ in
+                                    availableModels = curatedModels(for: draft.providerType, baseURL: draft.baseURL)
+                                    if !availableModels.contains(draft.chatModel), let first = availableModels.first, !useCustomModelInput {
+                                        draft.chatModel = first
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 14)
+
+                            Divider().padding(.leading, 18)
+
+                            fieldRow(label: "Base URL") {
+                                TextField("https://api.openai.com/v1", text: $draft.baseURL)
+                                    .textFieldStyle(.plain)
+                                    .autocorrectionDisabled()
+                                    #if os(iOS)
+                                    .textInputAutocapitalization(.never)
+                                    .keyboardType(.URL)
+                                    #endif
+                                    .font(.system(size: 14, design: .monospaced))
+                                    .foregroundStyle(primaryInk)
+                            }
+                        }
+                        .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(cardBorder, lineWidth: 0.7))
+                    }
+
+                    // Section 4: 更多选项
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("更多选项")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(secondaryInk)
+                            .padding(.leading, 4)
+
+                        VStack(spacing: 0) {
+                            fieldRow(label: "向量模型") {
+                                TextField("可选，如 text-embedding-3-small", text: $draft.embeddingModel)
+                                    .textFieldStyle(.plain)
+                                    .autocorrectionDisabled()
+                                    #if os(iOS)
+                                    .textInputAutocapitalization(.never)
+                                    #endif
+                                    .font(.system(size: 14.5))
+                                    .foregroundStyle(primaryInk)
+                            }
+
+                            Divider().padding(.leading, 18)
+
+                            HStack {
+                                Text("设为默认模型")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(primaryInk)
+                                Spacer()
+                                Toggle("", isOn: $draft.isDefault)
+                                    .labelsHidden()
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 13)
+                        }
+                        .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(cardBorder, lineWidth: 0.7))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 32)
+            }
         }
-        .font(.caption)
-        .buttonStyle(.bordered)
+        .onAppear {
+            initializeDraft()
+        }
+        .task {
+            if editingProvider != nil {
+                await loadLiveModels()
+            }
+        }
+    }
+
+    private func fieldRow<Content: View>(label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 12) {
+            Text(label)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(secondaryInk)
+                .frame(width: 68, alignment: .leading)
+            content()
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+    }
+
+    private func radioIndicator(isSelected: Bool) -> some View {
+        ZStack {
+            if isSelected {
+                Circle()
+                    .fill(colorScheme == .dark ? Color.white : Color(red: 0.12, green: 0.13, blue: 0.15))
+                    .frame(width: 21, height: 21)
+                Circle()
+                    .fill(colorScheme == .dark ? Color(red: 0.12, green: 0.13, blue: 0.15) : Color.white)
+                    .frame(width: 7, height: 7)
+            } else {
+                Circle()
+                    .stroke(secondaryInk.opacity(0.42), lineWidth: 1.5)
+                    .frame(width: 21, height: 21)
+            }
+        }
+    }
+
+    private func initializeDraft() {
+        if let p = editingProvider {
+            draft = ModelProviderDraft(
+                name: p.name,
+                providerType: p.providerType,
+                baseURL: p.baseURL,
+                apiKey: "",
+                chatModel: p.chatModel,
+                embeddingModel: p.embeddingModel,
+                isDefault: p.isDefault
+            )
+        } else if let preset {
+            draft = ModelProviderDraft(
+                name: preset.id == "custom" ? "" : preset.name,
+                providerType: preset.providerType,
+                baseURL: preset.baseURL,
+                apiKey: "",
+                chatModel: preset.defaultModel,
+                embeddingModel: "",
+                isDefault: state.providers.isEmpty
+            )
+        }
+        let presets = curatedModels(for: draft.providerType, baseURL: draft.baseURL)
+        availableModels = presets
+        if !draft.chatModel.isEmpty && !presets.contains(draft.chatModel) {
+            availableModels.insert(draft.chatModel, at: 0)
+        }
     }
 
     private func curatedModels(for providerType: String, baseURL: String) -> [String] {
@@ -697,6 +1419,6 @@ private struct ProviderEditorSheet: View {
         } else {
             await state.saveProvider(draft)
         }
-        dismiss()
+        onSaved()
     }
 }

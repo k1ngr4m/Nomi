@@ -30,7 +30,7 @@ from app.routers import (
     tencent_map,
     weather,
 )
-from app.services.briefing_service import generate_today_briefing
+from app.services.briefing_service import generate_today_briefing, get_day_briefings
 from app.services.email_service import sync_email_accounts
 from app.services.settings_service import get_preferences
 
@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler()
 
 
-async def _scheduled_morning_briefing_job() -> None:
+async def _scheduled_briefings_job() -> None:
     factory = get_session_factory()
     async with factory() as db:
         res = await db.execute(select(User))
@@ -53,14 +53,32 @@ async def _scheduled_morning_briefing_job() -> None:
                 except Exception:
                     tz = timezone.utc
                 now_local = datetime.now(tz)
-                if (now_local.hour, now_local.minute) >= (
-                    prefs.briefing_hour,
-                    prefs.briefing_minute,
-                ):
+                now_hm = (now_local.hour, now_local.minute)
+                today_bundle = await get_day_briefings(db, user.id)
+
+                need_morning = (
+                    prefs.morning_briefing_enabled
+                    and today_bundle.morning is None
+                    and now_hm >= (prefs.briefing_hour, prefs.briefing_minute)
+                )
+                need_evening = (
+                    prefs.evening_briefing_enabled
+                    and today_bundle.evening is None
+                    and now_hm
+                    >= (prefs.evening_briefing_hour, prefs.evening_briefing_minute)
+                )
+                if need_morning or need_evening:
                     await sync_email_accounts(db, user_id=user.id)
-                    await generate_today_briefing(db, user_id=user.id, force=False)
+                if need_morning:
+                    await generate_today_briefing(
+                        db, user_id=user.id, period="morning", force=False
+                    )
+                if need_evening:
+                    await generate_today_briefing(
+                        db, user_id=user.id, period="evening", force=False
+                    )
             except Exception as exc:
-                logger.warning("Morning briefing job failed for user %s: %s", user.id, exc)
+                logger.warning("Scheduled briefing job failed for user %s: %s", user.id, exc)
 
 
 async def _scheduled_email_sync_job() -> None:
@@ -77,9 +95,9 @@ async def lifespan(app: FastAPI):
 
     if cfg.enable_scheduler and not scheduler.running:
         scheduler.add_job(
-            _scheduled_morning_briefing_job,
+            _scheduled_briefings_job,
             trigger=IntervalTrigger(minutes=10),
-            id="daily_morning_briefing",
+            id="daily_briefings",
             replace_existing=True,
         )
         scheduler.add_job(

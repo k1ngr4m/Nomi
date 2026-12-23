@@ -4,6 +4,9 @@ import NomiCore
 struct RootView: View {
     @Bindable var state: NomiAppState
     @Environment(\.scenePhase) private var scenePhase
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
     @State private var showMemories: Bool = false
     @State private var showSettings: Bool = false
 
@@ -24,9 +27,11 @@ struct RootView: View {
         .sheet(isPresented: $showMemories) {
             MemoryDrawerView(state: state)
         }
+        #if !os(macOS)
         .sheet(isPresented: $showSettings) {
             SettingsView(state: state)
         }
+        #endif
         .task {
             await state.bootstrap()
         }
@@ -62,14 +67,22 @@ struct RootView: View {
     private var iOSLayout: some View {
         TabView(selection: $state.selectedTab) {
             NavigationStack {
-                StreamView(state: state, showInlineBriefingCard: true)
+                StreamView(state: state, showInlineBriefingCard: false)
                     .navigationTitle("Nomi")
                     .navigationBarTitleDisplayMode(.inline)
             }
             .tabItem {
-                Label("对话", systemImage: "sparkles")
+                Label("对话", systemImage: "bubble.left.and.bubble.right")
             }
             .tag(NomiAppTab.stream)
+
+            NavigationStack {
+                TodayView(state: state)
+            }
+            .tabItem {
+                Label("Today", systemImage: "calendar")
+            }
+            .tag(NomiAppTab.today)
 
             MemoryDrawerView(state: state, isEmbedded: true)
                 .tabItem {
@@ -88,93 +101,13 @@ struct RootView: View {
     #endif
 
     #if os(macOS)
-    // MARK: - macOS Dual-Column Proactive Workspace
+    // MARK: - macOS Dual-Pane Proactive Workspace (Chat Left + Today/Memory/Nomi Right)
 
     private var macOSLayout: some View {
-        NavigationSplitView {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Nomi")
-                                .font(.system(.title3, design: .serif, weight: .semibold))
-                                .foregroundStyle(NomiTheme.inkPrimary)
-                            if let user = state.currentUser {
-                                Text(user.displayName)
-                                    .font(.caption2)
-                                    .foregroundStyle(NomiTheme.inkSecondary)
-                            }
-                        }
-                        Spacer()
-                        Circle()
-                            .fill(state.isConnected ? Color.green : Color.orange)
-                            .frame(width: 7, height: 7)
-                    }
-                    .padding(.horizontal, 4)
-
-                    BriefingCardView(state: state)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("长期记忆")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(NomiTheme.inkSecondary)
-                            Spacer()
-                            Button("管理 (\(state.memories.count))") {
-                                showMemories = true
-                            }
-                            .font(.caption)
-                            .foregroundStyle(NomiTheme.accent)
-                            .buttonStyle(.plain)
-                        }
-
-                        if state.memories.isEmpty {
-                            Text("对话中产生的习惯与项目会自动沉淀在这里。")
-                                .font(.caption)
-                                .foregroundStyle(NomiTheme.inkSecondary)
-                        } else {
-                            ForEach(state.memories.prefix(5)) { mem in
-                                Text("· \(mem.displayTitle)")
-                                    .font(.caption)
-                                    .foregroundStyle(NomiTheme.inkPrimary)
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                    .padding(14)
-                    .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: NomiTheme.cornerRadiusCard, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: NomiTheme.cornerRadiusCard, style: .continuous)
-                            .stroke(NomiTheme.hairline, lineWidth: 0.75)
-                    )
-                }
-                .padding(16)
-            }
-            .background(NomiTheme.canvas)
-            .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 360)
-        } detail: {
-            StreamView(state: state, showInlineBriefingCard: false)
-                .toolbar {
-                    ToolbarItemGroup(placement: .automatic) {
-                        Button {
-                            Task { await state.syncSystemCalendar(requestPermissionIfNeeded: true) }
-                        } label: {
-                            Label("同步日历", systemImage: "calendar")
-                        }
-                        Button {
-                            showMemories = true
-                        } label: {
-                            Label("记忆", systemImage: "brain")
-                        }
-                        Button {
-                            showSettings = true
-                        } label: {
-                            Label("设置", systemImage: "gearshape")
-                        }
-                    }
-                }
+        MacWorkspaceView(state: state) {
+            openWindow(id: MacWindowID.settings)
         }
-        .background(NomiTheme.canvas)
+        .frame(minWidth: 780, minHeight: 560)
     }
     #endif
 }

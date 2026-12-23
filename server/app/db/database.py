@@ -82,9 +82,16 @@ async def _run_sqlite_migrations(conn: AsyncConnection) -> None:
                 text(f"CREATE INDEX IF NOT EXISTS ix_{tbl}_user_id ON {tbl} (user_id)")
             )
 
-    # Rebuild briefings if missing user_id (to replace single-column UNIQUE on briefing_date)
+    # Rebuild briefings if missing user_id, period, or cards_json (to upgrade UNIQUE constraint to user_id + date + period)
     briefing_cols = await _sqlite_table_columns(conn, "briefings")
-    if briefing_cols and "user_id" not in briefing_cols:
+    if briefing_cols and (
+        "user_id" not in briefing_cols
+        or "period" not in briefing_cols
+        or "cards_json" not in briefing_cols
+    ):
+        user_id_expr = "user_id" if "user_id" in briefing_cols else "NULL"
+        period_expr = "COALESCE(NULLIF(period, ''), 'morning')" if "period" in briefing_cols else "'morning'"
+        cards_expr = "COALESCE(cards_json, '[]')" if "cards_json" in briefing_cols else "'[]'"
         await conn.execute(
             text(
                 """
@@ -92,23 +99,25 @@ async def _run_sqlite_migrations(conn: AsyncConnection) -> None:
                     id VARCHAR(36) NOT NULL PRIMARY KEY,
                     user_id VARCHAR(36),
                     briefing_date VARCHAR(10) NOT NULL,
+                    period VARCHAR(16) NOT NULL DEFAULT 'morning',
                     title VARCHAR(120) NOT NULL,
                     summary_markdown TEXT NOT NULL,
                     highlights_json TEXT NOT NULL,
+                    cards_json TEXT NOT NULL DEFAULT '[]',
                     is_read BOOLEAN NOT NULL,
                     generated_at DATETIME NOT NULL,
-                    CONSTRAINT uq_briefings_user_date UNIQUE (user_id, briefing_date)
+                    CONSTRAINT uq_briefings_user_date_period UNIQUE (user_id, briefing_date, period)
                 )
                 """
             )
         )
         await conn.execute(
             text(
-                """
+                f"""
                 INSERT INTO briefings_new (
-                    id, user_id, briefing_date, title, summary_markdown, highlights_json, is_read, generated_at
+                    id, user_id, briefing_date, period, title, summary_markdown, highlights_json, cards_json, is_read, generated_at
                 )
-                SELECT id, NULL, briefing_date, title, summary_markdown, highlights_json, is_read, generated_at
+                SELECT id, {user_id_expr}, briefing_date, {period_expr}, title, summary_markdown, highlights_json, {cards_expr}, is_read, generated_at
                 FROM briefings
                 """
             )
@@ -120,6 +129,9 @@ async def _run_sqlite_migrations(conn: AsyncConnection) -> None:
         )
         await conn.execute(
             text("CREATE INDEX IF NOT EXISTS ix_briefings_briefing_date ON briefings (briefing_date)")
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_briefings_period ON briefings (period)")
         )
 
     # Rebuild synced_events if missing user_id (to replace single-column UNIQUE on external_id)

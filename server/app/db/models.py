@@ -128,15 +128,22 @@ class MemoryItem(Base):
 class Briefing(Base):
     __tablename__ = "briefings"
     __table_args__ = (
-        UniqueConstraint("user_id", "briefing_date", name="uq_briefings_user_date"),
+        UniqueConstraint(
+            "user_id",
+            "briefing_date",
+            "period",
+            name="uq_briefings_user_date_period",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     briefing_date: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD
+    period: Mapped[str] = mapped_column(String(16), default="morning", index=True)  # morning, evening
     title: Mapped[str] = mapped_column(String(120), default="今日简报")
     summary_markdown: Mapped[str] = mapped_column(Text)
     highlights_json: Mapped[str] = mapped_column(Text, default="[]")
+    cards_json: Mapped[str] = mapped_column(Text, default="[]")
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
     generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

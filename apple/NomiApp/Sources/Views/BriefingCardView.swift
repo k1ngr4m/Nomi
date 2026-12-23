@@ -132,13 +132,20 @@ struct BriefingCardView: View {
                 }
 
                 HStack(spacing: 12) {
+                    Button("打开 Today") {
+                        state.selectedTab = .today
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(NomiTheme.accent)
+                    .buttonStyle(.plain)
+
                     if state.todayBriefing != nil {
-                        Button("阅读完整简报") {
+                        Button("完整文字") {
                             showFullBriefingSheet = true
                             Task { await state.markCurrentBriefingRead() }
                         }
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(NomiTheme.accent)
+                        .font(.caption)
+                        .foregroundStyle(NomiTheme.inkSecondary)
                         .buttonStyle(.plain)
                     }
 
@@ -191,9 +198,18 @@ struct FullBriefingSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text(briefing.briefingDate)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(NomiTheme.accent)
+                    HStack(spacing: 8) {
+                        Label(briefing.period.displayName, systemImage: briefing.period.iconName)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NomiTheme.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(NomiTheme.accentSoft, in: Capsule())
+
+                        Text("\(briefing.briefingDate) · \(briefing.generatedAt.formatted(date: .omitted, time: .shortened))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
 
                     Text(briefing.title)
                         .font(.system(.title2, design: .serif, weight: .semibold))
@@ -212,6 +228,8 @@ struct FullBriefingSheet: View {
                 }
             }
         }
-        .frame(minWidth: 380, minHeight: 420)
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 480)
+        #endif
     }
 }

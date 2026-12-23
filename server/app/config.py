@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     timezone: str = "Asia/Shanghai"
     briefing_hour: int = 8
     briefing_minute: int = 0
+    evening_briefing_hour: int = 21
+    evening_briefing_minute: int = 0
 
     default_provider_type: str = "openai_compatible"
     default_base_url: str = "https://api.openai.com/v1"

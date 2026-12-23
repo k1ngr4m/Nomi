@@ -170,9 +170,24 @@ def build_briefing_prompt(
     location_text: str = "",
     weather_text: str = "",
     health_text: str = "",
+    period: str = "morning",
+    briefing_preferences_prompt: str = "",
 ) -> str:
+    is_evening = period == "evening"
+    period_label = "晚间简报" if is_evening else "早间简报"
+    tone_guidance = (
+        "像一位敏锐、温暖的私人幕僚在睡前为你做当日复盘与明日预告：梳理今天完成与未收尾的事项、今天聊过或值得沉淀的重点、今日健康活动/能量消耗，并提前预览明天的关键日程与天气准备。"
+        if is_evening
+        else "像一位敏锐、温暖的私人幕僚在早晨为你梳理一天的节奏：聚焦今日关键日程与未完成待办、天气与出行穿衣建议、昨晚睡眠与 Apple 健康恢复状态、近期重要未读邮件，以及今天最值得先迈出的一步。"
+    )
+    pref_section = (
+        f"\n## 用户自定义简报偏好\n{briefing_preferences_prompt.strip()}\n"
+        "- 请优先满足以上内容偏好与关注重点。\n"
+        if briefing_preferences_prompt and briefing_preferences_prompt.strip()
+        else ""
+    )
     weather_section = (
-        f"\n## 今日天气与气象信息（和风天气）\n{weather_text}\n"
+        f"\n## 今日与明日天气气象信息（和风天气）\n{weather_text}\n"
         if weather_text
         else ""
     )
@@ -181,20 +196,57 @@ def build_briefing_prompt(
         if health_text
         else ""
     )
-    return f"""请为 {user_name} 生成 {date_str} 的「今日晨间简报」。
+    example_title = (
+        "晚安，今天的复盘与明日预告" if is_evening else "早安，今天的 3 个重点"
+    )
+    return f"""请为 {user_name} 生成 {date_str} 的「{period_label}」。
 
 要求：
-1. 语气温暖、简洁、有条理，像一位贴心的私人助理在早晨问候。
-2. 结合今日日程、未完成提醒、近期未读邮件、当前所在位置与今日实时/预报天气（如有天气信息，务必自然融入气温、降水/带伞、预警、空气质量或穿衣出行建议）、Apple 健康与昨晚睡眠/运动恢复状态（如有健康数据，自然融入作息、饮水或运动节奏建议）、长期记忆中的在研项目/偏好，以及最近的对话重点。
-3. 严格返回 JSON 对象（不要用 markdown 代码块外的多余解释）：
+1. {tone_guidance}
+2. 严禁编造不存在的日程、邮件、天气数值或健康指标；如果某项数据未同步或为空，不要硬凑，只生成有真实信息或有价值的卡片。
+3. 同时输出 2~4 张结构化信息卡片 `cards`，每张卡片聚焦一个主题（例如：日程与待办、天气与出行、健康与恢复、重要邮件、今日复盘/明日准备、关注项目进展）。每张卡片包含 1~3 个简明 `blocks`，使用不同语义色块让用户一眼扫清重点：
+   - `tone`: `"warning"`（异常/需留意/待处理）、`"neutral"`（客观事实/待核实）、`"action"`（今天一步/今晚建议/明日动作）、`"highlight"`（亮点/进展）、`"info"`（补充信息）
+   - `icon`: SF Symbol 名称，例如 `calendar`, `sun.max`, `cloud.rain`, `heart.fill`, `moon.stars`, `envelope.badge`, `checkmark.circle`, `exclamationmark.triangle`, `sparkles`, `figure.walk`, `clock`
+   - `accent`: `"teal" | "blue" | "amber" | "coral" | "indigo" | "green"`
+   - `primary_action_type`: `"none" | "ask_nomi" | "sync_calendar" | "open_memories" | "open_health" | "open_settings"`
+4. 严格返回 JSON 对象（不要在 JSON 外输出任何额外解释）：
 {{
-  "title": "简短有温度的标题，例如：早安，今天的 3 个重点",
+  "title": "{example_title}",
   "highlights": ["重点1（简短一句）", "重点2", "重点3"],
-  "summary_markdown": "使用简洁 Markdown 编写的完整晨间简报，包含：今日节奏概览、需要提前准备的日程/待办/重要邮件、以及一条贴心的主动建议。"
+  "summary_markdown": "使用简洁 Markdown 编写的完整{period_label}正文。",
+  "cards": [
+    {{
+      "id": "card-1",
+      "category": "日程安排",
+      "badge": "今日 3 项",
+      "icon": "calendar",
+      "accent": "teal",
+      "title": "卡片主标题（简洁有力，12~22字）",
+      "summary": "可选的一两句概览",
+      "blocks": [
+        {{
+          "tone": "warning",
+          "icon": "exclamationmark.triangle",
+          "label": "需留意",
+          "content": "具体简短说明"
+        }},
+        {{
+          "tone": "action",
+          "icon": "sparkles",
+          "label": "{'今晚一步' if is_evening else '今天一步'}",
+          "content": "具体可执行动作"
+        }}
+      ],
+      "primary_action_label": "梳理时间安排",
+      "primary_action_type": "ask_nomi",
+      "primary_action_prompt": "帮我根据今天的日程重新排一下优先顺序",
+      "ask_prompt": "围绕这张卡片展开追问 Nomi 的默认提示语"
+    }}
+  ]
 }}
-
-## 今日与近期日程/提醒
-{schedule_text or "今天暂未同步到日历日程或提醒。"}
+{pref_section}
+## 近期日程与待办提醒
+{schedule_text or "暂未同步到日历日程或提醒。"}
 
 ## 近期与未读邮件
 {emails_text or "暂无同步的邮件。"}

@@ -388,8 +388,12 @@ public actor NomiAPIClient {
 
     // MARK: - Briefings
 
-    public func fetchTodayBriefing() async throws -> Briefing? {
-        let req = try makeRequest(path: "/api/briefings/today")
+    public func fetchTodayBriefing(period: BriefingPeriod? = nil) async throws -> Briefing? {
+        var path = "/api/briefings/today"
+        if let period {
+            path += "?period=\(period.rawValue)"
+        }
+        let req = try makeRequest(path: path)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
             throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
@@ -402,8 +406,37 @@ public actor NomiAPIClient {
         return try NomiJSON.makeDecoder().decode(Briefing.self, from: data)
     }
 
-    public func generateTodayBriefing(force: Bool = true) async throws -> Briefing {
-        let req = try makeRequest(path: "/api/briefings/generate?force=\(force ? "true" : "false")", method: "POST")
+    public func fetchDayBriefings(date: String? = nil) async throws -> DayBriefings {
+        var path = "/api/briefings/day"
+        if let date, !date.isEmpty {
+            path += "?date=\(date)"
+        }
+        let req = try makeRequest(path: path)
+        return try await send(req)
+    }
+
+    public func fetchBriefingHistory(
+        limit: Int = 30,
+        period: BriefingPeriod? = nil
+    ) async throws -> [Briefing] {
+        var path = "/api/briefings?limit=\(limit)"
+        if let period {
+            path += "&period=\(period.rawValue)"
+        }
+        let req = try makeRequest(path: path)
+        return try await send(req)
+    }
+
+    public func generateTodayBriefing(
+        period: BriefingPeriod = .morning,
+        force: Bool = true,
+        targetDate: String? = nil
+    ) async throws -> Briefing {
+        var path = "/api/briefings/generate?period=\(period.rawValue)&force=\(force ? "true" : "false")"
+        if let targetDate, !targetDate.isEmpty {
+            path += "&target_date=\(targetDate)"
+        }
+        let req = try makeRequest(path: path, method: "POST")
         return try await send(req)
     }
 

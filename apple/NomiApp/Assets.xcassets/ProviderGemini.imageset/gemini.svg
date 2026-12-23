@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <defs>
+    <linearGradient id="geminiGrad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1C7DF7"/>
+      <stop offset="50%" stop-color="#6B74F7"/>
+      <stop offset="100%" stop-color="#B968E8"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#geminiGrad)" d="M12 1.2C12.7 7.1 16.9 11.3 22.8 12C16.9 12.7 12.7 16.9 12 22.8C11.3 16.9 7.1 12.7 1.2 12C7.1 11.3 11.3 7.1 12 1.2Z"/>
+</svg>

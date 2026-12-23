@@ -238,6 +238,11 @@ async def get_preferences(db: AsyncSession, user_id: str) -> UserPreferencesOut:
         timezone=cfg.timezone,
         briefing_hour=cfg.briefing_hour,
         briefing_minute=cfg.briefing_minute,
+        evening_briefing_hour=cfg.evening_briefing_hour,
+        evening_briefing_minute=cfg.evening_briefing_minute,
+        morning_briefing_enabled=True,
+        evening_briefing_enabled=True,
+        briefing_preferences_prompt="",
         push_webhook_url=cfg.push_webhook_url,
     )
     res = await db.execute(

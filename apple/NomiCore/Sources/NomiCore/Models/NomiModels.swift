@@ -341,23 +341,253 @@ public struct MemoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
     }
 }
 
-public struct Briefing: Codable, Sendable, Identifiable, Equatable {
+public enum BriefingPeriod: String, Codable, Sendable, CaseIterable, Identifiable, Hashable {
+    case morning
+    case evening
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .morning: return "早间简报"
+        case .evening: return "晚间简报"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .morning: return "晨报"
+        case .evening: return "晚报"
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .morning: return "sun.horizon.fill"
+        case .evening: return "moon.stars.fill"
+        }
+    }
+}
+
+public enum BriefingCardBlockTone: String, Codable, Sendable, Hashable {
+    case warning
+    case neutral
+    case action
+    case highlight
+    case info
+
+    public init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? "neutral"
+        self = BriefingCardBlockTone(rawValue: raw) ?? .neutral
+    }
+}
+
+public enum BriefingCardAccent: String, Codable, Sendable, Hashable {
+    case teal
+    case blue
+    case amber
+    case coral
+    case indigo
+    case green
+
+    public init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? "teal"
+        self = BriefingCardAccent(rawValue: raw) ?? .teal
+    }
+}
+
+public enum BriefingCardActionType: String, Codable, Sendable, Hashable {
+    case none
+    case askNomi = "ask_nomi"
+    case syncCalendar = "sync_calendar"
+    case openMemories = "open_memories"
+    case openHealth = "open_health"
+    case openSettings = "open_settings"
+
+    public init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? "none"
+        self = BriefingCardActionType(rawValue: raw) ?? .none
+    }
+}
+
+public struct BriefingCardBlock: Codable, Sendable, Identifiable, Equatable, Hashable {
+    public var id: String { "\(tone.rawValue)-\(label)-\(content.prefix(24))" }
+    public let tone: BriefingCardBlockTone
+    public let icon: String
+    public let label: String
+    public let content: String
+
+    enum CodingKeys: String, CodingKey {
+        case tone
+        case icon
+        case label
+        case content
+    }
+
+    public init(
+        tone: BriefingCardBlockTone = .neutral,
+        icon: String = "info.circle",
+        label: String = "",
+        content: String = ""
+    ) {
+        self.tone = tone
+        self.icon = icon
+        self.label = label
+        self.content = content
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.tone = try c.decodeIfPresent(BriefingCardBlockTone.self, forKey: .tone) ?? .neutral
+        self.icon = try c.decodeIfPresent(String.self, forKey: .icon) ?? "info.circle"
+        self.label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        self.content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+    }
+}
+
+public struct BriefingCard: Codable, Sendable, Identifiable, Equatable, Hashable {
+    public let id: String
+    public let category: String
+    public let badge: String
+    public let icon: String
+    public let accent: BriefingCardAccent
+    public let title: String
+    public let summary: String
+    public let blocks: [BriefingCardBlock]
+    public let primaryActionLabel: String
+    public let primaryActionType: BriefingCardActionType
+    public let primaryActionPrompt: String
+    public let askPrompt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case category
+        case badge
+        case icon
+        case accent
+        case title
+        case summary
+        case blocks
+        case primaryActionLabel = "primary_action_label"
+        case primaryActionType = "primary_action_type"
+        case primaryActionPrompt = "primary_action_prompt"
+        case askPrompt = "ask_prompt"
+    }
+
+    public init(
+        id: String,
+        category: String = "",
+        badge: String = "",
+        icon: String = "sparkles",
+        accent: BriefingCardAccent = .teal,
+        title: String,
+        summary: String = "",
+        blocks: [BriefingCardBlock] = [],
+        primaryActionLabel: String = "",
+        primaryActionType: BriefingCardActionType = .none,
+        primaryActionPrompt: String = "",
+        askPrompt: String = ""
+    ) {
+        self.id = id
+        self.category = category
+        self.badge = badge
+        self.icon = icon
+        self.accent = accent
+        self.title = title
+        self.summary = summary
+        self.blocks = blocks
+        self.primaryActionLabel = primaryActionLabel
+        self.primaryActionType = primaryActionType
+        self.primaryActionPrompt = primaryActionPrompt
+        self.askPrompt = askPrompt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        self.category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
+        self.badge = try c.decodeIfPresent(String.self, forKey: .badge) ?? ""
+        self.icon = try c.decodeIfPresent(String.self, forKey: .icon) ?? "sparkles"
+        self.accent = try c.decodeIfPresent(BriefingCardAccent.self, forKey: .accent) ?? .teal
+        self.title = try c.decode(String.self, forKey: .title)
+        self.summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        self.blocks = try c.decodeIfPresent([BriefingCardBlock].self, forKey: .blocks) ?? []
+        self.primaryActionLabel = try c.decodeIfPresent(String.self, forKey: .primaryActionLabel) ?? ""
+        self.primaryActionType = try c.decodeIfPresent(BriefingCardActionType.self, forKey: .primaryActionType) ?? .none
+        self.primaryActionPrompt = try c.decodeIfPresent(String.self, forKey: .primaryActionPrompt) ?? ""
+        self.askPrompt = try c.decodeIfPresent(String.self, forKey: .askPrompt) ?? ""
+    }
+}
+
+public struct Briefing: Codable, Sendable, Identifiable, Equatable, Hashable {
     public let id: String
     public let briefingDate: String
+    public let period: BriefingPeriod
     public let title: String
     public let summaryMarkdown: String
     public let highlights: [String]
+    public let cards: [BriefingCard]
     public var isRead: Bool
     public let generatedAt: Date
 
     enum CodingKeys: String, CodingKey {
         case id
         case briefingDate = "briefing_date"
+        case period
         case title
         case summaryMarkdown = "summary_markdown"
         case highlights
+        case cards
         case isRead = "is_read"
         case generatedAt = "generated_at"
+    }
+
+    public init(
+        id: String,
+        briefingDate: String,
+        period: BriefingPeriod = .morning,
+        title: String,
+        summaryMarkdown: String,
+        highlights: [String] = [],
+        cards: [BriefingCard] = [],
+        isRead: Bool = false,
+        generatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.briefingDate = briefingDate
+        self.period = period
+        self.title = title
+        self.summaryMarkdown = summaryMarkdown
+        self.highlights = highlights
+        self.cards = cards
+        self.isRead = isRead
+        self.generatedAt = generatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.briefingDate = try c.decode(String.self, forKey: .briefingDate)
+        let rawPeriod = try c.decodeIfPresent(String.self, forKey: .period) ?? "morning"
+        self.period = BriefingPeriod(rawValue: rawPeriod) ?? .morning
+        self.title = try c.decode(String.self, forKey: .title)
+        self.summaryMarkdown = try c.decode(String.self, forKey: .summaryMarkdown)
+        self.highlights = try c.decodeIfPresent([String].self, forKey: .highlights) ?? []
+        self.cards = try c.decodeIfPresent([BriefingCard].self, forKey: .cards) ?? []
+        self.isRead = try c.decodeIfPresent(Bool.self, forKey: .isRead) ?? false
+        self.generatedAt = try c.decode(Date.self, forKey: .generatedAt)
+    }
+}
+
+public struct DayBriefings: Codable, Sendable, Equatable {
+    public let date: String
+    public var morning: Briefing?
+    public var evening: Briefing?
+
+    public init(date: String = "", morning: Briefing? = nil, evening: Briefing? = nil) {
+        self.date = date
+        self.morning = morning
+        self.evening = evening
     }
 }
 
@@ -479,6 +709,11 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var timezone: String
     public var briefingHour: Int
     public var briefingMinute: Int
+    public var eveningBriefingHour: Int
+    public var eveningBriefingMinute: Int
+    public var morningBriefingEnabled: Bool
+    public var eveningBriefingEnabled: Bool
+    public var briefingPreferencesPrompt: String
     public var pushWebhookURL: String
 
     enum CodingKeys: String, CodingKey {
@@ -486,6 +721,11 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         case timezone
         case briefingHour = "briefing_hour"
         case briefingMinute = "briefing_minute"
+        case eveningBriefingHour = "evening_briefing_hour"
+        case eveningBriefingMinute = "evening_briefing_minute"
+        case morningBriefingEnabled = "morning_briefing_enabled"
+        case eveningBriefingEnabled = "evening_briefing_enabled"
+        case briefingPreferencesPrompt = "briefing_preferences_prompt"
         case pushWebhookURL = "push_webhook_url"
     }
 
@@ -494,13 +734,45 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         timezone: String = TimeZone.current.identifier,
         briefingHour: Int = 8,
         briefingMinute: Int = 0,
+        eveningBriefingHour: Int = 21,
+        eveningBriefingMinute: Int = 0,
+        morningBriefingEnabled: Bool = true,
+        eveningBriefingEnabled: Bool = true,
+        briefingPreferencesPrompt: String = "",
         pushWebhookURL: String = ""
     ) {
         self.userName = userName
         self.timezone = timezone
         self.briefingHour = briefingHour
         self.briefingMinute = briefingMinute
+        self.eveningBriefingHour = eveningBriefingHour
+        self.eveningBriefingMinute = eveningBriefingMinute
+        self.morningBriefingEnabled = morningBriefingEnabled
+        self.eveningBriefingEnabled = eveningBriefingEnabled
+        self.briefingPreferencesPrompt = briefingPreferencesPrompt
         self.pushWebhookURL = pushWebhookURL
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.userName = try c.decodeIfPresent(String.self, forKey: .userName) ?? "朋友"
+        self.timezone = try c.decodeIfPresent(String.self, forKey: .timezone) ?? TimeZone.current.identifier
+        self.briefingHour = try c.decodeIfPresent(Int.self, forKey: .briefingHour) ?? 8
+        self.briefingMinute = try c.decodeIfPresent(Int.self, forKey: .briefingMinute) ?? 0
+        self.eveningBriefingHour = try c.decodeIfPresent(Int.self, forKey: .eveningBriefingHour) ?? 21
+        self.eveningBriefingMinute = try c.decodeIfPresent(Int.self, forKey: .eveningBriefingMinute) ?? 0
+        self.morningBriefingEnabled = try c.decodeIfPresent(Bool.self, forKey: .morningBriefingEnabled) ?? true
+        self.eveningBriefingEnabled = try c.decodeIfPresent(Bool.self, forKey: .eveningBriefingEnabled) ?? true
+        self.briefingPreferencesPrompt = try c.decodeIfPresent(String.self, forKey: .briefingPreferencesPrompt) ?? ""
+        self.pushWebhookURL = try c.decodeIfPresent(String.self, forKey: .pushWebhookURL) ?? ""
+    }
+
+    public var morningScheduleText: String {
+        String(format: "%d:%02d", briefingHour, briefingMinute)
+    }
+
+    public var eveningScheduleText: String {
+        String(format: "%d:%02d", eveningBriefingHour, eveningBriefingMinute)
     }
 }
 

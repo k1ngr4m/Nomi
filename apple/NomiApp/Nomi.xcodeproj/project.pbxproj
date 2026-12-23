@@ -22,6 +22,9 @@
 		AA000118 /* Sources/Views/MemoryNoteViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000118 /* Sources/Views/MemoryNoteViews.swift */; };
 		AA000119 /* Sources/Views/HealthMemoryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000119 /* Sources/Views/HealthMemoryDetailView.swift */; };
 		AA000120 /* Sources/Views/HealthDataListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000120 /* Sources/Views/HealthDataListView.swift */; };
+		AA000121 /* Sources/Views/TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000121 /* Sources/Views/TodayView.swift */; };
+		AA000122 /* Sources/Views/MacWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000122 /* Sources/Views/MacWorkspaceView.swift */; };
+		AA000123 /* Sources/Views/MacSettingsWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000123 /* Sources/Views/MacSettingsWindowView.swift */; };
 		AA000111 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB000111 /* Assets.xcassets */; };
 		AA000201 /* NomiCore in Frameworks */ = {isa = PBXBuildFile; productRef = CC000201 /* NomiCore */; };
 /* End PBXBuildFile section */
@@ -43,6 +46,9 @@
 		BB000118 /* Sources/Views/MemoryNoteViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MemoryNoteViews.swift; sourceTree = "<group>"; };
 		BB000119 /* Sources/Views/HealthMemoryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/HealthMemoryDetailView.swift; sourceTree = "<group>"; };
 		BB000120 /* Sources/Views/HealthDataListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/HealthDataListView.swift; sourceTree = "<group>"; };
+		BB000121 /* Sources/Views/TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/TodayView.swift; sourceTree = "<group>"; };
+		BB000122 /* Sources/Views/MacWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MacWorkspaceView.swift; sourceTree = "<group>"; };
+		BB000123 /* Sources/Views/MacSettingsWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MacSettingsWindowView.swift; sourceTree = "<group>"; };
 		BB000109 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB000110 /* Nomi.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Nomi.entitlements; sourceTree = "<group>"; };
 		BB000115 /* Nomi-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Nomi-iOS.entitlements"; sourceTree = "<group>"; };
@@ -91,6 +97,9 @@
 				BB000118 /* Sources/Views/MemoryNoteViews.swift */,
 				BB000119 /* Sources/Views/HealthMemoryDetailView.swift */,
 				BB000120 /* Sources/Views/HealthDataListView.swift */,
+				BB000121 /* Sources/Views/TodayView.swift */,
+				BB000122 /* Sources/Views/MacWorkspaceView.swift */,
+				BB000123 /* Sources/Views/MacSettingsWindowView.swift */,
 			);
 			name = Sources;
 			sourceTree = "<group>";
@@ -189,6 +198,9 @@
 				AA000118 /* Sources/Views/MemoryNoteViews.swift in Sources */,
 				AA000119 /* Sources/Views/HealthMemoryDetailView.swift in Sources */,
 				AA000120 /* Sources/Views/HealthDataListView.swift in Sources */,
+				AA000121 /* Sources/Views/TodayView.swift in Sources */,
+				AA000122 /* Sources/Views/MacWorkspaceView.swift in Sources */,
+				AA000123 /* Sources/Views/MacSettingsWindowView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

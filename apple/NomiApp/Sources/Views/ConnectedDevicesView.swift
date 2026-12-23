@@ -10,7 +10,9 @@ import AppKit
 
 struct ConnectedDevicesView: View {
     @Bindable var state: NomiAppState
+    var isMacSettingsPane: Bool = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var confirmLogoutDevice: ConnectedDevice?
     @State private var confirmRemoveDevice: ConnectedDevice?
@@ -18,6 +20,13 @@ struct ConnectedDevicesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if isMacSettingsPane {
+                    Text("连接设备")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                        .padding(.bottom, 6)
+                }
+
                 HStack {
                     Text("已连接的设备")
                         .font(.subheadline.weight(.medium))
@@ -28,7 +37,7 @@ struct ConnectedDevicesView: View {
                             .controlSize(.small)
                     }
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 2)
 
                 if state.connectedDevices.isEmpty {
                     emptyDevicesCard
@@ -40,10 +49,12 @@ struct ConnectedDevicesView: View {
                     }
                 }
             }
-            .padding(16)
+            .padding(.horizontal, isMacSettingsPane ? 28 : 16)
+            .padding(.top, isMacSettingsPane ? 22 : 16)
+            .padding(.bottom, 28)
         }
-        .background(NomiTheme.canvas)
-        .navigationTitle("连接设备")
+        .background(isMacSettingsPane ? macSettingsCanvasColor : NomiTheme.canvas)
+        .navigationTitle(isMacSettingsPane ? "" : "连接设备")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -194,13 +205,35 @@ struct ConnectedDevicesView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
         .padding(.vertical, 16)
-        .background(NomiTheme.elevated, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(NomiTheme.hairline, lineWidth: 0.7)
+        .background(
+            isMacSettingsPane ? macSettingsCardColor : NomiTheme.elevated,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(
+                    isMacSettingsPane ? macSettingsCardBorder : NomiTheme.hairline,
+                    lineWidth: 0.7
+                )
+        )
+    }
+
+    private var macSettingsCanvasColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.086, green: 0.090, blue: 0.102)
+            : Color(red: 0.969, green: 0.969, blue: 0.973)
+    }
+
+    private var macSettingsCardColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.137, green: 0.145, blue: 0.165)
+            : Color.white
+    }
+
+    private var macSettingsCardBorder: Color {
+        colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.04)
     }
 
     private func toastCapsule(_ text: String) -> some View {

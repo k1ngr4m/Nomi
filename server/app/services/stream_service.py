@@ -17,7 +17,7 @@ from app.db.models import StreamMessage
 from app.llm.prompts import build_stream_system_prompt
 from app.llm.router import LLMRouter, format_llm_error, llm_router
 from app.schemas import StreamAttachmentIn, StreamMessageOut
-from app.services.briefing_service import get_today_briefing
+from app.services.briefing_service import get_today_briefings_context_text
 from app.services.calendar_service import format_schedule_for_prompt, list_upcoming_events
 from app.services.email_service import format_emails_for_prompt, list_recent_emails
 from app.services.memory_service import (
@@ -236,7 +236,7 @@ async def stream_user_turn(
     )
     upcoming_events = await list_upcoming_events(db, user_id, days_ahead=7)
     recent_emails = await list_recent_emails(db, user_id, limit=12)
-    today_briefing = await get_today_briefing(db, user_id)
+    today_briefing_text = await get_today_briefings_context_text(db, user_id)
     latest_location = await get_latest_location(db, user_id)
     apple_health_state = await get_apple_health_state(db, user_id)
 
@@ -322,7 +322,7 @@ async def stream_user_turn(
         now_local=now_local,
         memories_text=format_memories_for_prompt(relevant_memories),
         schedule_text=format_schedule_for_prompt(upcoming_events, tz_name=tz_name),
-        briefing_text=today_briefing.summary_markdown if today_briefing else "",
+        briefing_text=today_briefing_text,
         emails_text=format_emails_for_prompt(recent_emails, tz_name=tz_name),
         location_text=format_location_for_prompt(latest_location, tz_name=tz_name),
         weather_text=weather_text,

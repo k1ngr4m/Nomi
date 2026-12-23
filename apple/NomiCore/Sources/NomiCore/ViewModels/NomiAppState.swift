@@ -6,6 +6,7 @@ import UIKit
 
 public enum NomiAppTab: String, Sendable, Hashable {
     case stream
+    case today
     case memories
     case settings
 }
@@ -37,7 +38,12 @@ public final class NomiAppState {
 
     // Briefing & Schedule
     public var todayBriefing: Briefing?
-    public var isGeneratingBriefing: Bool = false
+    public var todayMorningBriefing: Briefing?
+    public var todayEveningBriefing: Briefing?
+    public var todayDateKey: String = ""
+    public var briefingHistory: [Briefing] = []
+    public var generatingBriefingPeriods: Set<BriefingPeriod> = []
+    public var isGeneratingBriefing: Bool { !generatingBriefingPeriods.isEmpty }
     public var upcomingEvents: [SyncedEventPayload] = []
     public var calendarEvents: [SyncedEventPayload] {
         upcomingEvents.filter { $0.kind == "calendar" }
@@ -162,7 +168,8 @@ public final class NomiAppState {
             errorBanner = nil
 
             async let msgsTask = api.fetchMessages(limit: 80)
-            async let briefingTask = api.fetchTodayBriefing()
+            async let dayBriefingsTask = api.fetchDayBriefings()
+            async let briefingHistoryTask = api.fetchBriefingHistory(limit: 40)
             async let memoriesTask = api.fetchMemories()
             async let memoryFoldersTask = api.fetchMemoryFolders()
             async let providersTask = api.fetchProviders()
@@ -177,7 +184,12 @@ public final class NomiAppState {
             async let healthWeeklyTask = api.fetchAppleHealthWeeklyReport()
 
             self.messages = try await msgsTask
-            self.todayBriefing = try await briefingTask
+            let dayBundle = (try? await dayBriefingsTask) ?? DayBriefings()
+            self.todayDateKey = dayBundle.date
+            self.todayMorningBriefing = dayBundle.morning
+            self.todayEveningBriefing = dayBundle.evening
+            self.briefingHistory = (try? await briefingHistoryTask) ?? []
+            self.syncTodayBriefingPointer()
             self.memories = try await memoriesTask
             self.memoryFolders = (try? await memoryFoldersTask) ?? []
             self.providers = try await providersTask
@@ -198,9 +210,13 @@ public final class NomiAppState {
             }
             startDeviceHeartbeatLoop()
 
-            await notifications.scheduleDailyBriefingReminder(
-                hour: preferences.briefingHour,
-                minute: preferences.briefingMinute
+            await notifications.scheduleDailyBriefingReminders(
+                morningEnabled: preferences.morningBriefingEnabled,
+                morningHour: preferences.briefingHour,
+                morningMinute: preferences.briefingMinute,
+                eveningEnabled: preferences.eveningBriefingEnabled,
+                eveningHour: preferences.eveningBriefingHour,
+                eveningMinute: preferences.eveningBriefingMinute
             )
             if isLocalSharingEnabled(.calendar) || isLocalSharingEnabled(.reminders) {
                 await syncSystemCalendar(requestPermissionIfNeeded: true)
@@ -343,6 +359,11 @@ public final class NomiAppState {
         isStreaming = false
         executedActionIDs = []
         todayBriefing = nil
+        todayMorningBriefing = nil
+        todayEveningBriefing = nil
+        todayDateKey = ""
+        briefingHistory = []
+        generatingBriefingPeriods = []
         upcomingEvents = []
         memories = []
         memoryFolders = []
@@ -368,6 +389,18 @@ public final class NomiAppState {
         composerText = text
         selectedTab = .stream
         navigateToStreamTrigger += 1
+    }
+
+    public func askNomiFromToday(_ prompt: String) async {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        selectedTab = .stream
+        navigateToStreamTrigger += 1
+        if isStreaming {
+            composerText = trimmed
+        } else {
+            await sendMessage(trimmed)
+        }
     }
 
     // MARK: - Continuous Stream
@@ -455,9 +488,58 @@ public final class NomiAppState {
 
     // MARK: - Briefing
 
-    public func generateBriefing() async {
-        isGeneratingBriefing = true
-        defer { isGeneratingBriefing = false }
+    private func syncTodayBriefingPointer() {
+        todayBriefing = todayEveningBriefing ?? todayMorningBriefing ?? briefingHistory.first
+    }
+
+    public func briefing(forDate dateKey: String, period: BriefingPeriod) -> Briefing? {
+        if !todayDateKey.isEmpty && dateKey == todayDateKey {
+            return period == .morning ? todayMorningBriefing : todayEveningBriefing
+        }
+        return briefingHistory.first { $0.briefingDate == dateKey && $0.period == period }
+    }
+
+    public var availableBriefingDates: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        if !todayDateKey.isEmpty {
+            seen.insert(todayDateKey)
+            result.append(todayDateKey)
+        }
+        for b in briefingHistory {
+            if !seen.contains(b.briefingDate) {
+                seen.insert(b.briefingDate)
+                result.append(b.briefingDate)
+            }
+        }
+        return result
+    }
+
+    public func refreshBriefings() async {
+        guard isConnected else { return }
+        do {
+            async let dayTask = api.fetchDayBriefings()
+            async let historyTask = api.fetchBriefingHistory(limit: 40)
+            let dayBundle = try await dayTask
+            let history = try await historyTask
+            todayDateKey = dayBundle.date
+            todayMorningBriefing = dayBundle.morning
+            todayEveningBriefing = dayBundle.evening
+            briefingHistory = history
+            syncTodayBriefingPointer()
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func generateBriefing(
+        period: BriefingPeriod = .morning,
+        targetDate: String? = nil
+    ) async {
+        guard !generatingBriefingPeriods.contains(period) else { return }
+        generatingBriefingPeriods.insert(period)
+        defer { generatingBriefingPeriods.remove(period) }
+
         refreshLocationAuthState()
         if locationAuthState == .authorized && isLocalSharingEnabled(.location) {
             await syncCurrentLocation(
@@ -470,19 +552,58 @@ public final class NomiAppState {
             await syncAppleHealth(requestPermissionIfNeeded: false, silent: true)
         }
         do {
-            let briefing = try await api.generateTodayBriefing(force: true)
-            todayBriefing = briefing
-            showToast("今日简报已更新")
+            let briefing = try await api.generateTodayBriefing(
+                period: period,
+                force: true,
+                targetDate: targetDate
+            )
+            if todayDateKey.isEmpty || briefing.briefingDate == todayDateKey {
+                if todayDateKey.isEmpty {
+                    todayDateKey = briefing.briefingDate
+                }
+                if period == .evening {
+                    todayEveningBriefing = briefing
+                } else {
+                    todayMorningBriefing = briefing
+                }
+            }
+            briefingHistory.removeAll {
+                $0.id == briefing.id
+                    || ($0.briefingDate == briefing.briefingDate && $0.period == briefing.period)
+            }
+            briefingHistory.insert(briefing, at: 0)
+            briefingHistory.sort { lhs, rhs in
+                if lhs.briefingDate != rhs.briefingDate {
+                    return lhs.briefingDate > rhs.briefingDate
+                }
+                return lhs.generatedAt > rhs.generatedAt
+            }
+            syncTodayBriefingPointer()
+            showToast("\(period.displayName)已更新")
         } catch {
             errorBanner = error.localizedDescription
         }
     }
 
-    public func markCurrentBriefingRead() async {
-        guard let briefing = todayBriefing, !briefing.isRead else { return }
+    public func markBriefingRead(_ briefing: Briefing) async {
+        guard !briefing.isRead else { return }
         if let updated = try? await api.markBriefingRead(id: briefing.id) {
-            todayBriefing = updated
+            if todayMorningBriefing?.id == updated.id {
+                todayMorningBriefing = updated
+            }
+            if todayEveningBriefing?.id == updated.id {
+                todayEveningBriefing = updated
+            }
+            if let idx = briefingHistory.firstIndex(where: { $0.id == updated.id }) {
+                briefingHistory[idx] = updated
+            }
+            syncTodayBriefingPointer()
         }
+    }
+
+    public func markCurrentBriefingRead() async {
+        guard let briefing = todayBriefing else { return }
+        await markBriefingRead(briefing)
     }
 
     // MARK: - EventKit Calendar & Reminders
@@ -873,9 +994,13 @@ public final class NomiAppState {
     public func savePreferences() async {
         do {
             preferences = try await api.updatePreferences(preferences)
-            await notifications.scheduleDailyBriefingReminder(
-                hour: preferences.briefingHour,
-                minute: preferences.briefingMinute
+            await notifications.scheduleDailyBriefingReminders(
+                morningEnabled: preferences.morningBriefingEnabled,
+                morningHour: preferences.briefingHour,
+                morningMinute: preferences.briefingMinute,
+                eveningEnabled: preferences.eveningBriefingEnabled,
+                eveningHour: preferences.eveningBriefingHour,
+                eveningMinute: preferences.eveningBriefingMinute
             )
             showToast("个人偏好已保存")
         } catch {

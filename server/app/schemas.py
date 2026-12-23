@@ -102,14 +102,57 @@ class MemoryUpdateRequest(BaseModel):
     importance: int | None = Field(default=None, ge=1, le=5)
 
 
+BriefingPeriodLiteral = Literal["morning", "evening"]
+BriefingCardBlockTone = Literal["warning", "neutral", "action", "highlight", "info"]
+BriefingCardAccent = Literal["teal", "blue", "amber", "coral", "indigo", "green"]
+BriefingCardActionType = Literal[
+    "none",
+    "ask_nomi",
+    "sync_calendar",
+    "open_memories",
+    "open_health",
+    "open_settings",
+]
+
+
+class BriefingCardBlock(BaseModel):
+    tone: BriefingCardBlockTone = "neutral"
+    icon: str = "info.circle"
+    label: str = ""
+    content: str = ""
+
+
+class BriefingCard(BaseModel):
+    id: str
+    category: str = ""
+    badge: str = ""
+    icon: str = "sparkles"
+    accent: BriefingCardAccent = "teal"
+    title: str
+    summary: str = ""
+    blocks: list[BriefingCardBlock] = Field(default_factory=list)
+    primary_action_label: str = ""
+    primary_action_type: BriefingCardActionType = "none"
+    primary_action_prompt: str = ""
+    ask_prompt: str = ""
+
+
 class BriefingOut(BaseModel):
     id: str
     briefing_date: str
+    period: BriefingPeriodLiteral = "morning"
     title: str
     summary_markdown: str
     highlights: list[str] = Field(default_factory=list)
+    cards: list[BriefingCard] = Field(default_factory=list)
     is_read: bool
     generated_at: datetime
+
+
+class DayBriefingsOut(BaseModel):
+    date: str
+    morning: BriefingOut | None = None
+    evening: BriefingOut | None = None
 
 
 class SyncedEventIn(BaseModel):
@@ -180,6 +223,11 @@ class UserPreferencesIn(BaseModel):
     timezone: str | None = None
     briefing_hour: int | None = Field(default=None, ge=0, le=23)
     briefing_minute: int | None = Field(default=None, ge=0, le=59)
+    evening_briefing_hour: int | None = Field(default=None, ge=0, le=23)
+    evening_briefing_minute: int | None = Field(default=None, ge=0, le=59)
+    morning_briefing_enabled: bool | None = None
+    evening_briefing_enabled: bool | None = None
+    briefing_preferences_prompt: str | None = Field(default=None, max_length=600)
     push_webhook_url: str | None = None
 
 
@@ -188,6 +236,11 @@ class UserPreferencesOut(BaseModel):
     timezone: str = "Asia/Shanghai"
     briefing_hour: int = 8
     briefing_minute: int = 0
+    evening_briefing_hour: int = 21
+    evening_briefing_minute: int = 0
+    morning_briefing_enabled: bool = True
+    evening_briefing_enabled: bool = True
+    briefing_preferences_prompt: str = ""
     push_webhook_url: str = ""
 
 

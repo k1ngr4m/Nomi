@@ -4,6 +4,7 @@ import NomiCore
 struct MemoryDrawerView: View {
     @Bindable var state: NomiAppState
     var isEmbedded: Bool = false
+    var embeddedTopPadding: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
 
     @State private var searchText: String = ""
@@ -116,7 +117,7 @@ struct MemoryDrawerView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .padding(.top, 8 + embeddedTopPadding)
                 .padding(.bottom, 28)
             }
             .background(NomiTheme.canvas.ignoresSafeArea())
@@ -172,7 +173,7 @@ struct MemoryDrawerView: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 680, minHeight: 620)
+        .frame(minWidth: isEmbedded ? nil : 680, minHeight: isEmbedded ? nil : 620)
         #endif
     }
 

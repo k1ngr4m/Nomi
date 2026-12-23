@@ -117,12 +117,58 @@ struct MailIntegrationSpec: Identifiable, Hashable {
 
 struct IntegrationsHubView: View {
     @Bindable var state: NomiAppState
+    var isMacSettingsPane: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
     @State private var searchText: String = ""
     @State private var selectedCategory: IntegrationCategory = .all
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                if isMacSettingsPane {
+                    HStack(alignment: .center, spacing: 12) {
+                        Text("连接应用")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Spacer()
+
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                            TextField("搜索应用与集成", text: $searchText)
+                                .textFieldStyle(.plain)
+                                .font(.subheadline)
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                                .frame(width: 170)
+                            if !searchText.isEmpty {
+                                Button {
+                                    searchText = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(NomiTheme.inkSecondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(
+                            colorScheme == .dark ? Color.white.opacity(0.07) : Color.white,
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().stroke(
+                                colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06),
+                                lineWidth: 0.75
+                            )
+                        )
+                    }
+                    .padding(.bottom, 2)
+                }
+
                 // Category pills
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
@@ -310,11 +356,19 @@ struct IntegrationsHubView: View {
                     }
                 }
             }
-            .padding(16)
+            .padding(.horizontal, isMacSettingsPane ? 28 : 16)
+            .padding(.top, isMacSettingsPane ? 22 : 16)
+            .padding(.bottom, 28)
         }
-        .background(NomiTheme.canvas)
-        .navigationTitle("应用与集成")
-        .searchable(text: $searchText, prompt: "搜索")
+        .background(
+            isMacSettingsPane
+                ? (colorScheme == .dark
+                    ? Color(red: 0.086, green: 0.090, blue: 0.102)
+                    : Color(red: 0.969, green: 0.969, blue: 0.973))
+                : NomiTheme.canvas
+        )
+        .navigationTitle(isMacSettingsPane ? "" : "应用与集成")
+        .modifier(ConditionalSearchableModifier(enabled: !isMacSettingsPane, text: $searchText))
         .task {
             await state.refreshEventKitAuthStatuses()
         }
@@ -371,10 +425,10 @@ struct IntegrationsHubView: View {
             }
         }
         .padding(14)
-        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(integrationCardFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(NomiTheme.hairline, lineWidth: 0.6)
+                .stroke(integrationCardBorder, lineWidth: 0.65)
         )
     }
 
@@ -413,10 +467,10 @@ struct IntegrationsHubView: View {
             }
         }
         .padding(14)
-        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(integrationCardFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(NomiTheme.hairline, lineWidth: 0.6)
+                .stroke(integrationCardBorder, lineWidth: 0.65)
         )
     }
 
@@ -459,10 +513,10 @@ struct IntegrationsHubView: View {
             }
         }
         .padding(14)
-        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(integrationCardFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(NomiTheme.hairline, lineWidth: 0.6)
+                .stroke(integrationCardBorder, lineWidth: 0.65)
         )
     }
 
@@ -549,11 +603,37 @@ struct IntegrationsHubView: View {
             }
         }
         .padding(14)
-        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(integrationCardFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(NomiTheme.hairline, lineWidth: 0.6)
+                .stroke(integrationCardBorder, lineWidth: 0.65)
         )
+    }
+
+    private var integrationCardFill: Color {
+        guard isMacSettingsPane else { return NomiTheme.surface }
+        return colorScheme == .dark
+            ? Color(red: 0.137, green: 0.145, blue: 0.165)
+            : Color.white
+    }
+
+    private var integrationCardBorder: Color {
+        guard isMacSettingsPane else { return NomiTheme.hairline }
+        return colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.04)
+    }
+}
+
+private struct ConditionalSearchableModifier: ViewModifier {
+    let enabled: Bool
+    @Binding var text: String
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.searchable(text: $text, prompt: "搜索")
+        } else {
+            content
+        }
     }
 }
 
