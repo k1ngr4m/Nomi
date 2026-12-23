@@ -54,6 +54,7 @@ enum MacSettingsSection: String, CaseIterable, Identifiable {
     case notifications
     case shortcuts
     case startup
+    case about
 
     var id: String { rawValue }
 
@@ -63,11 +64,12 @@ enum MacSettingsSection: String, CaseIterable, Identifiable {
         case .providers: return "模型供应商"
         case .integrations: return "连接应用"
         case .devices: return "连接设备"
-        case .preferences: return "个人偏好与晨晚报"
+        case .preferences: return "基础设置"
         case .appearance: return "外观"
         case .notifications: return "通知"
         case .shortcuts: return "快捷键"
         case .startup: return "启动与运行"
+        case .about: return "关于"
         }
     }
 
@@ -77,11 +79,12 @@ enum MacSettingsSection: String, CaseIterable, Identifiable {
         case .providers: return "cpu"
         case .integrations: return "square.grid.2x2"
         case .devices: return "laptopcomputer.and.iphone"
-        case .preferences: return "sun.horizon"
+        case .preferences: return "slider.horizontal.3"
         case .appearance: return "circle.lefthalf.filled"
         case .notifications: return "bell"
         case .shortcuts: return "keyboard"
         case .startup: return "power"
+        case .about: return "info.circle"
         }
     }
 }
@@ -96,6 +99,7 @@ private struct MacSettingsSidebarGroup: Identifiable {
         MacSettingsSidebarGroup(id: "model", title: "模型", items: [.providers]),
         MacSettingsSidebarGroup(id: "connectors", title: "连接器", items: [.integrations, .devices]),
         MacSettingsSidebarGroup(id: "general", title: "通用", items: [.preferences, .appearance, .notifications, .shortcuts, .startup]),
+        MacSettingsSidebarGroup(id: "about", title: "关于", items: [.about]),
     ]
 }
 
@@ -190,6 +194,8 @@ struct MacSettingsWindowView: View {
                     MacShortcutsSettingsPane()
                 case .startup:
                     MacStartupSettingsPane(state: state)
+                case .about:
+                    MacAboutSettingsPane(state: state)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1368,7 +1374,7 @@ private struct MacInlineProviderEditorView: View {
     }
 }
 
-// MARK: - 3. 个人偏好与晨晚报
+// MARK: - 3. 基础设置
 
 private struct MacPreferencesSettingsPane: View {
     @Bindable var state: NomiAppState
@@ -1391,7 +1397,7 @@ private struct MacPreferencesSettingsPane: View {
     }
 
     var body: some View {
-        MacSettingsPageContainer(title: "个人偏好与晨晚报") {
+        MacSettingsPageContainer(title: "基础设置") {
             VStack(alignment: .leading, spacing: 12) {
                 MacSettingsSectionHeader(title: "个人信息")
 
@@ -1512,14 +1518,14 @@ private struct MacPreferencesSettingsPane: View {
                                     saveFeedback = nil
                                     await state.savePreferences()
                                     isSaving = false
-                                    saveFeedback = state.errorBanner == nil ? "已保存个人偏好" : state.errorBanner
+                                    saveFeedback = state.errorBanner == nil ? "已保存基础设置" : state.errorBanner
                                 }
                             } label: {
                                 HStack(spacing: 6) {
                                     if isSaving {
                                         ProgressView().controlSize(.small)
                                     }
-                                    Text(isSaving ? "正在保存..." : "保存偏好设置")
+                                    Text(isSaving ? "正在保存..." : "保存基础设置")
                                         .font(.subheadline.weight(.semibold))
                                 }
                                 .foregroundStyle(.white)
@@ -2126,9 +2132,7 @@ private struct MacStartupSettingsPane: View {
     }
 
     private var appVersionText: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        return "v\(short) (\(build))"
+        NomiAppVersion.current.fullLabel
     }
 
     var body: some View {
@@ -2251,6 +2255,116 @@ private struct MacStartupSettingsPane: View {
             loginError = "更新开机启动失败：\(error.localizedDescription)"
         }
         loginStatus = SMAppService.mainApp.status
+    }
+}
+
+// MARK: - 关于 Nomi
+
+private struct MacAboutSettingsPane: View {
+    @Bindable var state: NomiAppState
+    @Environment(\.colorScheme) private var colorScheme
+    private let appVersion = NomiAppVersion.current
+
+    private var primaryInk: Color {
+        colorScheme == .dark ? Color(white: 0.94) : Color(red: 0.11, green: 0.12, blue: 0.14)
+    }
+
+    private var secondaryInk: Color {
+        colorScheme == .dark ? Color(white: 0.60) : Color(red: 0.48, green: 0.50, blue: 0.54)
+    }
+
+    var body: some View {
+        MacSettingsPageContainer(title: "关于") {
+            MacSettingsCard {
+                HStack(spacing: 16) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(NomiTheme.accentSoft)
+                            .frame(width: 56, height: 56)
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(NomiTheme.accent)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Nomi")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(primaryInk)
+                        Text("24h 主动式个人 AI 助手")
+                            .font(.subheadline)
+                            .foregroundStyle(secondaryInk)
+                    }
+
+                    Spacer()
+
+                    Text(appVersion.shortLabel)
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(NomiTheme.accent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(NomiTheme.accentSoft, in: Capsule())
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                MacSettingsSectionHeader(title: "版本信息")
+
+                MacSettingsCard {
+                    VStack(spacing: 12) {
+                        HStack {
+                            Text("客户端版本")
+                                .font(.subheadline)
+                                .foregroundStyle(secondaryInk)
+                            Spacer()
+                            Text(appVersion.shortLabel)
+                                .font(.subheadline.weight(.medium).monospacedDigit())
+                                .foregroundStyle(primaryInk)
+                        }
+
+                        Divider()
+
+                        HStack {
+                            Text("构建版本")
+                                .font(.subheadline)
+                                .foregroundStyle(secondaryInk)
+                            Spacer()
+                            Text("Build \(appVersion.buildNumber)")
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(primaryInk)
+                        }
+
+                        Divider()
+
+                        HStack {
+                            Text("服务端版本")
+                                .font(.subheadline)
+                                .foregroundStyle(secondaryInk)
+                            Spacer()
+                            Text(state.serverVersion.map { "v\($0)" } ?? (state.isConnected ? "已连接" : "未连接"))
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(primaryInk)
+                        }
+
+                        Divider()
+
+                        HStack {
+                            Text("云端服务状态")
+                                .font(.subheadline)
+                                .foregroundStyle(secondaryInk)
+                            Spacer()
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(state.isConnected ? Color.green : Color.orange)
+                                    .frame(width: 7, height: 7)
+                                Text(state.isConnected ? "已连接" : "未连接")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(primaryInk)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 #endif

@@ -167,6 +167,7 @@ struct MemoryFolderDetailView: View {
     let bucket: MemoryBucket
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.macRightPaneTopInset) private var macRightPaneTopInset
     @State private var localSearch: String = ""
     @State private var selectedAllFilter: MemoryBucket = .all
     @State private var showNewMemorySheet: Bool = false
@@ -174,6 +175,10 @@ struct MemoryFolderDetailView: View {
     @State private var showRenameFolderSheet: Bool = false
     @State private var showDeleteFolderConfirm: Bool = false
     @State private var memoryToDelete: MemoryItem?
+
+    private var isEmbeddedInMacRightPane: Bool {
+        macRightPaneTopInset > 0
+    }
 
     private var customFolder: MemoryFolder? {
         guard case .customFolder(let folderID) = bucket else { return nil }
@@ -253,7 +258,11 @@ struct MemoryFolderDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .center, spacing: 10) {
+                    if isEmbeddedInMacRightPane {
+                        MacRightPaneBackButton()
+                    }
+
                     Text(pageTitle)
                         .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(NomiTheme.inkPrimary)
@@ -263,8 +272,16 @@ struct MemoryFolderDetailView: View {
                     Text("\(items.count) 项")
                         .font(.subheadline)
                         .foregroundStyle(NomiTheme.inkSecondary)
+
+                    if isEmbeddedInMacRightPane {
+                        folderActionsMenu(isInlineCircle: true)
+                    }
                 }
-                .padding(.top, 2)
+                .padding(.top, isEmbeddedInMacRightPane ? 8 + macRightPaneTopInset : 2)
+
+                if isEmbeddedInMacRightPane {
+                    inlineSearchBar
+                }
 
                 if case .all = bucket {
                     allMemoriesFilterBar
@@ -309,33 +326,17 @@ struct MemoryFolderDetailView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .searchable(text: $localSearch, prompt: "搜索\(pageTitle)...")
+        .navigationBarBackButtonHidden(isEmbeddedInMacRightPane)
+        .navigationTitle(isEmbeddedInMacRightPane ? "" : "")
+        .conditionalSearchable(
+            enabled: !isEmbeddedInMacRightPane,
+            text: $localSearch,
+            prompt: "搜索\(pageTitle)..."
+        )
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button {
-                        showNewMemorySheet = true
-                    } label: {
-                        Label("新建记忆", systemImage: "square.and.pencil")
-                    }
-
-                    if customFolder != nil {
-                        Divider()
-                        Button {
-                            showRenameFolderSheet = true
-                        } label: {
-                            Label("重命名文件夹", systemImage: "pencil")
-                        }
-                        Button(role: .destructive) {
-                            showDeleteFolderConfirm = true
-                        } label: {
-                            Label("删除文件夹", systemImage: "trash")
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(NomiTheme.inkPrimary)
+            if !isEmbeddedInMacRightPane {
+                ToolbarItem(placement: .primaryAction) {
+                    folderActionsMenu(isInlineCircle: false)
                 }
             }
         }
@@ -397,6 +398,77 @@ struct MemoryFolderDetailView: View {
                 memoryToDelete = nil
             }
         }
+    }
+
+    private func folderActionsMenu(isInlineCircle: Bool) -> some View {
+        Menu {
+            Button {
+                showNewMemorySheet = true
+            } label: {
+                Label("新建记忆", systemImage: "square.and.pencil")
+            }
+
+            if customFolder != nil {
+                Divider()
+                Button {
+                    showRenameFolderSheet = true
+                } label: {
+                    Label("重命名文件夹", systemImage: "pencil")
+                }
+                Button(role: .destructive) {
+                    showDeleteFolderConfirm = true
+                } label: {
+                    Label("删除文件夹", systemImage: "trash")
+                }
+            }
+        } label: {
+            if isInlineCircle {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                    .frame(width: 34, height: 34)
+                    .background(NomiTheme.elevated, in: Circle())
+                    .overlay(Circle().stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7))
+                    .shadow(color: Color.black.opacity(0.05), radius: 5, y: 2)
+            } else {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+            }
+        }
+        .buttonStyle(.plain)
+        #if os(macOS)
+        .menuIndicator(.hidden)
+        #endif
+    }
+
+    private var inlineSearchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+            TextField("搜索\(pageTitle)...", text: $localSearch)
+                .textFieldStyle(.plain)
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkPrimary)
+            if !localSearch.isEmpty {
+                Button {
+                    localSearch = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(NomiTheme.inkSecondary.opacity(0.75))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7)
+        )
     }
 
     private var allMemoriesFilterBar: some View {
@@ -482,9 +554,14 @@ struct MemoryNoteDetailView: View {
     let memoryID: String
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.macRightPaneTopInset) private var macRightPaneTopInset
     @State private var showEditorSheet: Bool = false
     @State private var showMoveSheet: Bool = false
     @State private var showDeleteConfirm: Bool = false
+
+    private var isEmbeddedInMacRightPane: Bool {
+        macRightPaneTopInset > 0
+    }
 
     private var item: MemoryItem? {
         state.memories.first(where: { $0.id == memoryID })
@@ -495,6 +572,61 @@ struct MemoryNoteDetailView: View {
             if let item {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
+                        if isEmbeddedInMacRightPane {
+                            HStack(spacing: 10) {
+                                MacRightPaneBackButton()
+
+                                Spacer()
+
+                                Button {
+                                    showEditorSheet = true
+                                } label: {
+                                    Image(systemName: "pencil")
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundStyle(NomiTheme.inkPrimary)
+                                        .frame(width: 34, height: 34)
+                                        .background(NomiTheme.elevated, in: Circle())
+                                        .overlay(Circle().stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7))
+                                        .shadow(color: Color.black.opacity(0.05), radius: 5, y: 2)
+                                }
+                                .buttonStyle(.plain)
+                                .help("编辑记忆")
+
+                                Menu {
+                                    Button {
+                                        showMoveSheet = true
+                                    } label: {
+                                        Label("移动到其他文件夹", systemImage: "folder")
+                                    }
+                                    Button {
+                                        copyText(item.content)
+                                        state.toastMessage = "已复制记忆内容"
+                                    } label: {
+                                        Label("复制内容", systemImage: "doc.on.doc")
+                                    }
+                                    Divider()
+                                    Button(role: .destructive) {
+                                        showDeleteConfirm = true
+                                    } label: {
+                                        Label("删除记忆", systemImage: "trash")
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(NomiTheme.inkPrimary)
+                                        .frame(width: 34, height: 34)
+                                        .background(NomiTheme.elevated, in: Circle())
+                                        .overlay(Circle().stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7))
+                                        .shadow(color: Color.black.opacity(0.05), radius: 5, y: 2)
+                                }
+                                .buttonStyle(.plain)
+                                #if os(macOS)
+                                .menuIndicator(.hidden)
+                                #endif
+                            }
+                            .padding(.top, macRightPaneTopInset)
+                        }
+
                         VStack(alignment: .leading, spacing: 14) {
                             Text(item.displayTitle)
                                 .font(.title3.weight(.bold))
@@ -543,40 +675,43 @@ struct MemoryNoteDetailView: View {
                     .padding(16)
                 }
                 .background(NomiTheme.canvas.ignoresSafeArea())
-                .navigationTitle(item.displayTitle)
+                .navigationTitle(isEmbeddedInMacRightPane ? "" : item.displayTitle)
+                .navigationBarBackButtonHidden(isEmbeddedInMacRightPane)
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
                 .toolbar {
-                    ToolbarItemGroup(placement: .primaryAction) {
-                        Button {
-                            showEditorSheet = true
-                        } label: {
-                            Image(systemName: "pencil")
-                                .font(.system(size: 15, weight: .semibold))
-                        }
+                    if !isEmbeddedInMacRightPane {
+                        ToolbarItemGroup(placement: .primaryAction) {
+                            Button {
+                                showEditorSheet = true
+                            } label: {
+                                Image(systemName: "pencil")
+                                    .font(.system(size: 15, weight: .semibold))
+                            }
 
-                        Menu {
-                            Button {
-                                showMoveSheet = true
+                            Menu {
+                                Button {
+                                    showMoveSheet = true
+                                } label: {
+                                    Label("移动到其他文件夹", systemImage: "folder")
+                                }
+                                Button {
+                                    copyText(item.content)
+                                    state.toastMessage = "已复制记忆内容"
+                                } label: {
+                                    Label("复制内容", systemImage: "doc.on.doc")
+                                }
+                                Divider()
+                                Button(role: .destructive) {
+                                    showDeleteConfirm = true
+                                } label: {
+                                    Label("删除记忆", systemImage: "trash")
+                                }
                             } label: {
-                                Label("移动到其他文件夹", systemImage: "folder")
+                                Image(systemName: "ellipsis.circle")
+                                    .font(.system(size: 16, weight: .medium))
                             }
-                            Button {
-                                copyText(item.content)
-                                state.toastMessage = "已复制记忆内容"
-                            } label: {
-                                Label("复制内容", systemImage: "doc.on.doc")
-                            }
-                            Divider()
-                            Button(role: .destructive) {
-                                showDeleteConfirm = true
-                            } label: {
-                                Label("删除记忆", systemImage: "trash")
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                                .font(.system(size: 16, weight: .medium))
                         }
                     }
                 }

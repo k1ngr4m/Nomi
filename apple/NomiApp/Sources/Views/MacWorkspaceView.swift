@@ -579,8 +579,17 @@ private struct MacChatPaneView: View {
     }
 
     private var timelineItems: [TimelineItem] {
-        var items: [TimelineItem] = state.messages.map {
-            TimelineItem(id: "msg-\($0.id)", timestamp: $0.createdAt, kind: .message($0))
+        var items: [TimelineItem] = []
+        var lastMessageTimestamp: Date?
+        for msg in state.messages {
+            var ts = msg.createdAt
+            if let prevTs = lastMessageTimestamp, ts <= prevTs {
+                ts = prevTs.addingTimeInterval(0.001)
+            }
+            lastMessageTimestamp = ts
+            items.append(
+                TimelineItem(id: "msg-\(msg.id)", timestamp: ts, kind: .message(msg))
+            )
         }
 
         // Collect deduplicated briefings and interleave chronologically
@@ -1413,6 +1422,7 @@ private struct MacRightStageView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\.macRightPaneTopInset, 60)
 
             // Floating Top Center Segmented Pill + Top-Right Collapse Button
             ZStack {

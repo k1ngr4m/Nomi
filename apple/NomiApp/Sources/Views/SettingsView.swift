@@ -6,21 +6,9 @@ struct SettingsView: View {
     var isEmbedded: Bool = false
     @Environment(\.dismiss) private var dismiss
     @AppStorage(NomiAppearanceMode.storageKey) private var appearanceRawValue: String = NomiAppearanceMode.system.rawValue
-    @State private var showChangePasswordSheet: Bool = false
-    @State private var showLogoutConfirm: Bool = false
 
     private var appearanceMode: NomiAppearanceMode {
         NomiAppearanceMode(rawValue: appearanceRawValue) ?? .system
-    }
-
-    private var appearanceBinding: Binding<NomiAppearanceMode> {
-        Binding(
-            get: { appearanceMode },
-            set: { newMode in
-                appearanceRawValue = newMode.rawValue
-                newMode.applyToPlatformWindows()
-            }
-        )
     }
 
     var body: some View {
@@ -28,72 +16,70 @@ struct SettingsView: View {
             Form {
                 if let user = state.currentUser {
                     Section("Nomi 账号") {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                Circle()
-                                    .fill(NomiTheme.accentSoft)
-                                    .frame(width: 44, height: 44)
-                                Text(String(user.displayName.prefix(1)).uppercased())
-                                    .font(.headline)
-                                    .foregroundStyle(NomiTheme.accent)
-                            }
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(user.displayName)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(NomiTheme.inkPrimary)
-                                    if user.hasAppleLinked {
-                                        Label("Apple", systemImage: "apple.logo")
-                                            .font(.caption2)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(NomiTheme.surface, in: Capsule())
-                                            .foregroundStyle(NomiTheme.inkSecondary)
+                        NavigationLink {
+                            AccountDetailView(
+                                state: state,
+                                onLoggedOut: {
+                                    if !isEmbedded {
+                                        dismiss()
                                     }
                                 }
-                                Text(user.accountLabel)
-                                    .font(.caption)
-                                    .foregroundStyle(NomiTheme.inkSecondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            Circle()
-                                .fill(state.isConnected ? Color.green : Color.orange)
-                                .frame(width: 8, height: 8)
-                        }
-                        .padding(.vertical, 2)
-
-                        Button {
-                            showChangePasswordSheet = true
-                        } label: {
-                            Label(
-                                user.hasPassword ? "修改密码" : "设置登录密码",
-                                systemImage: "key"
                             )
-                            .font(.subheadline)
-                            .foregroundStyle(NomiTheme.inkPrimary)
-                        }
-
-                        Button(role: .destructive) {
-                            showLogoutConfirm = true
                         } label: {
-                            Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
-                                .font(.subheadline)
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    Circle()
+                                        .fill(NomiTheme.accentSoft)
+                                        .frame(width: 44, height: 44)
+                                    Text(String(user.displayName.prefix(1)).uppercased())
+                                        .font(.headline)
+                                        .foregroundStyle(NomiTheme.accent)
+                                }
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(user.displayName)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(NomiTheme.inkPrimary)
+                                        if user.hasAppleLinked {
+                                            Label("Apple", systemImage: "apple.logo")
+                                                .font(.caption2)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(NomiTheme.surface, in: Capsule())
+                                                .foregroundStyle(NomiTheme.inkSecondary)
+                                        }
+                                    }
+                                    Text(user.accountLabel)
+                                        .font(.caption)
+                                        .foregroundStyle(NomiTheme.inkSecondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Circle()
+                                    .fill(state.isConnected ? Color.green : Color.orange)
+                                    .frame(width: 8, height: 8)
+                            }
+                            .padding(.vertical, 2)
                         }
                     }
                 }
 
-                Section("外观") {
-                    Picker(selection: appearanceBinding) {
-                        ForEach(NomiAppearanceMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
+                Section("模型") {
+                    NavigationLink {
+                        ModelProvidersSettingsView(state: state)
                     } label: {
-                        Label("外观模式", systemImage: appearanceMode.iconName)
-                            .font(.subheadline)
-                            .foregroundStyle(NomiTheme.inkPrimary)
+                        HStack {
+                            Label("模型供应商", systemImage: "cpu")
+                                .font(.subheadline)
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                            Spacer()
+                            let defaultProvider = state.providers.first(where: \.isDefault) ?? state.providers.first
+                            Text(defaultProvider?.chatModel ?? "未配置")
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .lineLimit(1)
+                        }
                     }
-                    .pickerStyle(.segmented)
                 }
 
                 Section("连接器") {
@@ -132,31 +118,38 @@ struct SettingsView: View {
                     NavigationLink {
                         PreferencesSettingsView(state: state)
                     } label: {
-                        HStack {
-                            Label("个人偏好与晨晚报", systemImage: "sun.horizon")
-                                .font(.subheadline)
-                                .foregroundStyle(NomiTheme.inkPrimary)
-                            Spacer()
-                            Text("晨 \(state.preferences.morningScheduleText) · 晚 \(state.preferences.eveningScheduleText)")
-                                .font(.caption)
-                                .foregroundStyle(NomiTheme.inkSecondary)
-                                .lineLimit(1)
-                        }
+                        Label("基础设置", systemImage: "slider.horizontal.3")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkPrimary)
                     }
 
                     NavigationLink {
-                        ModelProvidersSettingsView(state: state)
+                        AppearanceSettingsView()
                     } label: {
                         HStack {
-                            Label("模型供应商", systemImage: "cpu")
+                            Label("外观", systemImage: appearanceMode.iconName)
                                 .font(.subheadline)
                                 .foregroundStyle(NomiTheme.inkPrimary)
                             Spacer()
-                            let defaultProvider = state.providers.first(where: \.isDefault) ?? state.providers.first
-                            Text(defaultProvider?.chatModel ?? "未配置")
+                            Text(appearanceMode.title)
                                 .font(.caption)
                                 .foregroundStyle(NomiTheme.inkSecondary)
-                                .lineLimit(1)
+                        }
+                    }
+                }
+
+                Section("关于") {
+                    NavigationLink {
+                        AboutNomiView(state: state)
+                    } label: {
+                        HStack {
+                            Label("关于 Nomi", systemImage: "info.circle")
+                                .font(.subheadline)
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                            Spacer()
+                            Text(NomiAppVersion.current.shortLabel)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(NomiTheme.inkSecondary)
                         }
                     }
                 }
@@ -170,30 +163,420 @@ struct SettingsView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showChangePasswordSheet) {
-                ChangePasswordSheet(state: state)
-            }
-            .confirmationDialog(
-                "确认退出当前 Nomi 账号？",
-                isPresented: $showLogoutConfirm,
-                titleVisibility: .visible
-            ) {
-                Button("退出登录", role: .destructive) {
-                    Task {
-                        await state.logout()
-                        if !isEmbedded {
-                            dismiss()
-                        }
-                    }
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("退出后需要重新登录，云端记忆与对话不会丢失。")
-            }
         }
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 560)
         #endif
+    }
+}
+
+// MARK: - 关于 Nomi
+
+struct AboutNomiView: View {
+    @Bindable var state: NomiAppState
+    private let appVersion = NomiAppVersion.current
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                VStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        NomiTheme.accent.opacity(0.22),
+                                        NomiTheme.accentSoft
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 76, height: 76)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .stroke(NomiTheme.accent.opacity(0.28), lineWidth: 1)
+                            )
+
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 30, weight: .semibold))
+                            .foregroundStyle(NomiTheme.accent)
+                    }
+
+                    VStack(spacing: 4) {
+                        Text("Nomi")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                        Text("24h 主动式个人 AI 助手")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+
+                    Text(appVersion.fullLabel)
+                        .font(.caption.weight(.medium).monospacedDigit())
+                        .foregroundStyle(NomiTheme.accent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(NomiTheme.accentSoft, in: Capsule())
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 26)
+                .padding(.horizontal, 16)
+                .background(NomiTheme.elevated, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(NomiTheme.hairline, lineWidth: 0.65)
+                )
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("版本信息")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    VStack(spacing: 0) {
+                        versionRow(title: "客户端版本", value: appVersion.shortLabel)
+                        rowDivider
+                        versionRow(title: "构建版本", value: "Build \(appVersion.buildNumber)")
+                        rowDivider
+                        versionRow(
+                            title: "服务端版本",
+                            value: state.serverVersion.map { "v\($0)" } ?? (state.isConnected ? "已连接" : "未连接")
+                        )
+                        rowDivider
+                        HStack {
+                            Text("云端状态")
+                                .font(.subheadline)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                            Spacer(minLength: 16)
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(state.isConnected ? Color.green : Color.orange)
+                                    .frame(width: 7, height: 7)
+                                Text(state.isConnected ? "已连接" : "未连接")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 13)
+                    }
+                    .background(NomiTheme.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(NomiTheme.hairline, lineWidth: 0.65)
+                    )
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 32)
+        }
+        .background(NomiTheme.canvas)
+        .navigationTitle("关于")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private func versionRow(title: String, value: String) -> some View {
+        HStack {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+            Spacer(minLength: 16)
+            Text(value)
+                .font(.subheadline.weight(.medium).monospacedDigit())
+                .foregroundStyle(NomiTheme.inkPrimary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+    }
+
+    private var rowDivider: some View {
+        Divider()
+            .overlay(NomiTheme.hairline.opacity(0.7))
+            .padding(.leading, 16)
+    }
+}
+
+// MARK: - 账号详情页
+
+struct AccountDetailView: View {
+    @Bindable var state: NomiAppState
+    var onLoggedOut: () -> Void = {}
+
+    @State private var showChangePasswordSheet: Bool = false
+    @State private var showLogoutConfirm: Bool = false
+
+    private static let joinedDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy 年 M 月 d 日"
+        return formatter
+    }()
+
+    var body: some View {
+        ScrollView {
+            if let user = state.currentUser {
+                VStack(spacing: 20) {
+                    profileHeroCard(user: user)
+                    accountInfoSection(user: user)
+                    securitySection(user: user)
+                    signOutSection
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 32)
+            }
+        }
+        .background(NomiTheme.canvas)
+        .navigationTitle("Nomi 账号")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .sheet(isPresented: $showChangePasswordSheet) {
+            ChangePasswordSheet(state: state)
+        }
+        .confirmationDialog(
+            "确认退出当前 Nomi 账号？",
+            isPresented: $showLogoutConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("退出登录", role: .destructive) {
+                Task {
+                    await state.logout()
+                    onLoggedOut()
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("退出后需要重新登录，云端记忆与对话不会丢失。")
+        }
+    }
+
+    private func profileHeroCard(user: NomiUser) -> some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                NomiTheme.accent.opacity(0.24),
+                                NomiTheme.accentSoft
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 78, height: 78)
+                    .overlay(
+                        Circle()
+                            .stroke(NomiTheme.accent.opacity(0.28), lineWidth: 1)
+                    )
+
+                Text(String(user.displayName.prefix(1)).uppercased())
+                    .font(.system(size: 32, weight: .semibold, design: .rounded))
+                    .foregroundStyle(NomiTheme.accent)
+            }
+
+            VStack(spacing: 4) {
+                Text(user.displayName)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                Text(user.accountLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(state.isConnected ? Color.green : Color.orange)
+                        .frame(width: 7, height: 7)
+                    Text(state.isConnected ? "云端已连接" : "未连接")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(NomiTheme.surface, in: Capsule())
+
+                if user.hasAppleLinked {
+                    Label("Apple ID", systemImage: "apple.logo")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(NomiTheme.surface, in: Capsule())
+                }
+
+                if user.isAdmin {
+                    Text("管理员")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(NomiTheme.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(NomiTheme.accentSoft, in: Capsule())
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+        .padding(.horizontal, 16)
+        .background(NomiTheme.elevated, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(NomiTheme.hairline, lineWidth: 0.65)
+        )
+    }
+
+    private func accountInfoSection(user: NomiUser) -> some View {
+        let authMethods: String = {
+            var methods: [String] = []
+            if user.hasAppleLinked { methods.append("Apple ID") }
+            if user.hasPassword { methods.append("密码") }
+            return methods.isEmpty ? "已登录" : methods.joined(separator: " · ")
+        }()
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("账号信息")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .padding(.leading, 6)
+
+            VStack(spacing: 0) {
+                infoRow(title: "昵称", value: user.displayName)
+
+                if let email = user.email, !email.isEmpty {
+                    rowDivider
+                    infoRow(title: "邮箱", value: email)
+                }
+
+                if let username = user.username, !username.isEmpty {
+                    rowDivider
+                    infoRow(title: "用户名", value: "@\(username)")
+                }
+
+                rowDivider
+                infoRow(title: "登录方式", value: authMethods)
+
+                rowDivider
+                infoRow(title: "加入时间", value: Self.joinedDateFormatter.string(from: user.createdAt))
+            }
+            .background(NomiTheme.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(NomiTheme.hairline, lineWidth: 0.65)
+            )
+        }
+    }
+
+    private func infoRow(title: String, value: String) -> some View {
+        HStack {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+            Spacer(minLength: 16)
+            Text(value)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+    }
+
+    private var rowDivider: some View {
+        Divider()
+            .overlay(NomiTheme.hairline.opacity(0.7))
+            .padding(.leading, 16)
+    }
+
+    private func securitySection(user: NomiUser) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("登录与安全")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .padding(.leading, 6)
+
+            Button {
+                showChangePasswordSheet = true
+            } label: {
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(NomiTheme.accentSoft)
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "key.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(NomiTheme.accent)
+                    }
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(user.hasPassword ? "修改密码" : "设置登录密码")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                        Text(
+                            user.hasPassword
+                                ? "定期更新密码以保护云端记忆与对话安全"
+                                : "设置密码后可使用邮箱在其他设备登录"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    }
+
+                    Spacer()
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkSecondary.opacity(0.65))
+                }
+                .padding(14)
+                .background(NomiTheme.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(NomiTheme.hairline, lineWidth: 0.65)
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var signOutSection: some View {
+        VStack(spacing: 8) {
+            Button(role: .destructive) {
+                showLogoutConfirm = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                        .font(.subheadline.weight(.semibold))
+                    Text("退出登录")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(Color.red)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color.red.opacity(0.22), lineWidth: 0.75)
+                )
+            }
+            .buttonStyle(.plain)
+
+            Text("退出后需要重新登录，云端记忆与对话不会丢失。")
+                .font(.caption)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+        }
+        .padding(.top, 6)
     }
 }
 
@@ -289,7 +672,7 @@ struct ChangePasswordSheet: View {
     }
 }
 
-// MARK: - 二级设置：个人偏好与晨晚报
+// MARK: - 二级设置：基础设置
 
 private struct PreferencesSettingsView: View {
     @Bindable var state: NomiAppState
@@ -347,13 +730,13 @@ private struct PreferencesSettingsView: View {
 
             Section {
                 HStack {
-                    Button(isSaving ? "正在保存..." : "保存个人偏好") {
+                    Button(isSaving ? "正在保存..." : "保存基础设置") {
                         Task {
                             isSaving = true
                             saveFeedback = nil
                             await state.savePreferences()
                             isSaving = false
-                            saveFeedback = state.errorBanner == nil ? "已保存个人偏好" : state.errorBanner
+                            saveFeedback = state.errorBanner == nil ? "已保存基础设置" : state.errorBanner
                         }
                     }
                     .disabled(isSaving)
@@ -372,10 +755,185 @@ private struct PreferencesSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("个人偏好与晨晚报")
+        .navigationTitle("基础设置")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+    }
+}
+
+// MARK: - 二级设置：外观
+
+private struct AppearanceSettingsView: View {
+    @AppStorage(NomiAppearanceMode.storageKey) private var appearanceRawValue: String = NomiAppearanceMode.system.rawValue
+
+    private var currentMode: NomiAppearanceMode {
+        NomiAppearanceMode(rawValue: appearanceRawValue) ?? .system
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("外观模式")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    HStack(spacing: 12) {
+                        ForEach(NomiAppearanceMode.allCases) { mode in
+                            let isSelected = currentMode == mode
+                            Button {
+                                appearanceRawValue = mode.rawValue
+                                mode.applyToPlatformWindows()
+                            } label: {
+                                VStack(spacing: 10) {
+                                    appearancePreviewCard(mode)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                .stroke(
+                                                    isSelected ? NomiTheme.accent : NomiTheme.hairline,
+                                                    lineWidth: isSelected ? 2 : 0.75
+                                                )
+                                        )
+
+                                    HStack(spacing: 4) {
+                                        if isSelected {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .font(.caption)
+                                                .foregroundStyle(NomiTheme.accent)
+                                        }
+                                        Text(mode.title)
+                                            .font(.caption.weight(isSelected ? .semibold : .medium))
+                                            .foregroundStyle(isSelected ? NomiTheme.inkPrimary : NomiTheme.inkSecondary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(14)
+                    .background(NomiTheme.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(NomiTheme.hairline, lineWidth: 0.65)
+                    )
+                }
+
+                VStack(spacing: 0) {
+                    ForEach(Array(NomiAppearanceMode.allCases.enumerated()), id: \.element.id) { index, mode in
+                        let isSelected = currentMode == mode
+                        if index > 0 {
+                            Divider()
+                                .overlay(NomiTheme.hairline.opacity(0.7))
+                                .padding(.leading, 52)
+                        }
+                        Button {
+                            appearanceRawValue = mode.rawValue
+                            mode.applyToPlatformWindows()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: mode.iconName)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(isSelected ? NomiTheme.accent : NomiTheme.inkSecondary)
+                                    .frame(width: 24)
+
+                                Text(mode.title)
+                                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                                Spacer()
+
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(NomiTheme.accent)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 14)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .background(NomiTheme.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(NomiTheme.hairline, lineWidth: 0.65)
+                )
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 28)
+        }
+        .background(NomiTheme.canvas)
+        .navigationTitle("外观")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private func appearancePreviewCard(_ mode: NomiAppearanceMode) -> some View {
+        ZStack {
+            switch mode {
+            case .light:
+                Color(red: 0.980, green: 0.973, blue: 0.961)
+                VStack(alignment: .leading, spacing: 6) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color(red: 0.929, green: 0.906, blue: 0.878))
+                        .frame(width: 36, height: 8)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.white)
+                        .frame(height: 16)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color(red: 0.953, green: 0.937, blue: 0.918))
+                        .frame(width: 48, height: 10)
+                }
+                .padding(10)
+            case .dark:
+                Color(red: 0.086, green: 0.082, blue: 0.078)
+                VStack(alignment: .leading, spacing: 6) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color(red: 0.247, green: 0.173, blue: 0.141))
+                        .frame(width: 36, height: 8)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color(red: 0.165, green: 0.157, blue: 0.145))
+                        .frame(height: 16)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color(red: 0.129, green: 0.122, blue: 0.114))
+                        .frame(width: 48, height: 10)
+                }
+                .padding(10)
+            case .system:
+                HStack(spacing: 0) {
+                    Color(red: 0.980, green: 0.973, blue: 0.961)
+                    Color(red: 0.086, green: 0.082, blue: 0.078)
+                }
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(Color(red: 0.929, green: 0.906, blue: 0.878))
+                            .frame(height: 8)
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(Color.white)
+                            .frame(height: 16)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(Color(red: 0.247, green: 0.173, blue: 0.141))
+                            .frame(height: 8)
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(Color(red: 0.165, green: 0.157, blue: 0.145))
+                            .frame(height: 16)
+                    }
+                }
+                .padding(10)
+            }
+        }
+        .frame(height: 76)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 

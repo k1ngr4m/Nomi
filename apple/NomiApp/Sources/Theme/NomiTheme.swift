@@ -100,3 +100,58 @@ enum NomiTheme {
         #endif
     }
 }
+
+// MARK: - macOS Right-Pane Embedded Navigation Helpers
+
+private struct MacRightPaneTopInsetKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    /// Non-zero when a view is hosted inside the macOS dual-pane right stage beneath the floating tab pill.
+    var macRightPaneTopInset: CGFloat {
+        get { self[MacRightPaneTopInsetKey.self] }
+        set { self[MacRightPaneTopInsetKey.self] = newValue }
+    }
+}
+
+struct MacRightPaneBackButton: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Button {
+            dismiss()
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .frame(width: 34, height: 34)
+                .background(NomiTheme.elevated, in: Circle())
+                .overlay(Circle().stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7))
+                .shadow(color: Color.black.opacity(0.05), radius: 5, y: 2)
+        }
+        .buttonStyle(.plain)
+        .help("返回")
+    }
+}
+
+private struct ConditionalSearchableViewModifier: ViewModifier {
+    let enabled: Bool
+    @Binding var text: String
+    let prompt: String
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.searchable(text: $text, prompt: prompt)
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func conditionalSearchable(enabled: Bool, text: Binding<String>, prompt: String) -> some View {
+        modifier(ConditionalSearchableViewModifier(enabled: enabled, text: text, prompt: prompt))
+    }
+}

@@ -677,4 +677,68 @@ struct NomiCoreTests {
         #expect(report.isAIGenerated == true)
         #expect(report.highlights.count == 1)
     }
+
+    @Test("NomiAppVersion parses Info.plist keys and formats display labels")
+    func testAppVersionFormatting() {
+        let parsed = NomiAppVersion.from(infoDictionary: [
+            "CFBundleShortVersionString": "0.2.0",
+            "CFBundleVersion": "2",
+        ])
+        #expect(parsed.marketingVersion == "0.2.0")
+        #expect(parsed.buildNumber == "2")
+        #expect(parsed.shortLabel == "v0.2.0")
+        #expect(parsed.fullLabel == "v0.2.0 (2)")
+
+        let fallback = NomiAppVersion.from(infoDictionary: nil)
+        #expect(fallback.marketingVersion == "0.0.0")
+        #expect(fallback.buildNumber == "1")
+    }
+
+    @Test("NomiJSON decodes McDonaldsConfig, McDonaldsConnectResult, and McDonaldsTestResult")
+    func testMcDonaldsDecoding() throws {
+        let connectJSON = """
+        {
+          "ok": true,
+          "message": "连接成功",
+          "config": {
+            "is_connected": true,
+            "is_enabled": true,
+            "has_token": true,
+            "server_name": "麦当劳中国 MCP",
+            "tool_count": 3,
+            "tool_names": ["query-my-coupons", "query-meals", "calculate-price"],
+            "connected_at": "2026-12-23T08:00:00Z",
+            "last_verified_at": "2026-12-23T08:05:00Z",
+            "last_error": "",
+            "auth_url": "https://open.mcd.cn/mcp",
+            "doc_url": "https://open.mcd.cn/mcp/doc"
+          }
+        }
+        """
+        let connectRes = try NomiJSON.makeDecoder().decode(
+            McDonaldsConnectResult.self,
+            from: #require(connectJSON.data(using: .utf8))
+        )
+        #expect(connectRes.ok == true)
+        #expect(connectRes.config.isConnected == true)
+        #expect(connectRes.config.isEnabled == true)
+        #expect(connectRes.config.toolCount == 3)
+        #expect(connectRes.config.authURL == "https://open.mcd.cn/mcp")
+
+        let testJSON = """
+        {
+          "ok": true,
+          "message": "连接正常",
+          "server_name": "麦当劳中国 MCP",
+          "tool_count": 3,
+          "tool_names": ["query-my-coupons", "query-meals", "calculate-price"]
+        }
+        """
+        let testRes = try NomiJSON.makeDecoder().decode(
+            McDonaldsTestResult.self,
+            from: #require(testJSON.data(using: .utf8))
+        )
+        #expect(testRes.ok == true)
+        #expect(testRes.toolCount == 3)
+    }
 }

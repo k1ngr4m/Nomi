@@ -1443,8 +1443,13 @@ enum HealthDataBuilder {
 
 struct HealthDataListView: View {
     @Bindable var state: NomiAppState
+    @Environment(\.macRightPaneTopInset) private var macRightPaneTopInset
     @State private var selectedCategory: HealthDataCategory = .sleep
     @State private var showManageSheet: Bool = false
+
+    private var isEmbeddedInMacRightPane: Bool {
+        macRightPaneTopInset > 0
+    }
 
     private var allItems: [HealthDataRowItem] {
         HealthDataBuilder.buildAllItems(from: state.appleHealth)
@@ -1476,6 +1481,33 @@ struct HealthDataListView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if isEmbeddedInMacRightPane {
+                    HStack(spacing: 10) {
+                        MacRightPaneBackButton()
+
+                        Text("健康数据")
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Spacer()
+
+                        NavigationLink {
+                            HealthDataSourcesView(state: state)
+                        } label: {
+                            HealthSyncCloudLabel(
+                                isSyncing: state.isSyncingHealth,
+                                isHealthy: state.appleHealth.isEnabled && state.appleHealth.hasData
+                            )
+                            .frame(width: 34, height: 34)
+                            .background(NomiTheme.elevated, in: Circle())
+                            .overlay(Circle().stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7))
+                            .shadow(color: Color.black.opacity(0.05), radius: 5, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .help("查看已连接的数据源")
+                    }
+                }
+
                 // Category filter pills: 睡眠 / 活动 / 生命体征 / 身体 (+ 营养 when data exists)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
@@ -1549,25 +1581,28 @@ struct HealthDataListView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .padding(.top, 8 + macRightPaneTopInset)
             .padding(.bottom, 28)
         }
         .background(NomiTheme.canvas.ignoresSafeArea())
-        .navigationTitle("健康数据")
+        .navigationTitle(isEmbeddedInMacRightPane ? "" : "健康数据")
+        .navigationBarBackButtonHidden(isEmbeddedInMacRightPane)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                NavigationLink {
-                    HealthDataSourcesView(state: state)
-                } label: {
-                    HealthSyncCloudLabel(
-                        isSyncing: state.isSyncingHealth,
-                        isHealthy: state.appleHealth.isEnabled && state.appleHealth.hasData
-                    )
+            if !isEmbeddedInMacRightPane {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink {
+                        HealthDataSourcesView(state: state)
+                    } label: {
+                        HealthSyncCloudLabel(
+                            isSyncing: state.isSyncingHealth,
+                            isHealthy: state.appleHealth.isEnabled && state.appleHealth.hasData
+                        )
+                    }
+                    .help("查看已连接的数据源")
                 }
-                .help("查看已连接的数据源")
             }
         }
         .task {

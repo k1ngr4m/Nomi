@@ -91,6 +91,11 @@ struct StreamView: View {
                     .frame(maxWidth: 760)
                     .frame(maxWidth: .infinity)
                 }
+                .scrollDismissesKeyboard(.interactively)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    dismissKeyboard()
+                }
                 .onChange(of: state.messages.count) { _, _ in
                     withAnimation(.easeOut(duration: 0.2)) {
                         proxy.scrollTo("stream-bottom-anchor", anchor: .bottom)
@@ -141,6 +146,13 @@ struct StreamView: View {
         ) { result in
             handleFileImport(result)
         }
+    }
+
+    private func dismissKeyboard() {
+        isComposerFocused = false
+        #if canImport(UIKit)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
     }
 
     private var emptyWelcomeView: some View {

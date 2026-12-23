@@ -27,9 +27,11 @@ from app.services.memory_service import (
 )
 from app.services.settings_service import get_preferences, resolve_provider_spec
 from app.services.location_service import format_location_for_prompt, get_latest_location
+from app.services.mcdonalds_service import fetch_mcdonalds_context_for_chat
 from app.services.tencent_docs_service import fetch_tencent_docs_context_for_chat
 from app.services.tencent_map_service import fetch_tencent_map_context_for_chat
 from app.services.weather_service import fetch_weather_context_for_chat
+from app.services.wecom_service import fetch_wecom_context_for_chat
 from app.services.apple_health_service import (
     format_apple_health_for_prompt,
     get_apple_health_state,
@@ -259,6 +261,8 @@ async def stream_user_turn(
     last_turn_used_weather = False
     last_turn_used_tencent_docs = False
     last_turn_used_tencent_map = False
+    last_turn_used_wecom = False
+    last_turn_used_mcdonalds = False
     for row in reversed(history_rows):
         if row.role == "assistant":
             try:
@@ -270,6 +274,10 @@ async def stream_user_turn(
                         last_turn_used_tencent_docs = True
                     if prev_meta.get("tencent_map_used"):
                         last_turn_used_tencent_map = True
+                    if prev_meta.get("wecom_used"):
+                        last_turn_used_wecom = True
+                    if prev_meta.get("mcdonalds_used"):
+                        last_turn_used_mcdonalds = True
             except Exception:
                 pass
             break
@@ -310,6 +318,29 @@ async def stream_user_turn(
         router=router,
     )
 
+    wecom_text, wecom_used = await fetch_wecom_context_for_chat(
+        db=db,
+        user_id=user_id,
+        user_text=trimmed_content,
+        now_local=now_local,
+        recent_messages=recent_pairs,
+        last_turn_used_wecom=last_turn_used_wecom,
+        provider=provider,
+        router=router,
+    )
+
+    mcdonalds_text, mcdonalds_used = await fetch_mcdonalds_context_for_chat(
+        db=db,
+        user_id=user_id,
+        user_text=trimmed_content,
+        now_local=now_local,
+        latest_location=latest_location,
+        recent_messages=recent_pairs,
+        last_turn_used_mcdonalds=last_turn_used_mcdonalds,
+        provider=provider,
+        router=router,
+    )
+
     health_detailed = is_health_detailed_query(trimmed_content) or any(
         is_health_detailed_query(content) for _, content in recent_pairs[-2:]
     )
@@ -329,6 +360,8 @@ async def stream_user_turn(
         health_text=health_text,
         tencent_docs_text=tencent_docs_text,
         tencent_map_text=tencent_map_text,
+        wecom_text=wecom_text,
+        mcdonalds_text=mcdonalds_text,
     )
 
     llm_messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
@@ -364,6 +397,10 @@ async def stream_user_turn(
         metadata["tencent_docs_used"] = tencent_docs_used
     if tencent_map_used:
         metadata["tencent_map_used"] = tencent_map_used
+    if wecom_used:
+        metadata["wecom_used"] = wecom_used
+    if mcdonalds_used:
+        metadata["mcdonalds_used"] = mcdonalds_used
 
     assistant_msg = StreamMessage(
         user_id=user_id,

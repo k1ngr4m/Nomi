@@ -773,6 +773,63 @@ public actor NomiAPIClient {
         return try await send(req)
     }
 
+    // MARK: - WeCom (企业微信)
+
+    public func fetchWeComConfig() async throws -> WeComConfig {
+        let req = try makeRequest(path: "/api/wecom/config")
+        return try await send(req)
+    }
+
+    public func startWeComQr(plat: Int = 1) async throws -> WeComQrStartResult {
+        let req = try makeRequest(path: "/api/wecom/qr/start?plat=\(plat)", method: "POST")
+        return try await send(req)
+    }
+
+    public func pollWeComQr(scode: String) async throws -> WeComQrPollResult {
+        let encoded = scode.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? scode
+        let req = try makeRequest(path: "/api/wecom/qr/poll?scode=\(encoded)")
+        return try await send(req)
+    }
+
+    public func connectWeComManual(botId: String, secret: String) async throws -> WeComConnectResult {
+        struct Body: Encodable {
+            let bot_id: String
+            let secret: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(bot_id: botId, secret: secret))
+        let req = try makeRequest(path: "/api/wecom/connect", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func updateWeComEnabled(_ isEnabled: Bool) async throws -> WeComConfig {
+        struct Body: Encodable {
+            let is_enabled: Bool
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(is_enabled: isEnabled))
+        let req = try makeRequest(path: "/api/wecom/config", method: "PUT", body: data)
+        return try await send(req)
+    }
+
+    public func testWeComConnection() async throws -> WeComTestResult {
+        let req = try makeRequest(path: "/api/wecom/test", method: "POST")
+        return try await send(req)
+    }
+
+    public func deleteWeComConfig() async throws {
+        let req = try makeRequest(path: "/api/wecom/config", method: "DELETE")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 {
+            throw NomiAPIError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+    }
+
     // MARK: - Tencent Docs (MCP)
 
     public func fetchTencentDocsConfig() async throws -> TencentDocsConfig {
@@ -809,6 +866,55 @@ public actor NomiAPIClient {
 
     public func deleteTencentDocsConfig() async throws {
         let req = try makeRequest(path: "/api/tencent-docs/config", method: "DELETE")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 {
+            throw NomiAPIError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+    }
+
+    // MARK: - McDonald's China (MCP)
+
+    public func fetchMcDonaldsConfig() async throws -> McDonaldsConfig {
+        let req = try makeRequest(path: "/api/mcdonalds/config")
+        return try await send(req)
+    }
+
+    public func connectMcDonalds(token: String) async throws -> McDonaldsConnectResult {
+        struct Body: Encodable {
+            let token: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(token: token))
+        let req = try makeRequest(path: "/api/mcdonalds/connect", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func updateMcDonaldsEnabled(_ isEnabled: Bool) async throws -> McDonaldsConfig {
+        struct Body: Encodable {
+            let is_enabled: Bool
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(is_enabled: isEnabled))
+        let req = try makeRequest(path: "/api/mcdonalds/config", method: "PUT", body: data)
+        return try await send(req)
+    }
+
+    public func testMcDonaldsConnection(token: String = "") async throws -> McDonaldsTestResult {
+        struct Body: Encodable {
+            let token: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(token: token))
+        let req = try makeRequest(path: "/api/mcdonalds/test", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func deleteMcDonaldsConfig() async throws {
+        let req = try makeRequest(path: "/api/mcdonalds/config", method: "DELETE")
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
             throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")

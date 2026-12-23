@@ -520,6 +520,96 @@ class TencentMapTestResponse(BaseModel):
     tool_names: list[str] = Field(default_factory=list)
 
 
+class McDonaldsConfigOut(BaseModel):
+    is_connected: bool = False
+    is_enabled: bool = False
+    has_token: bool = False
+    server_name: str = ""
+    tool_count: int = 0
+    tool_names: list[str] = Field(default_factory=list)
+    connected_at: datetime | None = None
+    last_verified_at: datetime | None = None
+    last_error: str = ""
+    auth_url: str = "https://open.mcd.cn/mcp"
+    doc_url: str = "https://open.mcd.cn/mcp/doc"
+
+
+class McDonaldsConnectRequest(BaseModel):
+    token: str = Field(..., min_length=1, max_length=4000)
+
+
+class McDonaldsConnectResponse(BaseModel):
+    ok: bool
+    message: str
+    config: McDonaldsConfigOut
+
+
+class McDonaldsConfigUpdateIn(BaseModel):
+    is_enabled: bool | None = None
+
+
+class McDonaldsTestRequest(BaseModel):
+    token: str = Field(default="", max_length=4000)
+
+
+class McDonaldsTestResponse(BaseModel):
+    ok: bool
+    message: str
+    server_name: str = ""
+    tool_count: int = 0
+    tool_names: list[str] = Field(default_factory=list)
+
+
+class WeComConfigOut(BaseModel):
+    is_connected: bool = False
+    is_enabled: bool = False
+    has_credentials: bool = False
+    bot_id_masked: str = ""
+    bind_source: Literal["none", "qrcode", "manual"] = "none"
+    service_count: int = 0
+    service_names: list[str] = Field(default_factory=list)
+    connected_at: datetime | None = None
+    last_verified_at: datetime | None = None
+    last_error: str = ""
+
+
+class WeComQrStartResponse(BaseModel):
+    ok: bool
+    scode: str = ""
+    auth_url: str = ""
+    page_url: str = ""
+    expires_in_seconds: int = 300
+    message: str = ""
+
+
+class WeComQrPollResponse(BaseModel):
+    status: Literal["pending", "success", "expired", "error"]
+    message: str = ""
+    config: WeComConfigOut | None = None
+
+
+class WeComManualConnectRequest(BaseModel):
+    bot_id: str = Field(..., min_length=1, max_length=256)
+    secret: str = Field(..., min_length=1, max_length=512)
+
+
+class WeComConnectResponse(BaseModel):
+    ok: bool
+    message: str
+    config: WeComConfigOut
+
+
+class WeComConfigUpdateIn(BaseModel):
+    is_enabled: bool | None = None
+
+
+class WeComTestResponse(BaseModel):
+    ok: bool
+    message: str
+    service_count: int = 0
+    service_names: list[str] = Field(default_factory=list)
+
+
 class AppleHealthProfile(BaseModel):
     biological_sex: str = ""
     age: int | None = None

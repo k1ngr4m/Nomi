@@ -1189,6 +1189,140 @@ public struct QWeatherTestResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct WeComConfig: Codable, Sendable, Equatable {
+    public var isConnected: Bool
+    public var isEnabled: Bool
+    public var hasCredentials: Bool
+    public var botIdMasked: String
+    public var bindSource: String
+    public var serviceCount: Int
+    public var serviceNames: [String]
+    public var connectedAt: Date?
+    public var lastVerifiedAt: Date?
+    public var lastError: String
+
+    enum CodingKeys: String, CodingKey {
+        case isConnected = "is_connected"
+        case isEnabled = "is_enabled"
+        case hasCredentials = "has_credentials"
+        case botIdMasked = "bot_id_masked"
+        case bindSource = "bind_source"
+        case serviceCount = "service_count"
+        case serviceNames = "service_names"
+        case connectedAt = "connected_at"
+        case lastVerifiedAt = "last_verified_at"
+        case lastError = "last_error"
+    }
+
+    public init(
+        isConnected: Bool = false,
+        isEnabled: Bool = false,
+        hasCredentials: Bool = false,
+        botIdMasked: String = "",
+        bindSource: String = "none",
+        serviceCount: Int = 0,
+        serviceNames: [String] = [],
+        connectedAt: Date? = nil,
+        lastVerifiedAt: Date? = nil,
+        lastError: String = ""
+    ) {
+        self.isConnected = isConnected
+        self.isEnabled = isEnabled
+        self.hasCredentials = hasCredentials
+        self.botIdMasked = botIdMasked
+        self.bindSource = bindSource
+        self.serviceCount = serviceCount
+        self.serviceNames = serviceNames
+        self.connectedAt = connectedAt
+        self.lastVerifiedAt = lastVerifiedAt
+        self.lastError = lastError
+    }
+}
+
+public struct WeComQrStartResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let scode: String
+    public let authURL: String
+    public let pageURL: String
+    public let expiresInSeconds: Int
+    public let message: String
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case scode
+        case authURL = "auth_url"
+        case pageURL = "page_url"
+        case expiresInSeconds = "expires_in_seconds"
+        case message
+    }
+
+    public init(
+        ok: Bool,
+        scode: String = "",
+        authURL: String = "",
+        pageURL: String = "",
+        expiresInSeconds: Int = 300,
+        message: String = ""
+    ) {
+        self.ok = ok
+        self.scode = scode
+        self.authURL = authURL
+        self.pageURL = pageURL
+        self.expiresInSeconds = expiresInSeconds
+        self.message = message
+    }
+}
+
+public struct WeComQrPollResult: Codable, Sendable, Equatable {
+    public let status: String
+    public let message: String
+    public let config: WeComConfig?
+
+    public init(status: String, message: String = "", config: WeComConfig? = nil) {
+        self.status = status
+        self.message = message
+        self.config = config
+    }
+}
+
+public struct WeComConnectResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let config: WeComConfig
+
+    public init(ok: Bool, message: String, config: WeComConfig = WeComConfig()) {
+        self.ok = ok
+        self.message = message
+        self.config = config
+    }
+}
+
+public struct WeComTestResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let serviceCount: Int
+    public let serviceNames: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case message
+        case serviceCount = "service_count"
+        case serviceNames = "service_names"
+    }
+
+    public init(
+        ok: Bool,
+        message: String,
+        serviceCount: Int = 0,
+        serviceNames: [String] = []
+    ) {
+        self.ok = ok
+        self.message = message
+        self.serviceCount = serviceCount
+        self.serviceNames = serviceNames
+    }
+}
+
 public struct TencentDocsConfig: Codable, Sendable, Equatable {
     public var isConnected: Bool
     public var isEnabled: Bool
@@ -1252,6 +1386,102 @@ public struct TencentDocsConnectResult: Codable, Sendable, Equatable {
 }
 
 public struct TencentDocsTestResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let serverName: String
+    public let toolCount: Int
+    public let toolNames: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case message
+        case serverName = "server_name"
+        case toolCount = "tool_count"
+        case toolNames = "tool_names"
+    }
+
+    public init(
+        ok: Bool,
+        message: String,
+        serverName: String = "",
+        toolCount: Int = 0,
+        toolNames: [String] = []
+    ) {
+        self.ok = ok
+        self.message = message
+        self.serverName = serverName
+        self.toolCount = toolCount
+        self.toolNames = toolNames
+    }
+}
+
+public struct McDonaldsConfig: Codable, Sendable, Equatable {
+    public var isConnected: Bool
+    public var isEnabled: Bool
+    public var hasToken: Bool
+    public var serverName: String
+    public var toolCount: Int
+    public var toolNames: [String]
+    public var connectedAt: Date?
+    public var lastVerifiedAt: Date?
+    public var lastError: String
+    public var authURL: String
+    public var docURL: String
+
+    enum CodingKeys: String, CodingKey {
+        case isConnected = "is_connected"
+        case isEnabled = "is_enabled"
+        case hasToken = "has_token"
+        case serverName = "server_name"
+        case toolCount = "tool_count"
+        case toolNames = "tool_names"
+        case connectedAt = "connected_at"
+        case lastVerifiedAt = "last_verified_at"
+        case lastError = "last_error"
+        case authURL = "auth_url"
+        case docURL = "doc_url"
+    }
+
+    public init(
+        isConnected: Bool = false,
+        isEnabled: Bool = false,
+        hasToken: Bool = false,
+        serverName: String = "",
+        toolCount: Int = 0,
+        toolNames: [String] = [],
+        connectedAt: Date? = nil,
+        lastVerifiedAt: Date? = nil,
+        lastError: String = "",
+        authURL: String = "https://open.mcd.cn/mcp",
+        docURL: String = "https://open.mcd.cn/mcp/doc"
+    ) {
+        self.isConnected = isConnected
+        self.isEnabled = isEnabled
+        self.hasToken = hasToken
+        self.serverName = serverName
+        self.toolCount = toolCount
+        self.toolNames = toolNames
+        self.connectedAt = connectedAt
+        self.lastVerifiedAt = lastVerifiedAt
+        self.lastError = lastError
+        self.authURL = authURL
+        self.docURL = docURL
+    }
+}
+
+public struct McDonaldsConnectResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let config: McDonaldsConfig
+
+    public init(ok: Bool, message: String, config: McDonaldsConfig = McDonaldsConfig()) {
+        self.ok = ok
+        self.message = message
+        self.config = config
+    }
+}
+
+public struct McDonaldsTestResult: Codable, Sendable, Equatable {
     public let ok: Bool
     public let message: String
     public let serverName: String

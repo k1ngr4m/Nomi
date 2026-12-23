@@ -13,9 +13,14 @@ struct ConnectedDevicesView: View {
     var isMacSettingsPane: Bool = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.macRightPaneTopInset) private var macRightPaneTopInset
 
     @State private var confirmLogoutDevice: ConnectedDevice?
     @State private var confirmRemoveDevice: ConnectedDevice?
+
+    private var isEmbeddedInMacRightPane: Bool {
+        macRightPaneTopInset > 0 && !isMacSettingsPane
+    }
 
     var body: some View {
         ScrollView {
@@ -25,6 +30,15 @@ struct ConnectedDevicesView: View {
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(NomiTheme.inkPrimary)
                         .padding(.bottom, 6)
+                } else if isEmbeddedInMacRightPane {
+                    HStack(spacing: 10) {
+                        MacRightPaneBackButton()
+                        Text("连接设备")
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                        Spacer()
+                    }
+                    .padding(.bottom, 4)
                 }
 
                 HStack {
@@ -50,11 +64,12 @@ struct ConnectedDevicesView: View {
                 }
             }
             .padding(.horizontal, isMacSettingsPane ? 28 : 16)
-            .padding(.top, isMacSettingsPane ? 22 : 16)
+            .padding(.top, isMacSettingsPane ? 22 : (isEmbeddedInMacRightPane ? 8 + macRightPaneTopInset : 16))
             .padding(.bottom, 28)
         }
         .background(isMacSettingsPane ? macSettingsCanvasColor : NomiTheme.canvas)
-        .navigationTitle(isMacSettingsPane ? "" : "连接设备")
+        .navigationTitle((isMacSettingsPane || isEmbeddedInMacRightPane) ? "" : "连接设备")
+        .navigationBarBackButtonHidden(isEmbeddedInMacRightPane)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

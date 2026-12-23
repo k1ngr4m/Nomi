@@ -1,12 +1,16 @@
 import pytest
 from httpx import AsyncClient
 
+from app.version import __version__
+
 
 @pytest.mark.asyncio
 async def test_health_and_auth_enforcement(client: AsyncClient) -> None:
     res = await client.get("/api/health")
     assert res.status_code == 200
-    assert res.json()["status"] == "ok"
+    payload = res.json()
+    assert payload["status"] == "ok"
+    assert payload["version"] == __version__
 
     # Unauthenticated request to protected route must fail
     unauth = await client.get("/api/memories", headers={"Authorization": ""})

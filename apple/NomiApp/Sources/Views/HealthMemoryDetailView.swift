@@ -31,8 +31,13 @@ enum HealthMetricFormatter {
 
 struct HealthMemoryDetailView: View {
     @Bindable var state: NomiAppState
+    @Environment(\.macRightPaneTopInset) private var macRightPaneTopInset
     @State private var showNewHealthMemory: Bool = false
     @State private var showHealthManageSheet: Bool = false
+
+    private var isEmbeddedInMacRightPane: Bool {
+        macRightPaneTopInset > 0
+    }
 
     private var health: AppleHealthState { state.appleHealth }
 
@@ -65,6 +70,47 @@ struct HealthMemoryDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                if isEmbeddedInMacRightPane {
+                    HStack(spacing: 10) {
+                        MacRightPaneBackButton()
+
+                        Text("健康")
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Spacer()
+
+                        NavigationLink {
+                            HealthDataSourcesView(state: state)
+                        } label: {
+                            HealthSyncCloudLabel(
+                                isSyncing: state.isSyncingHealth,
+                                isHealthy: health.isEnabled && health.hasData
+                            )
+                            .frame(width: 34, height: 34)
+                            .background(NomiTheme.elevated, in: Circle())
+                            .overlay(Circle().stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7))
+                            .shadow(color: Color.black.opacity(0.05), radius: 5, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .help("查看已连接的数据源")
+
+                        Button {
+                            showNewHealthMemory = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                                .frame(width: 34, height: 34)
+                                .background(NomiTheme.elevated, in: Circle())
+                                .overlay(Circle().stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7))
+                                .shadow(color: Color.black.opacity(0.05), radius: 5, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .help("新建健康记录")
+                    }
+                }
+
                 // Section 1: 今天 (2x2 Metric Cards with 7-day charts)
                 VStack(alignment: .leading, spacing: 12) {
                     Text("今天")
@@ -215,34 +261,37 @@ struct HealthMemoryDetailView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .padding(.top, 8 + macRightPaneTopInset)
             .padding(.bottom, 28)
         }
         .background(NomiTheme.canvas.ignoresSafeArea())
-        .navigationTitle("健康")
+        .navigationTitle(isEmbeddedInMacRightPane ? "" : "健康")
+        .navigationBarBackButtonHidden(isEmbeddedInMacRightPane)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                NavigationLink {
-                    HealthDataSourcesView(state: state)
-                } label: {
-                    HealthSyncCloudLabel(
-                        isSyncing: state.isSyncingHealth,
-                        isHealthy: health.isEnabled && health.hasData
-                    )
-                }
-                .help("查看已连接的数据源")
+            if !isEmbeddedInMacRightPane {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    NavigationLink {
+                        HealthDataSourcesView(state: state)
+                    } label: {
+                        HealthSyncCloudLabel(
+                            isSyncing: state.isSyncingHealth,
+                            isHealthy: health.isEnabled && health.hasData
+                        )
+                    }
+                    .help("查看已连接的数据源")
 
-                Button {
-                    showNewHealthMemory = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(NomiTheme.inkPrimary)
+                    Button {
+                        showNewHealthMemory = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                    }
+                    .help("新建健康记录")
                 }
-                .help("新建健康记录")
             }
         }
         .task {
@@ -575,6 +624,11 @@ struct HealthMemoryDetailView: View {
 
 struct HealthWeeklyReportDetailView: View {
     @Bindable var state: NomiAppState
+    @Environment(\.macRightPaneTopInset) private var macRightPaneTopInset
+
+    private var isEmbeddedInMacRightPane: Bool {
+        macRightPaneTopInset > 0
+    }
 
     private var report: AppleHealthWeeklyReport? {
         state.appleHealthWeeklyReport
@@ -582,8 +636,42 @@ struct HealthWeeklyReportDetailView: View {
 
     var body: some View {
         ScrollView {
-            if let report {
-                VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 16) {
+                if isEmbeddedInMacRightPane {
+                    HStack(spacing: 10) {
+                        MacRightPaneBackButton()
+
+                        Text("健康周报")
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Spacer()
+
+                        Button {
+                            Task { await state.generateAppleHealthWeeklyReport(force: true) }
+                        } label: {
+                            HStack(spacing: 5) {
+                                if state.isGeneratingHealthWeeklyReport {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: "sparkles")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                Text(report?.isAIGenerated == true ? "重新生成" : "AI 深度生成")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(NomiTheme.accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(NomiTheme.accentSoft, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(state.isGeneratingHealthWeeklyReport || !state.appleHealth.hasData)
+                    }
+                    .padding(.top, macRightPaneTopInset)
+                }
+
+                if let report {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 8) {
                             Text(report.isAIGenerated ? "AI 深度健康周报" : "自动统计周报")
@@ -634,36 +722,41 @@ struct HealthWeeklyReportDetailView: View {
                         RoundedRectangle(cornerRadius: 24, style: .continuous)
                             .stroke(NomiTheme.hairline.opacity(0.8), lineWidth: 0.8)
                     )
+                } else {
+                    ContentUnavailableView(
+                        "暂无健康周报",
+                        systemImage: "newspaper",
+                        description: Text("同步至少 1 天的 Apple 健康数据后即可查看周报。")
+                    )
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 36)
                 }
-                .padding(16)
-            } else {
-                ContentUnavailableView(
-                    "暂无健康周报",
-                    systemImage: "newspaper",
-                    description: Text("同步至少 1 天的 Apple 健康数据后即可查看周报。")
-                )
             }
+            .padding(16)
         }
         .background(NomiTheme.canvas.ignoresSafeArea())
-        .navigationTitle("健康周报")
+        .navigationTitle(isEmbeddedInMacRightPane ? "" : "健康周报")
+        .navigationBarBackButtonHidden(isEmbeddedInMacRightPane)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    Task { await state.generateAppleHealthWeeklyReport(force: true) }
-                } label: {
-                    if state.isGeneratingHealthWeeklyReport {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label(
-                            report?.isAIGenerated == true ? "重新生成" : "AI 深度生成",
-                            systemImage: "sparkles"
-                        )
+            if !isEmbeddedInMacRightPane {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        Task { await state.generateAppleHealthWeeklyReport(force: true) }
+                    } label: {
+                        if state.isGeneratingHealthWeeklyReport {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label(
+                                report?.isAIGenerated == true ? "重新生成" : "AI 深度生成",
+                                systemImage: "sparkles"
+                            )
+                        }
                     }
+                    .disabled(state.isGeneratingHealthWeeklyReport || !state.appleHealth.hasData)
                 }
-                .disabled(state.isGeneratingHealthWeeklyReport || !state.appleHealth.hasData)
             }
         }
     }
@@ -791,7 +884,12 @@ struct HealthSyncCloudLabel: View {
 
 struct HealthDataSourcesView: View {
     @Bindable var state: NomiAppState
+    @Environment(\.macRightPaneTopInset) private var macRightPaneTopInset
     @State private var showManageSheet: Bool = false
+
+    private var isEmbeddedInMacRightPane: Bool {
+        macRightPaneTopInset > 0
+    }
 
     private var health: AppleHealthState { state.appleHealth }
 
@@ -832,10 +930,16 @@ struct HealthDataSourcesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("已连接的数据源")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(NomiTheme.inkPrimary)
-                    .padding(.top, 4)
+                HStack(spacing: 10) {
+                    if isEmbeddedInMacRightPane {
+                        MacRightPaneBackButton()
+                    }
+                    Text("已连接的数据源")
+                        .font(isEmbeddedInMacRightPane ? .system(size: 24, weight: .bold) : .title3.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                    Spacer()
+                }
+                .padding(.top, isEmbeddedInMacRightPane ? macRightPaneTopInset : 4)
 
                 // Apple Health Source Card
                 VStack(alignment: .leading, spacing: 14) {
@@ -998,6 +1102,7 @@ struct HealthDataSourcesView: View {
             .padding(.bottom, 28)
         }
         .background(NomiTheme.canvas.ignoresSafeArea())
+        .navigationBarBackButtonHidden(isEmbeddedInMacRightPane)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreImage.CIFilterBuiltins
 import NomiCore
 #if canImport(UIKit)
 import UIKit
@@ -119,16 +120,25 @@ struct IntegrationsHubView: View {
     @Bindable var state: NomiAppState
     var isMacSettingsPane: Bool = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.macRightPaneTopInset) private var macRightPaneTopInset
     @State private var searchText: String = ""
     @State private var selectedCategory: IntegrationCategory = .all
+
+    private var isEmbeddedInMacRightPane: Bool {
+        macRightPaneTopInset > 0 && !isMacSettingsPane
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                if isMacSettingsPane {
+                if isMacSettingsPane || isEmbeddedInMacRightPane {
                     HStack(alignment: .center, spacing: 12) {
-                        Text("连接应用")
-                            .font(.system(size: 20, weight: .semibold))
+                        if isEmbeddedInMacRightPane {
+                            MacRightPaneBackButton()
+                        }
+
+                        Text(isMacSettingsPane ? "连接应用" : "应用与集成")
+                            .font(.system(size: isEmbeddedInMacRightPane ? 24 : 20, weight: isEmbeddedInMacRightPane ? .bold : .semibold))
                             .foregroundStyle(NomiTheme.inkPrimary)
 
                         Spacer()
@@ -195,6 +205,12 @@ struct IntegrationsHubView: View {
 
                 if selectedCategory == .all || selectedCategory == .productivity {
                     let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    let showWeCom = q.isEmpty
+                        || "企业微信企微日程待办会议消息邮件文档微盘通讯录办公协作智能机器人".contains(q)
+                        || "wecom".contains(q)
+                        || "wxwork".contains(q)
+                        || "wechat".contains(q)
+                        || "work".contains(q)
                     let showTencentDocs = q.isEmpty
                         || "腾讯文档表格智能表格演示文稿幻灯片会议纪要办公协作".contains(q)
                         || "tencent".contains(q)
@@ -202,12 +218,21 @@ struct IntegrationsHubView: View {
                         || "mcp".contains(q)
                         || "qq".contains(q)
 
-                    if showTencentDocs || !filteredMailSpecs.isEmpty {
+                    if showWeCom || showTencentDocs || !filteredMailSpecs.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("办公协作")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(NomiTheme.inkSecondary)
                                 .padding(.leading, 4)
+
+                            if showWeCom {
+                                NavigationLink {
+                                    WeComIntegrationDetailView(state: state)
+                                } label: {
+                                    wecomIntegrationRow
+                                }
+                                .buttonStyle(.plain)
+                            }
 
                             if showTencentDocs {
                                 NavigationLink {
@@ -225,7 +250,7 @@ struct IntegrationsHubView: View {
                                 } label: {
                                     integrationRowContent(
                                         title: spec.name,
-                                        subtitle: connected != nil ? "已连接 · \(connected!.emailAddress)" : spec.subtitle,
+                                        subtitle: spec.subtitle,
                                         iconName: spec.iconName,
                                         iconColors: spec.iconColors,
                                         isConnected: connected != nil
@@ -250,13 +275,28 @@ struct IntegrationsHubView: View {
                         || "和风天气预报气象空气质量预警生活服务生活出行".contains(q)
                         || "weather".contains(q)
                         || "qweather".contains(q)
+                    let showMcDonalds = q.isEmpty
+                        || "麦当劳麦门金拱门麦乐送麦咖啡优惠券积分点餐外卖自取餐饮美食生活出行生活服务".contains(q)
+                        || "mcd".contains(q)
+                        || "mcdonalds".contains(q)
+                        || "mccafe".contains(q)
+                        || "mcp".contains(q)
 
-                    if showTencentMap || showWeather {
+                    if showTencentMap || showWeather || showMcDonalds {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("生活出行")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(NomiTheme.inkSecondary)
                                 .padding(.leading, 4)
+
+                            if showMcDonalds {
+                                NavigationLink {
+                                    McDonaldsIntegrationDetailView(state: state)
+                                } label: {
+                                    mcdonaldsIntegrationRow
+                                }
+                                .buttonStyle(.plain)
+                            }
 
                             if showTencentMap {
                                 NavigationLink {
@@ -357,7 +397,7 @@ struct IntegrationsHubView: View {
                 }
             }
             .padding(.horizontal, isMacSettingsPane ? 28 : 16)
-            .padding(.top, isMacSettingsPane ? 22 : 16)
+            .padding(.top, isMacSettingsPane ? 22 : (isEmbeddedInMacRightPane ? 8 + macRightPaneTopInset : 16))
             .padding(.bottom, 28)
         }
         .background(
@@ -367,8 +407,9 @@ struct IntegrationsHubView: View {
                     : Color(red: 0.969, green: 0.969, blue: 0.973))
                 : NomiTheme.canvas
         )
-        .navigationTitle(isMacSettingsPane ? "" : "应用与集成")
-        .modifier(ConditionalSearchableModifier(enabled: !isMacSettingsPane, text: $searchText))
+        .navigationTitle((isMacSettingsPane || isEmbeddedInMacRightPane) ? "" : "应用与集成")
+        .navigationBarBackButtonHidden(isEmbeddedInMacRightPane)
+        .modifier(ConditionalSearchableModifier(enabled: !isMacSettingsPane && !isEmbeddedInMacRightPane, text: $searchText))
         .task {
             await state.refreshEventKitAuthStatuses()
         }
@@ -388,6 +429,48 @@ struct IntegrationsHubView: View {
 
     private var weatherSubtitle: String {
         "查询天气，掌握预报和预警"
+    }
+
+    private var wecomSubtitle: String {
+        "梳理工作消息，安排日程"
+    }
+
+    private var wecomIntegrationRow: some View {
+        HStack(spacing: 14) {
+            wecomBadge(size: 44, cornerRadius: 12)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("企业微信")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(wecomSubtitle)
+                    .font(.caption)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if state.wecomConfig.isConnected && state.wecomConfig.isEnabled {
+                Image(systemName: "checkmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color.green)
+                    .frame(width: 32, height: 32)
+                    .background(Color.green.opacity(0.16), in: Circle())
+            } else {
+                Image(systemName: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                    .frame(width: 32, height: 32)
+                    .background(NomiTheme.hairline.opacity(0.6), in: Circle())
+            }
+        }
+        .padding(14)
+        .background(integrationCardFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(integrationCardBorder, lineWidth: 0.65)
+        )
     }
 
     private var tencentDocsSubtitle: String {
@@ -434,6 +517,48 @@ struct IntegrationsHubView: View {
 
     private var tencentMapSubtitle: String {
         "查找地点，规划路线和出行"
+    }
+
+    private var mcdonaldsSubtitle: String {
+        "查积分和优惠券，点餐下单"
+    }
+
+    private var mcdonaldsIntegrationRow: some View {
+        HStack(spacing: 14) {
+            mcdonaldsBadge(size: 44, cornerRadius: 12)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("麦当劳")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(mcdonaldsSubtitle)
+                    .font(.caption)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if state.mcdonaldsConfig.isConnected && state.mcdonaldsConfig.isEnabled {
+                Image(systemName: "checkmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color.green)
+                    .frame(width: 32, height: 32)
+                    .background(Color.green.opacity(0.16), in: Circle())
+            } else {
+                Image(systemName: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                    .frame(width: 32, height: 32)
+                    .background(NomiTheme.hairline.opacity(0.6), in: Circle())
+            }
+        }
+        .padding(14)
+        .background(integrationCardFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(integrationCardBorder, lineWidth: 0.65)
+        )
     }
 
     private var tencentMapIntegrationRow: some View {
@@ -637,6 +762,74 @@ private struct ConditionalSearchableModifier: ViewModifier {
     }
 }
 
+private struct IntegrationSheetCloseButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .frame(width: 34, height: 34)
+                .background(NomiTheme.elevated, in: Circle())
+                .overlay(Circle().stroke(NomiTheme.hairline.opacity(0.6), lineWidth: 0.6))
+                .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 2)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct MacIntegrationDetailHeaderModifier: ViewModifier {
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.macRightPaneTopInset) private var macRightPaneTopInset
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                        .frame(width: 34, height: 34)
+                        .background(NomiTheme.elevated, in: Circle())
+                        .overlay(Circle().stroke(NomiTheme.hairline.opacity(0.6), lineWidth: 0.6))
+                        .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 2)
+                }
+                .buttonStyle(.plain)
+
+                Text(title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14 + macRightPaneTopInset)
+            .padding(.bottom, 10)
+            .background(NomiTheme.canvas)
+
+            content
+        }
+        .background(NomiTheme.canvas)
+        .navigationBarBackButtonHidden(true)
+        .navigationTitle("")
+        #else
+        content
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
+private extension View {
+    func integrationDetailHeader(title: String) -> some View {
+        modifier(MacIntegrationDetailHeaderModifier(title: title))
+    }
+}
+
 private struct MailIntegrationFlowSheet: View {
     @Bindable var state: NomiAppState
     let spec: MailIntegrationSpec
@@ -655,36 +848,44 @@ private struct MailIntegrationFlowSheet: View {
     @State private var isError: Bool = false
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if step == 0 && existingAccount == nil {
-                    introStepView
-                } else {
-                    connectFormView
-                }
-            }
-            .background(NomiTheme.canvas)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(NomiTheme.inkSecondary)
+        Group {
+            if step == 0 && existingAccount == nil {
+                introStepView
+                    .overlay(alignment: .topTrailing) {
+                        IntegrationSheetCloseButton { dismiss() }
+                            .padding(.top, 16)
+                            .padding(.trailing, 16)
                     }
-                }
-            }
-            .onAppear {
-                imapHost = existingAccount?.imapHost ?? spec.imapHost
-                imapPort = String(existingAccount?.imapPort ?? spec.imapPort)
-                folder = existingAccount?.folder ?? "INBOX"
-                emailAddress = existingAccount?.emailAddress ?? ""
-                if existingAccount != nil {
-                    step = 1
+            } else {
+                NavigationStack {
+                    connectFormView
+                        .toolbar {
+                            #if os(iOS)
+                            ToolbarItem(placement: .topBarTrailing) {
+                                IntegrationSheetCloseButton { dismiss() }
+                            }
+                            #else
+                            ToolbarItem(placement: .primaryAction) {
+                                IntegrationSheetCloseButton { dismiss() }
+                            }
+                            #endif
+                        }
                 }
             }
         }
+        .background(NomiTheme.canvas)
+        .onAppear {
+            imapHost = existingAccount?.imapHost ?? spec.imapHost
+            imapPort = String(existingAccount?.imapPort ?? spec.imapPort)
+            folder = existingAccount?.folder ?? "INBOX"
+            emailAddress = existingAccount?.emailAddress ?? ""
+            if existingAccount != nil {
+                step = 1
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 540)
+        #endif
     }
 
     // MARK: - Step 0: Today AI-style Consent & Value Intro Card
@@ -1158,9 +1359,7 @@ private struct LocationIntegrationDetailView: View {
             .padding(16)
         }
         .background(NomiTheme.canvas)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .integrationDetailHeader(title: displayTitle)
         .task {
             state.refreshLocationAuthState()
             await state.reloadLocationHistory()
@@ -1262,22 +1461,6 @@ private struct LocationConsentSheet: View {
 
     var body: some View {
         VStack(spacing: 22) {
-            HStack {
-                Spacer()
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(NomiTheme.inkPrimary)
-                        .frame(width: 34, height: 34)
-                        .background(NomiTheme.surface, in: Circle())
-                        .overlay(Circle().stroke(NomiTheme.hairline, lineWidth: 0.6))
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.top, 8)
-
             VStack(spacing: 12) {
                 locationPinBadge(size: 56, cornerRadius: 14, pinSize: 26)
 
@@ -1289,6 +1472,7 @@ private struct LocationConsentSheet: View {
                     .font(.subheadline)
                     .foregroundStyle(NomiTheme.inkSecondary)
             }
+            .padding(.top, 24)
 
             VStack(alignment: .leading, spacing: 18) {
                 consentRow(
@@ -1327,6 +1511,11 @@ private struct LocationConsentSheet: View {
         .padding(.horizontal, 24)
         .padding(.bottom, 24)
         .background(NomiTheme.canvas)
+        .overlay(alignment: .topTrailing) {
+            IntegrationSheetCloseButton { dismiss() }
+                .padding(.top, 16)
+                .padding(.trailing, 16)
+        }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 500)
         #endif
@@ -1371,35 +1560,40 @@ private struct QWeatherIntegrationFlowSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if step == 0 && !isAlreadyConfigured {
-                    introView
-                } else {
-                    configFormView
-                }
-            }
-            .background(NomiTheme.canvas)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(NomiTheme.inkSecondary)
+        Group {
+            if step == 0 && !isAlreadyConfigured {
+                introView
+                    .overlay(alignment: .topTrailing) {
+                        IntegrationSheetCloseButton { dismiss() }
+                            .padding(.top, 16)
+                            .padding(.trailing, 16)
                     }
+            } else {
+                NavigationStack {
+                    configFormView
+                        .toolbar {
+                            #if os(iOS)
+                            ToolbarItem(placement: .topBarTrailing) {
+                                IntegrationSheetCloseButton { dismiss() }
+                            }
+                            #else
+                            ToolbarItem(placement: .primaryAction) {
+                                IntegrationSheetCloseButton { dismiss() }
+                            }
+                            #endif
+                        }
                 }
             }
-            .onAppear {
-                let cfg = state.qweatherConfig
-                isEnabled = cfg.isConfigured ? cfg.isEnabled : true
-                apiHost = cfg.apiHost
-                apiKey = ""
-                defaultCity = cfg.defaultCity
-                if cfg.isConfigured {
-                    step = 1
-                }
+        }
+        .background(NomiTheme.canvas)
+        .onAppear {
+            let cfg = state.qweatherConfig
+            isEnabled = cfg.isConfigured ? cfg.isEnabled : true
+            apiHost = cfg.apiHost
+            apiKey = ""
+            defaultCity = cfg.defaultCity
+            if cfg.isConfigured {
+                step = 1
             }
         }
         #if os(macOS)
@@ -1703,44 +1897,49 @@ struct AppleHealthIntegrationFlowSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if step == 0 && !hasConfiguredOrData {
-                    introView
-                } else {
-                    manageView
-                }
-            }
-            .background(NomiTheme.canvas)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(NomiTheme.inkSecondary)
+        Group {
+            if step == 0 && !hasConfiguredOrData {
+                introView
+                    .overlay(alignment: .topTrailing) {
+                        IntegrationSheetCloseButton { dismiss() }
+                            .padding(.top, 16)
+                            .padding(.trailing, 16)
                     }
+            } else {
+                NavigationStack {
+                    manageView
+                        .toolbar {
+                            #if os(iOS)
+                            ToolbarItem(placement: .topBarTrailing) {
+                                IntegrationSheetCloseButton { dismiss() }
+                            }
+                            #else
+                            ToolbarItem(placement: .primaryAction) {
+                                IntegrationSheetCloseButton { dismiss() }
+                            }
+                            #endif
+                        }
                 }
             }
-            .task {
-                await state.refreshAppleHealthSummary()
-                if hasConfiguredOrData {
-                    step = 1
-                }
+        }
+        .background(NomiTheme.canvas)
+        .task {
+            await state.refreshAppleHealthSummary()
+            if hasConfiguredOrData {
+                step = 1
             }
-            .confirmationDialog(
-                "确认清空已同步的 Apple 健康数据？",
-                isPresented: $showClearConfirm,
-                titleVisibility: .visible
-            ) {
-                Button("清空云端健康数据", role: .destructive) {
-                    Task { await state.clearAppleHealthData() }
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("仅删除同步到你 Nomi 服务器中的副本，不会影响你手机「健康」App 中的原始记录。")
+        }
+        .confirmationDialog(
+            "确认清空已同步的 Apple 健康数据？",
+            isPresented: $showClearConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("清空云端健康数据", role: .destructive) {
+                Task { await state.clearAppleHealthData() }
             }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("仅删除同步到你 Nomi 服务器中的副本，不会影响你手机「健康」App 中的原始记录。")
         }
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 540)
@@ -2251,9 +2450,7 @@ private struct TencentDocsIntegrationDetailView: View {
             .padding(16)
         }
         .background(NomiTheme.canvas)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .integrationDetailHeader(title: "腾讯文档")
         .task {
             await state.refreshTencentDocsConfig()
         }
@@ -2387,22 +2584,6 @@ private struct TencentDocsConnectFlowSheet: View {
 
     private var consentStepView: some View {
         VStack(spacing: 22) {
-            HStack {
-                Spacer()
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(NomiTheme.inkPrimary)
-                        .frame(width: 34, height: 34)
-                        .background(NomiTheme.surface, in: Circle())
-                        .overlay(Circle().stroke(NomiTheme.hairline, lineWidth: 0.6))
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.top, 10)
-
             VStack(spacing: 12) {
                 tencentDocsBadge(size: 56, cornerRadius: 14)
 
@@ -2414,6 +2595,7 @@ private struct TencentDocsConnectFlowSheet: View {
                     .font(.subheadline)
                     .foregroundStyle(NomiTheme.inkSecondary)
             }
+            .padding(.top, 24)
 
             VStack(alignment: .leading, spacing: 18) {
                 consentRow(
@@ -2453,6 +2635,11 @@ private struct TencentDocsConnectFlowSheet: View {
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 24)
+        .overlay(alignment: .topTrailing) {
+            IntegrationSheetCloseButton { dismiss() }
+                .padding(.top, 16)
+                .padding(.trailing, 16)
+        }
     }
 
     private func consentRow(icon: String, title: String, desc: String) -> some View {
@@ -3028,9 +3215,7 @@ private struct TencentMapIntegrationDetailView: View {
             .padding(16)
         }
         .background(NomiTheme.canvas)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .integrationDetailHeader(title: "腾讯地图")
         .task {
             await state.refreshTencentMapConfig()
         }
@@ -3179,23 +3364,6 @@ private struct TencentMapConnectFlowSheet: View {
 
     private var consentStepView: some View {
         VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(NomiTheme.inkPrimary)
-                        .frame(width: 34, height: 34)
-                        .background(NomiTheme.surface, in: Circle())
-                        .overlay(Circle().stroke(NomiTheme.hairline, lineWidth: 0.6))
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.top, 14)
-            .padding(.horizontal, 24)
-
             ScrollView {
                 VStack(spacing: 22) {
                     VStack(spacing: 12) {
@@ -3210,7 +3378,7 @@ private struct TencentMapConnectFlowSheet: View {
                             .foregroundStyle(NomiTheme.inkSecondary)
                             .multilineTextAlignment(.center)
                     }
-                    .padding(.top, 4)
+                    .padding(.top, 28)
 
                     VStack(alignment: .leading, spacing: 18) {
                         consentRow(
@@ -3251,6 +3419,11 @@ private struct TencentMapConnectFlowSheet: View {
             .padding(.horizontal, 24)
             .padding(.top, 10)
             .padding(.bottom, 24)
+        }
+        .overlay(alignment: .topTrailing) {
+            IntegrationSheetCloseButton { dismiss() }
+                .padding(.top, 16)
+                .padding(.trailing, 16)
         }
     }
 
@@ -3890,9 +4063,7 @@ private struct MailIntegrationDetailView: View {
             .padding(16)
         }
         .background(NomiTheme.canvas)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .integrationDetailHeader(title: spec.name)
         .sheet(isPresented: $showSetupSheet, onDismiss: {
             if isConnectedAndEnabled, let draft = pendingDraftAfterConnect {
                 pendingDraftAfterConnect = nil
@@ -4119,9 +4290,7 @@ private struct QWeatherIntegrationDetailView: View {
             .padding(16)
         }
         .background(NomiTheme.canvas)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .integrationDetailHeader(title: "和风天气")
         .sheet(isPresented: $showSetupSheet, onDismiss: {
             if state.qweatherConfig.isConfigured && state.qweatherConfig.isEnabled,
                let draft = pendingDraftAfterConnect {
@@ -4416,9 +4585,7 @@ private struct CalendarIntegrationDetailView: View {
             .padding(16)
         }
         .background(NomiTheme.canvas)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .integrationDetailHeader(title: "Apple 日历")
         .task {
             await state.refreshEventKitAuthStatuses()
         }
@@ -4711,9 +4878,7 @@ private struct RemindersIntegrationDetailView: View {
             .padding(16)
         }
         .background(NomiTheme.canvas)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .integrationDetailHeader(title: "提醒事项")
         .task {
             await state.refreshEventKitAuthStatuses()
         }
@@ -4965,9 +5130,7 @@ struct AppleHealthIntegrationDetailView: View {
             .padding(16)
         }
         .background(NomiTheme.canvas)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .integrationDetailHeader(title: "Apple 健康")
         .task {
             await state.refreshAppleHealthSummary()
         }
@@ -4981,5 +5144,1610 @@ struct AppleHealthIntegrationDetailView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+    }
+}
+
+// MARK: - WeCom (企业微信) Integration Detail & QR Connect Flow
+
+private func wecomBadge(size: CGFloat, cornerRadius: CGFloat) -> some View {
+    ZStack {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(Color.white)
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(Color.black.opacity(0.08), lineWidth: 0.8)
+            )
+
+        Canvas { ctx, canvasSize in
+            let w = canvasSize.width
+            let h = canvasSize.height
+            let bubbleRect = CGRect(x: w * 0.16, y: h * 0.18, width: w * 0.62, height: h * 0.56)
+            let bubblePath = Path(ellipseIn: bubbleRect)
+            ctx.stroke(
+                bubblePath,
+                with: .color(Color(red: 0.10, green: 0.52, blue: 0.96)),
+                style: StrokeStyle(lineWidth: max(2.2, w * 0.085), lineCap: .round)
+            )
+
+            // Speech bubble tail on bottom-left
+            var tail = Path()
+            tail.move(to: CGPoint(x: w * 0.25, y: h * 0.65))
+            tail.addLine(to: CGPoint(x: w * 0.18, y: h * 0.78))
+            tail.addLine(to: CGPoint(x: w * 0.34, y: h * 0.72))
+            ctx.fill(tail, with: .color(Color(red: 0.10, green: 0.52, blue: 0.96)))
+
+            // Colorful connected nodes on bottom-right inspired by WeCom icon
+            let center = CGPoint(x: w * 0.66, y: h * 0.66)
+            let nodes: [(CGPoint, Color, CGFloat)] = [
+                (CGPoint(x: w * 0.78, y: h * 0.56), Color(red: 0.20, green: 0.78, blue: 0.35), w * 0.075),
+                (CGPoint(x: w * 0.81, y: h * 0.72), Color(red: 0.98, green: 0.72, blue: 0.12), w * 0.070),
+                (CGPoint(x: w * 0.67, y: h * 0.82), Color(red: 0.96, green: 0.45, blue: 0.15), w * 0.070),
+                (center, Color(red: 0.10, green: 0.52, blue: 0.96), w * 0.095),
+            ]
+            for (pt, _, _) in nodes.prefix(3) {
+                var link = Path()
+                link.move(to: center)
+                link.addLine(to: pt)
+                ctx.stroke(link, with: .color(Color(red: 0.10, green: 0.52, blue: 0.96).opacity(0.65)), lineWidth: max(1.2, w * 0.04))
+            }
+            for (pt, color, r) in nodes {
+                let dot = CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)
+                ctx.fill(Path(ellipseIn: dot), with: .color(color))
+            }
+        }
+        .padding(size * 0.08)
+    }
+    .frame(width: size, height: size)
+}
+
+private struct WeComPromptCard: Identifiable {
+    let id: String
+    let title: String
+    let description: String
+    let draftPrompt: String
+
+    static let presets: [WeComPromptCard] = [
+        WeComPromptCard(
+            id: "week-schedule",
+            title: "查看本周日程",
+            description: "查看企业微信本周的日程，按时间整理安排、地点和参与人，帮你提前准备。",
+            draftPrompt: "帮我查看企业微信本周的日程，按时间整理安排、地点和参与人，提醒我需要提前准备的事项。"
+        ),
+        WeComPromptCard(
+            id: "unfinished-todos",
+            title: "梳理未完成待办",
+            description: "整理企业微信中未完成的待办，列出已逾期、即将到期和未设截止时间的事项。",
+            draftPrompt: "帮我整理企业微信中未完成的待办，按已逾期、即将到期和未设截止时间分类列出。"
+        ),
+        WeComPromptCard(
+            id: "meeting-highlights",
+            title: "提炼会议重点",
+            description: "找到你指定的企业微信会议，根据可获取的纪要或转写，整理关键结论和待跟进事项。",
+            draftPrompt: "帮我查找最近的企业微信会议，根据可获取的纪要或转写，整理关键结论和待跟进事项。"
+        ),
+        WeComPromptCard(
+            id: "work-messages",
+            title: "整理工作消息与邮件",
+            description: "查找企业微信聊天消息、邮件或微盘文档，提炼关键信息并协助跟进。",
+            draftPrompt: "帮我查看企业微信最近的重要工作消息和邮件，梳理需要优先回复或跟进的事项。"
+        ),
+    ]
+}
+
+private enum WeComConnectStep {
+    case consent
+    case qr
+    case manual
+}
+
+private struct WeComQRCodeView: View {
+    let content: String
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let image = generateQRCodeImage(from: content) {
+                image
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size, height: size)
+            } else {
+                ProgressView()
+                    .frame(width: size, height: size)
+            }
+        }
+        .padding(14)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.black.opacity(0.08), lineWidth: 0.8)
+        )
+    }
+
+    private func generateQRCodeImage(from text: String) -> Image? {
+        guard !text.isEmpty, let data = text.data(using: .utf8) else { return nil }
+        let context = CIContext()
+        let filter = CIFilter.qrCodeGenerator()
+        filter.setValue(data, forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let outputImage = filter.outputImage else { return nil }
+        let scaled = outputImage.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
+        guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+        #if canImport(UIKit)
+        return Image(uiImage: UIImage(cgImage: cgImage))
+        #elseif canImport(AppKit)
+        return Image(nsImage: NSImage(cgImage: cgImage, size: NSSize(width: size, height: size)))
+        #else
+        return nil
+        #endif
+    }
+}
+
+private struct WeComIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    @State private var showConnectFlow: Bool = false
+    @State private var initialFlowStep: WeComConnectStep = .consent
+    @State private var showManageSheet: Bool = false
+    @State private var pendingDraftAfterConnect: String?
+
+    private var config: WeComConfig {
+        state.wecomConfig
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Hero Card
+                VStack(spacing: 14) {
+                    wecomBadge(size: 64, cornerRadius: 16)
+
+                    VStack(spacing: 6) {
+                        Text("企业微信")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text("梳理工作消息，安排日程")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+
+                    if config.isConnected {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(config.isEnabled ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(connectedBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                showManageSheet = true
+                            } label: {
+                                Text("管理连接")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                initialFlowStep = .qr
+                                showConnectFlow = true
+                            } label: {
+                                Text("重新扫码")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.canvas)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.inkPrimary, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 2)
+
+                        if !config.lastError.isEmpty {
+                            Text(config.lastError)
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.accent)
+                                .multilineTextAlignment(.center)
+                                .padding(.top, 2)
+                        }
+                    } else {
+                        Button {
+                            pendingDraftAfterConnect = nil
+                            initialFlowStep = .consent
+                            showConnectFlow = true
+                        } label: {
+                            Text("连接")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NomiTheme.canvas)
+                                .padding(.horizontal, 30)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                // "推荐玩法" Prompt Cards Section
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("推荐玩法")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(WeComPromptCard.presets) { card in
+                        recommendedCardView(card)
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        .integrationDetailHeader(title: "企业微信")
+        .task {
+            await state.refreshWeComConfig()
+        }
+        .sheet(isPresented: $showConnectFlow) {
+            WeComConnectFlowSheet(
+                state: state,
+                initialStep: initialFlowStep
+            ) {
+                if let draft = pendingDraftAfterConnect {
+                    pendingDraftAfterConnect = nil
+                    state.openStreamWithDraft(draft)
+                }
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showManageSheet) {
+            WeComManageSheet(state: state) {
+                showManageSheet = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    initialFlowStep = .qr
+                    showConnectFlow = true
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var connectedBadgeText: String {
+        if !config.isEnabled {
+            return "已暂停 · 对话中暂不调用"
+        }
+        if config.serviceCount > 0 {
+            return "已连接 · 可用 \(config.serviceCount) 项企业微信服务"
+        }
+        return "已连接"
+    }
+
+    private func recommendedCardView(_ card: WeComPromptCard) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                wecomBadge(size: 22, cornerRadius: 6)
+                Text(card.title)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+            }
+
+            Text(card.description)
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                if config.isConnected && config.isEnabled {
+                    state.openStreamWithDraft(card.draftPrompt)
+                } else if config.isConnected && !config.isEnabled {
+                    showManageSheet = true
+                } else {
+                    pendingDraftAfterConnect = card.draftPrompt
+                    initialFlowStep = .consent
+                    showConnectFlow = true
+                }
+            } label: {
+                Text("试试看")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.canvas)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 9)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+        )
+    }
+}
+
+private struct WeComConnectFlowSheet: View {
+    @Bindable var state: NomiAppState
+    let initialStep: WeComConnectStep
+    var onConnected: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @State private var step: WeComConnectStep = .consent
+    @State private var qrSession: WeComQrStartResult?
+    @State private var isLoadingQR: Bool = false
+    @State private var pollStatusText: String = "正在生成企业微信授权二维码…"
+    @State private var errorMessage: String?
+
+    @State private var botIdInput: String = ""
+    @State private var secretInput: String = ""
+    @State private var isSecretVisible: Bool = false
+    @State private var isVerifyingManual: Bool = false
+
+    var body: some View {
+        Group {
+            switch step {
+            case .consent:
+                consentStepView
+            case .qr:
+                qrStepView
+            case .manual:
+                manualStepView
+            }
+        }
+        .background(NomiTheme.canvas)
+        .onAppear {
+            step = initialStep
+        }
+        #if os(macOS)
+        .frame(minWidth: 450, minHeight: 560)
+        #endif
+    }
+
+    // MARK: Step 1 — Consent Card
+
+    private var consentStepView: some View {
+        VStack(spacing: 22) {
+            HStack {
+                Spacer()
+                IntegrationSheetCloseButton { dismiss() }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 16)
+
+            ScrollView {
+                VStack(spacing: 24) {
+                    VStack(spacing: 12) {
+                        wecomBadge(size: 62, cornerRadius: 16)
+                        Text("企业微信")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                        Text("梳理工作消息，安排日程")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+
+                    VStack(alignment: .leading, spacing: 20) {
+                        consentRow(
+                            icon: "sparkles",
+                            title: "让 Nomi 更好地帮你",
+                            desc: "连接企业微信后，Nomi 可以查看授权的日程、待办、会议、邮件和文档，帮你整理工作信息与待办，并按你的要求安排日程、更新文档和发送消息。"
+                        )
+                        consentRow(
+                            icon: "lock",
+                            title: "数据由你掌控",
+                            desc: "你的机器人凭据已加密保存在你自己的 Nomi 服务器中，仅供你本人使用，绝不会与他人共享。你可以随时在设置中断开连接。"
+                        )
+                        consentRow(
+                            icon: "eye",
+                            title: "需要保持关注",
+                            desc: "AI 可能会出错，涉及日程变更、对外发送消息或修改文档前请核实重要信息。"
+                        )
+                    }
+                    .padding(.horizontal, 22)
+                }
+                .padding(.bottom, 12)
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    step = .qr
+                }
+            } label: {
+                Text("继续")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(NomiTheme.canvas)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 22)
+        }
+    }
+
+    private func consentRow(icon: String, title: String, desc: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.body.weight(.medium))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .frame(width: 24, height: 24)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(desc)
+                    .font(.footnote)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: Step 2 — QR Scan View (Native CoreImage QR + Browser Fallback)
+
+    private var qrStepView: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("扫码接入企业微信智能机器人")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Spacer()
+                IntegrationSheetCloseButton { dismiss() }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            ScrollView {
+                VStack(spacing: 18) {
+                    if isLoadingQR {
+                        VStack(spacing: 12) {
+                            ProgressView()
+                            Text("正在生成企业微信授权二维码…")
+                                .font(.footnote)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+                        .frame(height: 220)
+                    } else if let qr = qrSession, qr.ok, !qr.authURL.isEmpty {
+                        WeComQRCodeView(content: qr.authURL, size: 196)
+                            .padding(.top, 4)
+
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(pollStatusText)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        Text("打开手机「企业微信」扫一扫上方二维码，按提示一键创建并授权智能机器人即可自动完成连接。")
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .multilineTextAlignment(.center)
+                            .lineSpacing(3)
+                            .padding(.horizontal, 16)
+
+                        VStack(spacing: 10) {
+                            if let pageURL = URL(string: qr.pageURL), !qr.pageURL.isEmpty {
+                                Button {
+                                    openURL(pageURL)
+                                } label: {
+                                    Label("在浏览器中打开扫码页", systemImage: "safari")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(NomiTheme.inkPrimary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 11)
+                                        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .stroke(NomiTheme.hairline, lineWidth: 0.7)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            Button {
+                                Task { await loadNewQR() }
+                            } label: {
+                                Label("刷新二维码", systemImage: "arrow.clockwise")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 20)
+                    } else {
+                        VStack(spacing: 12) {
+                            Image(systemName: "qrcode")
+                                .font(.system(size: 38))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                            Text(errorMessage ?? "无法生成二维码，请点击重试或改用手动配置。")
+                                .font(.footnote)
+                                .foregroundStyle(NomiTheme.accent)
+                                .multilineTextAlignment(.center)
+                            Button("重新获取二维码") {
+                                Task { await loadNewQR() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        .padding(.vertical, 32)
+                        .padding(.horizontal, 20)
+                    }
+
+                    if let err = errorMessage, qrSession?.ok == true {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.accent)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 20)
+                    }
+
+                    Divider()
+                        .padding(.horizontal, 20)
+
+                    Button {
+                        errorMessage = nil
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            step = .manual
+                        }
+                    } label: {
+                        Text("已有 Bot ID 和 Secret？改用手动配置")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 16)
+                }
+                .padding(.top, 8)
+            }
+        }
+        .task {
+            if qrSession == nil {
+                await loadNewQR()
+            }
+        }
+        .task(id: qrSession?.scode) {
+            guard let scode = qrSession?.scode, !scode.isEmpty else { return }
+            await pollLoop(scode: scode)
+        }
+    }
+
+    private func loadNewQR() async {
+        isLoadingQR = true
+        errorMessage = nil
+        pollStatusText = "等待企业微信扫码确认…"
+        let res = await state.startWeComQr()
+        isLoadingQR = false
+        qrSession = res
+        if !res.ok {
+            errorMessage = res.message
+        }
+    }
+
+    private func pollLoop(scode: String) async {
+        let deadline = Date().addingTimeInterval(300)
+        while !Task.isCancelled && step == .qr && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled && step == .qr else { break }
+            let result = await state.pollWeComQr(scode: scode)
+            switch result.status {
+            case "success":
+                dismiss()
+                onConnected?()
+                return
+            case "expired":
+                errorMessage = result.message.isEmpty ? "二维码已过期，请点击刷新二维码。" : result.message
+                pollStatusText = "二维码已过期"
+                return
+            case "error":
+                errorMessage = result.message
+                pollStatusText = "授权遇到问题"
+                return
+            default:
+                pollStatusText = result.message.isEmpty ? "等待企业微信扫码确认…" : result.message
+            }
+        }
+    }
+
+    // MARK: Step 3 — Manual Bot ID & Secret Fallback
+
+    private var manualStepView: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("手动配置企业微信机器人")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Spacer()
+                IntegrationSheetCloseButton { dismiss() }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("如果你已在企业微信管理后台创建了 API 模式智能机器人，可直接粘贴 Bot ID 和 Secret 完成验证。")
+                        .font(.footnote)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .lineSpacing(3)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Bot ID")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                        TextField("输入智能机器人 Bot ID", text: $botIdInput)
+                            .textFieldStyle(.plain)
+                            .padding(12)
+                            .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(NomiTheme.hairline, lineWidth: 0.7)
+                            )
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Secret")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                        HStack {
+                            if isSecretVisible {
+                                TextField("输入智能机器人 Secret", text: $secretInput)
+                                    .textFieldStyle(.plain)
+                            } else {
+                                SecureField("输入智能机器人 Secret", text: $secretInput)
+                                    .textFieldStyle(.plain)
+                            }
+                            Button {
+                                isSecretVisible.toggle()
+                            } label: {
+                                Image(systemName: isSecretVisible ? "eye.slash" : "eye")
+                                    .font(.caption)
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(12)
+                        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(NomiTheme.hairline, lineWidth: 0.7)
+                        )
+                    }
+
+                    if let err = errorMessage, !err.isEmpty {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.accent)
+                    }
+
+                    Button {
+                        Task { await submitManual() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isVerifyingManual {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(NomiTheme.canvas)
+                            }
+                            Text(isVerifyingManual ? "正在验证…" : "验证并连接")
+                                .font(.body.weight(.semibold))
+                        }
+                        .foregroundStyle(NomiTheme.canvas)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(
+                            (botIdInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                             || secretInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                             || isVerifyingManual)
+                                ? NomiTheme.inkSecondary.opacity(0.4)
+                                : NomiTheme.inkPrimary,
+                            in: Capsule()
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(
+                        botIdInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || secretInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || isVerifyingManual
+                    )
+
+                    Button {
+                        errorMessage = nil
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            step = .qr
+                        }
+                    } label: {
+                        Text("返回企业微信扫码接入")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                }
+                .padding(20)
+            }
+        }
+    }
+
+    private func submitManual() async {
+        isVerifyingManual = true
+        errorMessage = nil
+        let res = await state.connectWeComManual(
+            botId: botIdInput.trimmingCharacters(in: .whitespacesAndNewlines),
+            secret: secretInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        isVerifyingManual = false
+        if res.ok {
+            dismiss()
+            onConnected?()
+        } else {
+            errorMessage = res.message
+        }
+    }
+}
+
+private struct WeComManageSheet: View {
+    @Bindable var state: NomiAppState
+    let onReauthorize: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var isTesting: Bool = false
+    @State private var testFeedback: String?
+    @State private var testOk: Bool = true
+    @State private var showDisconnectConfirm: Bool = false
+
+    private var config: WeComConfig {
+        state.wecomConfig
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Toggle(
+                        "在对话中启用企业微信",
+                        isOn: Binding(
+                            get: { config.isEnabled },
+                            set: { newVal in
+                                Task { await state.setWeComEnabled(newVal) }
+                            }
+                        )
+                    )
+                } footer: {
+                    Text("开启后，当你在对话中提到企业微信的日程、待办、会议、消息、邮件、文档或微盘时，Nomi 会自动按需调用对应接口。")
+                }
+
+                Section("连接信息") {
+                    if !config.botIdMasked.isEmpty {
+                        LabeledContent("Bot ID", value: config.botIdMasked)
+                    }
+                    LabeledContent(
+                        "授权方式",
+                        value: config.bindSource == "qrcode" ? "企业微信扫码授权" : "手动配置"
+                    )
+                    LabeledContent("可用服务", value: "\(config.serviceCount) 项")
+                    if !config.serviceNames.isEmpty {
+                        Text(config.serviceNames.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task {
+                            isTesting = true
+                            testFeedback = nil
+                            let res = await state.testWeComConnection()
+                            isTesting = false
+                            testOk = res.ok
+                            testFeedback = res.message
+                        }
+                    } label: {
+                        HStack {
+                            Text("测试连接并刷新令牌")
+                            Spacer()
+                            if isTesting {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                    }
+                    .disabled(isTesting)
+
+                    if let feedback = testFeedback {
+                        Text(feedback)
+                            .font(.caption)
+                            .foregroundStyle(testOk ? Color.green : NomiTheme.accent)
+                    }
+
+                    Button("重新扫码授权") {
+                        onReauthorize()
+                    }
+                }
+
+                Section {
+                    Button("断开企业微信连接", role: .destructive) {
+                        showDisconnectConfirm = true
+                    }
+                }
+            }
+            .navigationTitle("管理企业微信")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .confirmationDialog(
+                "确定断开企业微信连接吗？",
+                isPresented: $showDisconnectConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("断开连接", role: .destructive) {
+                    Task {
+                        await state.deleteWeComConfig()
+                        dismiss()
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("断开后将删除服务器中保存的加密凭据，之后可随时重新扫码连接。")
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 460)
+        #endif
+    }
+}
+
+// MARK: - McDonald's China (麦当劳中国 MCP)
+
+private enum McDonaldsConnectStep {
+    case consent
+    case token
+}
+
+private struct McDonaldsPromptCard: Identifiable {
+    let id: String
+    let title: String
+    let description: String
+    let draftPrompt: String
+
+    static let presets: [McDonaldsPromptCard] = [
+        McDonaldsPromptCard(
+            id: "nearby-pickup",
+            title: "找附近可以自取的门店",
+            description: "先确认你提供的位置，再查询附近可自取门店。",
+            draftPrompt: "帮我找附近可以到店自取的麦当劳门店，如果有我当前位置就直接查，没有的话先向我确认位置。"
+        ),
+        McDonaldsPromptCard(
+            id: "under-30",
+            title: "30 元内怎么吃",
+            description: "先确认门店和取餐方式，再查菜单、搭配餐品并试算价格，不直接下单。",
+            draftPrompt: "帮我规划一下麦当劳 30 元内怎么吃：先确认门店和取餐方式，再查菜单、结合我的优惠券搭配餐品并试算价格，不要直接下单。"
+        ),
+        McDonaldsPromptCard(
+            id: "my-coupons",
+            title: "看看我有哪些优惠券",
+            description: "查询卡包已有优惠券，汇总有效期和使用条件。",
+            draftPrompt: "帮我查一下我麦当劳卡包里有哪些优惠券，汇总有效期和使用条件。"
+        )
+    ]
+}
+
+private struct GoldenArchesShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let w = rect.width
+        let h = rect.height
+
+        // Left arch
+        path.move(to: CGPoint(x: w * 0.14, y: h * 0.88))
+        path.addCurve(
+            to: CGPoint(x: w * 0.50, y: h * 0.80),
+            control1: CGPoint(x: w * 0.17, y: h * 0.04),
+            control2: CGPoint(x: w * 0.45, y: h * 0.04)
+        )
+        // Right arch
+        path.addCurve(
+            to: CGPoint(x: w * 0.86, y: h * 0.88),
+            control1: CGPoint(x: w * 0.55, y: h * 0.04),
+            control2: CGPoint(x: w * 0.83, y: h * 0.04)
+        )
+        return path
+    }
+}
+
+private func mcdonaldsBadge(size: CGFloat, cornerRadius: CGFloat) -> some View {
+    ZStack {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.88, green: 0.11, blue: 0.09),
+                        Color(red: 0.78, green: 0.07, blue: 0.08)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+
+        GoldenArchesShape()
+            .stroke(
+                Color(red: 1.0, green: 0.78, blue: 0.05),
+                style: StrokeStyle(
+                    lineWidth: max(2.2, size * 0.115),
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
+            .frame(width: size * 0.74, height: size * 0.62)
+    }
+    .frame(width: size, height: size)
+    .shadow(color: Color(red: 0.85, green: 0.12, blue: 0.10).opacity(0.22), radius: 4, y: 2)
+}
+
+private struct McDonaldsIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    @State private var showConnectFlow: Bool = false
+    @State private var initialFlowStep: McDonaldsConnectStep = .consent
+    @State private var showManageSheet: Bool = false
+    @State private var pendingDraftAfterConnect: String?
+
+    private var config: McDonaldsConfig {
+        state.mcdonaldsConfig
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Hero Card
+                VStack(spacing: 14) {
+                    mcdonaldsBadge(size: 64, cornerRadius: 16)
+
+                    VStack(spacing: 6) {
+                        Text("麦当劳")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text("查积分和优惠券，点餐下单")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+
+                    if config.isConnected {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(config.isEnabled ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(connectedBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                showManageSheet = true
+                            } label: {
+                                Text("管理连接")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                initialFlowStep = .token
+                                showConnectFlow = true
+                            } label: {
+                                Text("更新 Token")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.canvas)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.inkPrimary, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 2)
+
+                        if !config.lastError.isEmpty {
+                            Text(config.lastError)
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.accent)
+                                .multilineTextAlignment(.center)
+                                .padding(.top, 2)
+                        }
+                    } else {
+                        Button {
+                            pendingDraftAfterConnect = nil
+                            initialFlowStep = .consent
+                            showConnectFlow = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                if showConnectFlow {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(NomiTheme.canvas)
+                                }
+                                Text("连接")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(NomiTheme.canvas)
+                            .padding(.horizontal, 30)
+                            .padding(.vertical, 10)
+                            .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                // "推荐玩法" Prompt Cards Section
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("推荐玩法")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(McDonaldsPromptCard.presets) { card in
+                        recommendedCardView(card)
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        .integrationDetailHeader(title: "麦当劳")
+        .task {
+            await state.refreshMcDonaldsConfig()
+        }
+        .sheet(isPresented: $showConnectFlow) {
+            McDonaldsConnectFlowSheet(
+                state: state,
+                initialStep: initialFlowStep
+            ) {
+                if let draft = pendingDraftAfterConnect {
+                    pendingDraftAfterConnect = nil
+                    state.openStreamWithDraft(draft)
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showManageSheet) {
+            McDonaldsManageSheet(state: state) {
+                showManageSheet = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    initialFlowStep = .token
+                    showConnectFlow = true
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var connectedBadgeText: String {
+        if !config.isEnabled {
+            return "已暂停 · 对话中暂不调用"
+        }
+        if config.toolCount > 0 {
+            return "已连接 · 可用 \(config.toolCount) 项麦当劳服务能力"
+        }
+        return "已连接"
+    }
+
+    private func recommendedCardView(_ card: McDonaldsPromptCard) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                mcdonaldsBadge(size: 24, cornerRadius: 6)
+                Text(card.title)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+            }
+
+            Text(card.description)
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                if config.isConnected && config.isEnabled {
+                    state.openStreamWithDraft(card.draftPrompt)
+                } else if config.isConnected && !config.isEnabled {
+                    showManageSheet = true
+                } else {
+                    pendingDraftAfterConnect = card.draftPrompt
+                    initialFlowStep = .consent
+                    showConnectFlow = true
+                }
+            } label: {
+                Text("试试看")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.canvas)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 9)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+        )
+    }
+}
+
+private struct McDonaldsConnectFlowSheet: View {
+    @Bindable var state: NomiAppState
+    let initialStep: McDonaldsConnectStep
+    var onConnected: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @State private var step: McDonaldsConnectStep = .consent
+    @State private var tokenInput: String = ""
+    @State private var isTokenVisible: Bool = false
+    @State private var isVerifying: Bool = false
+    @State private var errorMessage: String?
+
+    private var authURL: URL {
+        URL(string: state.mcdonaldsConfig.authURL)
+            ?? URL(string: "https://open.mcd.cn/mcp")!
+    }
+
+    private var canSubmit: Bool {
+        !tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isVerifying
+    }
+
+    var body: some View {
+        Group {
+            switch step {
+            case .consent:
+                consentStepView
+            case .token:
+                tokenStepView
+            }
+        }
+        .background(NomiTheme.canvas)
+        .onAppear {
+            step = initialStep
+        }
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 540)
+        #endif
+    }
+
+    // MARK: Step 1 — Consent & Risk Disclosure Sheet
+
+    private var consentStepView: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                VStack(spacing: 10) {
+                    mcdonaldsBadge(size: 56, cornerRadius: 14)
+
+                    Text("麦当劳")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+
+                    Text("查积分和优惠券，点餐下单")
+                        .font(.subheadline)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                }
+                .padding(.top, 22)
+
+                VStack(alignment: .leading, spacing: 18) {
+                    consentRow(
+                        icon: "sparkles",
+                        title: "让 Nomi 更好地帮你",
+                        desc: "Nomi 将使用你的 MCP Token 访问授权范围内的麦当劳中国优惠券、积分、订单、配送地址等服务数据，并可按你的要求调用已发布的领券、下单、取消订单、建地址、商城兑换或积分消费工具。这些操作可能修改账号数据、消耗积分或产生费用；下单前请确认商品、数量、取餐方式或配送地址及价格。可用范围、优惠资格和价格以麦当劳实际返回为准。可在 Nomi 断开连接；如需撤销 Token，请前往提供方平台管理。不要把 Token 发到聊天中。"
+                    )
+                    consentRow(
+                        icon: "lock",
+                        title: "数据由你掌控",
+                        desc: "你的数据已加密，仅供你本人使用，绝不会与他人共享。你可以随时在“应用与集成”中断开连接。"
+                    )
+                    consentRow(
+                        icon: "eye",
+                        title: "需要保持关注",
+                        desc: "AI 可能会出错，请核实重要信息和操作。"
+                    )
+                }
+                .padding(.horizontal, 6)
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        step = .token
+                    }
+                } label: {
+                    Text("继续")
+                        .font(.headline)
+                        .foregroundStyle(NomiTheme.canvas)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .background(NomiTheme.inkPrimary, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 8)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+        }
+        .overlay(alignment: .topTrailing) {
+            IntegrationSheetCloseButton { dismiss() }
+                .padding(.top, 16)
+                .padding(.trailing, 16)
+        }
+    }
+
+    private func consentRow(icon: String, title: String, desc: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.body.weight(.medium))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .frame(width: 24, height: 24)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(desc)
+                    .font(.footnote)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: Step 2 — Token Paste & Live Verification Sheet
+
+    private var tokenStepView: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ZStack {
+                Text("连接麦当劳中国")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                HStack {
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                            .frame(width: 34, height: 34)
+                            .background(NomiTheme.surface, in: Circle())
+                            .overlay(Circle().stroke(NomiTheme.hairline, lineWidth: 0.6))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.top, 12)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text(stepOneAttributedText)
+                    .font(.subheadline)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineSpacing(4)
+                    .tint(Color(red: 0.16, green: 0.48, blue: 0.96))
+
+                Text("2. 返回这里，填写完整的 MCP Token。")
+                    .font(.subheadline)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+
+                Text("3. 点击「验证并连接」，验证成功后即可使用。")
+                    .font(.subheadline)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+            }
+
+            Button {
+                openURL(authURL)
+            } label: {
+                Text("前往麦当劳中国 MCP 平台")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color(red: 0.16, green: 0.48, blue: 0.96))
+            }
+            .buttonStyle(.plain)
+
+            // Token Input Box with Visibility Toggle
+            HStack(spacing: 10) {
+                Group {
+                    if isTokenVisible {
+                        TextField("粘贴你的 MCP Token", text: $tokenInput)
+                    } else {
+                        SecureField("粘贴你的 MCP Token", text: $tokenInput)
+                    }
+                }
+                .textFieldStyle(.plain)
+                .font(.body)
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+
+                Button {
+                    isTokenVisible.toggle()
+                } label: {
+                    Image(systemName: isTokenVisible ? "eye" : "eye.slash")
+                        .font(.subheadline)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(NomiTheme.hairline, lineWidth: 0.8)
+            )
+
+            Text("Token 会加密保存，仅用于访问麦当劳中国 MCP 服务，保存后不会再次显示。")
+                .font(.caption)
+                .foregroundStyle(NomiTheme.inkSecondary)
+
+            if let errorMessage {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(NomiTheme.accent)
+                        .padding(.top, 2)
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundStyle(NomiTheme.accent)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(NomiTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            Spacer(minLength: 10)
+
+            Button {
+                Task { await verifyAndConnect() }
+            } label: {
+                HStack(spacing: 8) {
+                    if isVerifying {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(NomiTheme.canvas)
+                    }
+                    Text(isVerifying ? "正在验证并连接..." : "验证并连接")
+                        .font(.headline)
+                }
+                .foregroundStyle(canSubmit ? NomiTheme.canvas : NomiTheme.inkSecondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 15)
+                .background(
+                    canSubmit ? NomiTheme.inkPrimary : NomiTheme.hairline.opacity(0.8),
+                    in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSubmit)
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 24)
+    }
+
+    private var stepOneAttributedText: AttributedString {
+        var prefix = AttributedString("1. 打开")
+        var link = AttributedString("麦当劳中国 MCP 平台（获取 MCP Token）")
+        link.link = authURL
+        let suffix = AttributedString("，登录自己的麦当劳中国账号，进入「控制台」，按官方页面激活并获取 MCP Token。")
+        prefix.append(link)
+        prefix.append(suffix)
+        return prefix
+    }
+
+    private func verifyAndConnect() async {
+        let trimmed = tokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        isVerifying = true
+        errorMessage = nil
+        defer { isVerifying = false }
+
+        let result = await state.connectMcDonalds(token: trimmed)
+        if result.ok {
+            dismiss()
+            onConnected?()
+        } else {
+            errorMessage = result.message
+        }
+    }
+}
+
+private struct McDonaldsManageSheet: View {
+    @Bindable var state: NomiAppState
+    let onReplaceToken: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var isTesting: Bool = false
+    @State private var testFeedback: String?
+    @State private var testIsError: Bool = false
+    @State private var showDisconnectConfirm: Bool = false
+
+    private var config: McDonaldsConfig {
+        state.mcdonaldsConfig
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 12) {
+                        mcdonaldsBadge(size: 40, cornerRadius: 10)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("麦当劳")
+                                .font(.headline)
+                            Text(config.serverName.isEmpty ? "麦当劳中国 MCP 已连接" : config.serverName)
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+                        Spacer()
+                        Text(config.isEnabled ? "已开启" : "已暂停")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(config.isEnabled ? Color.green : Color.orange)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                (config.isEnabled ? Color.green : Color.orange).opacity(0.14),
+                                in: Capsule()
+                            )
+                    }
+                    .padding(.vertical, 4)
+
+                    Toggle("在对话中启用麦当劳", isOn: Binding(
+                        get: { config.isEnabled },
+                        set: { newValue in
+                            Task { await state.setMcDonaldsEnabled(newValue) }
+                        }
+                    ))
+                    .tint(NomiTheme.accent)
+                } footer: {
+                    Text("MCP Token 已加密保存在你的 Nomi 服务器中且不会再次显示。暂停后对话将不再调用麦当劳服务。")
+                        .font(.caption)
+                }
+
+                if config.toolCount > 0 {
+                    Section("已发现的服务能力（\(config.toolCount) 项）") {
+                        Text(config.toolNames.prefix(16).joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+                }
+
+                if let testFeedback {
+                    Section {
+                        Text(testFeedback)
+                            .font(.caption)
+                            .foregroundStyle(testIsError ? NomiTheme.accent : Color.green)
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await runTest() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if isTesting {
+                                ProgressView().controlSize(.small)
+                                Text("正在测试连接...")
+                            } else {
+                                Text("测试连接并刷新能力列表")
+                            }
+                            Spacer()
+                        }
+                    }
+                    .disabled(isTesting)
+
+                    Button {
+                        onReplaceToken()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("更新 MCP Token")
+                            Spacer()
+                        }
+                    }
+                }
+
+                Section {
+                    Button(role: .destructive) {
+                        showDisconnectConfirm = true
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("断开麦当劳连接")
+                            Spacer()
+                        }
+                    }
+                }
+            }
+            .navigationTitle("管理麦当劳连接")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .confirmationDialog(
+                "确定断开麦当劳连接吗？",
+                isPresented: $showDisconnectConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("断开连接", role: .destructive) {
+                    Task {
+                        await state.deleteMcDonaldsConfig()
+                        dismiss()
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("断开后将删除服务器中保存的加密 MCP Token；如需彻底撤销 Token，请前往麦当劳中国 MCP 平台管理。")
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 460)
+        #endif
+    }
+
+    private func runTest() async {
+        isTesting = true
+        testFeedback = nil
+        defer { isTesting = false }
+
+        let result = await state.testMcDonaldsConnection()
+        testFeedback = result.message
+        testIsError = !result.ok
     }
 }

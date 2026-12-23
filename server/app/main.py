@@ -23,16 +23,19 @@ from app.routers import (
     emails,
     health,
     location,
+    mcdonalds,
     memories,
     settings,
     stream,
     tencent_docs,
     tencent_map,
     weather,
+    wecom,
 )
 from app.services.briefing_service import generate_today_briefing, get_day_briefings
 from app.services.email_service import sync_email_accounts
 from app.services.settings_service import get_preferences
+from app.version import __version__
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -118,7 +121,7 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Nomi Personal AI Assistant Server",
-        version="0.2.0",
+        version=__version__,
         lifespan=lifespan,
     )
     app.add_middleware(
@@ -140,6 +143,8 @@ def create_app() -> FastAPI:
     app.include_router(weather.router)
     app.include_router(tencent_docs.router)
     app.include_router(tencent_map.router)
+    app.include_router(mcdonalds.router)
+    app.include_router(wecom.router)
     app.include_router(apple_health.router)
     app.include_router(settings.router)
     return app

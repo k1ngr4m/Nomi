@@ -26,6 +26,7 @@ public final class NomiAppState {
     public var authError: String?
 
     public var isConnected: Bool = false
+    public var serverVersion: String?
     public var isLoadingInitial: Bool = false
     public var errorBanner: String?
     public var toastMessage: String?
@@ -83,6 +84,12 @@ public final class NomiAppState {
 
     // Tencent Map (MCP)
     public var tencentMapConfig: TencentMapConfig = TencentMapConfig()
+
+    // McDonald's China (MCP)
+    public var mcdonaldsConfig: McDonaldsConfig = McDonaldsConfig()
+
+    // WeCom (企业微信)
+    public var wecomConfig: WeComConfig = WeComConfig()
 
     // Apple Health (HealthKit)
     public var appleHealth: AppleHealthState = AppleHealthState()
@@ -163,8 +170,9 @@ public final class NomiAppState {
         defer { isLoadingInitial = false }
 
         do {
-            _ = try await api.checkHealth()
+            let health = try await api.checkHealth()
             isConnected = true
+            serverVersion = health.version
             errorBanner = nil
 
             async let msgsTask = api.fetchMessages(limit: 80)
@@ -180,6 +188,8 @@ public final class NomiAppState {
             async let qweatherTask = api.fetchQWeatherConfig()
             async let tencentDocsTask = api.fetchTencentDocsConfig()
             async let tencentMapTask = api.fetchTencentMapConfig()
+            async let mcdonaldsTask = api.fetchMcDonaldsConfig()
+            async let wecomTask = api.fetchWeComConfig()
             async let appleHealthTask = api.fetchAppleHealthSummary()
             async let healthWeeklyTask = api.fetchAppleHealthWeeklyReport()
 
@@ -200,6 +210,8 @@ public final class NomiAppState {
             self.qweatherConfig = (try? await qweatherTask) ?? QWeatherConfig()
             self.tencentDocsConfig = (try? await tencentDocsTask) ?? TencentDocsConfig()
             self.tencentMapConfig = (try? await tencentMapTask) ?? TencentMapConfig()
+            self.mcdonaldsConfig = (try? await mcdonaldsTask) ?? McDonaldsConfig()
+            self.wecomConfig = (try? await wecomTask) ?? WeComConfig()
             self.appleHealth = (try? await appleHealthTask) ?? AppleHealthState()
             self.appleHealthWeeklyReport = (try? await healthWeeklyTask) ?? nil
             self.locationAuthState = locationManager.authorizationState
@@ -378,6 +390,8 @@ public final class NomiAppState {
         qweatherConfig = QWeatherConfig()
         tencentDocsConfig = TencentDocsConfig()
         tencentMapConfig = TencentMapConfig()
+        mcdonaldsConfig = McDonaldsConfig()
+        wecomConfig = WeComConfig()
         appleHealth = AppleHealthState()
         connectedDevices = []
         updatingDevicePermissionKeys = []
@@ -422,9 +436,20 @@ public final class NomiAppState {
         let optimisticMeta = MessageMetadata(
             attachments: attachments.isEmpty ? nil : attachments.map(\.summary)
         )
-        let optimisticUser = StreamMessage(role: .user, content: trimmed, metadata: optimisticMeta)
+        let now = Date()
+        let optimisticUser = StreamMessage(
+            role: .user,
+            content: trimmed,
+            metadata: optimisticMeta,
+            createdAt: now
+        )
         let placeholderAssistantID = "streaming-\(UUID().uuidString)"
-        let placeholderAssistant = StreamMessage(id: placeholderAssistantID, role: .assistant, content: "")
+        let placeholderAssistant = StreamMessage(
+            id: placeholderAssistantID,
+            role: .assistant,
+            content: "",
+            createdAt: now.addingTimeInterval(0.001)
+        )
 
         messages.append(optimisticUser)
         messages.append(placeholderAssistant)
@@ -448,6 +473,7 @@ public final class NomiAppState {
             }
         }
 
+        var receivedDone = false
         do {
             let stream = await api.sendMessageStream(content: trimmed, attachments: attachments)
             for try await chunk in stream {
@@ -455,6 +481,19 @@ public final class NomiAppState {
                 case let .userMessage(confirmedUser):
                     if let idx = messages.firstIndex(where: { $0.id == optimisticUser.id }) {
                         messages[idx] = confirmedUser
+                    }
+                    if let aIdx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
+                        let current = messages[aIdx]
+                        let minAssistantTime = confirmedUser.createdAt.addingTimeInterval(0.001)
+                        if current.createdAt < minAssistantTime {
+                            messages[aIdx] = StreamMessage(
+                                id: current.id,
+                                role: current.role,
+                                content: current.content,
+                                metadata: current.metadata,
+                                createdAt: minAssistantTime
+                            )
+                        }
                     }
                 case let .delta(text):
                     if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
@@ -470,10 +509,17 @@ public final class NomiAppState {
                         showToast("已记住 \(newMemories.count) 条新偏好/事实")
                     }
                 case let .done(finalAssistant):
+                    receivedDone = true
                     if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
                         messages[idx] = finalAssistant
                     }
                 }
+            }
+            if !receivedDone,
+               let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }),
+               messages[idx].content.isEmpty {
+                messages.remove(at: idx)
+                errorBanner = "连接意外中断，请重试。"
             }
         } catch {
             errorBanner = error.localizedDescription
@@ -1245,6 +1291,147 @@ public final class NomiAppState {
             try await api.deleteTencentDocsConfig()
             tencentDocsConfig = TencentDocsConfig()
             showToast("已断开腾讯文档连接")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - McDonald's China (MCP)
+
+    public func refreshMcDonaldsConfig() async {
+        guard isConnected else { return }
+        if let fetched = try? await api.fetchMcDonaldsConfig() {
+            mcdonaldsConfig = fetched
+        }
+    }
+
+    public func connectMcDonalds(token: String) async -> McDonaldsConnectResult {
+        do {
+            let result = try await api.connectMcDonalds(token: token)
+            mcdonaldsConfig = result.config
+            if result.ok {
+                showToast("已连接麦当劳中国")
+            }
+            return result
+        } catch {
+            return McDonaldsConnectResult(
+                ok: false,
+                message: error.localizedDescription,
+                config: mcdonaldsConfig
+            )
+        }
+    }
+
+    public func setMcDonaldsEnabled(_ enabled: Bool) async {
+        let previous = mcdonaldsConfig.isEnabled
+        mcdonaldsConfig.isEnabled = enabled
+        do {
+            let updated = try await api.updateMcDonaldsEnabled(enabled)
+            mcdonaldsConfig = updated
+            showToast(enabled ? "已开启麦当劳连接器" : "已暂停麦当劳连接器")
+        } catch {
+            mcdonaldsConfig.isEnabled = previous
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func testMcDonaldsConnection(token: String = "") async -> McDonaldsTestResult {
+        do {
+            let result = try await api.testMcDonaldsConnection(token: token)
+            await refreshMcDonaldsConfig()
+            return result
+        } catch {
+            return McDonaldsTestResult(ok: false, message: error.localizedDescription)
+        }
+    }
+
+    public func deleteMcDonaldsConfig() async {
+        do {
+            try await api.deleteMcDonaldsConfig()
+            mcdonaldsConfig = McDonaldsConfig()
+            showToast("已断开麦当劳连接")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - WeCom (企业微信)
+
+    public func refreshWeComConfig() async {
+        guard isConnected else { return }
+        if let fetched = try? await api.fetchWeComConfig() {
+            wecomConfig = fetched
+        }
+    }
+
+    public func startWeComQr() async -> WeComQrStartResult {
+        do {
+            return try await api.startWeComQr(plat: 1)
+        } catch {
+            return WeComQrStartResult(ok: false, message: error.localizedDescription)
+        }
+    }
+
+    public func pollWeComQr(scode: String) async -> WeComQrPollResult {
+        do {
+            let result = try await api.pollWeComQr(scode: scode)
+            if let cfg = result.config {
+                wecomConfig = cfg
+            }
+            if result.status == "success" {
+                showToast("已连接企业微信")
+            }
+            return result
+        } catch {
+            return WeComQrPollResult(status: "error", message: error.localizedDescription)
+        }
+    }
+
+    public func connectWeComManual(botId: String, secret: String) async -> WeComConnectResult {
+        do {
+            let result = try await api.connectWeComManual(botId: botId, secret: secret)
+            wecomConfig = result.config
+            if result.ok {
+                showToast("已连接企业微信")
+            }
+            return result
+        } catch {
+            return WeComConnectResult(
+                ok: false,
+                message: error.localizedDescription,
+                config: wecomConfig
+            )
+        }
+    }
+
+    public func setWeComEnabled(_ enabled: Bool) async {
+        let previous = wecomConfig.isEnabled
+        wecomConfig.isEnabled = enabled
+        do {
+            let updated = try await api.updateWeComEnabled(enabled)
+            wecomConfig = updated
+            showToast(enabled ? "已开启企业微信连接器" : "已暂停企业微信连接器")
+        } catch {
+            wecomConfig.isEnabled = previous
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func testWeComConnection() async -> WeComTestResult {
+        do {
+            let result = try await api.testWeComConnection()
+            await refreshWeComConfig()
+            return result
+        } catch {
+            return WeComTestResult(ok: false, message: error.localizedDescription)
+        }
+    }
+
+    public func deleteWeComConfig() async {
+        do {
+            try await api.deleteWeComConfig()
+            wecomConfig = WeComConfig()
+            showToast("已断开企业微信连接")
         } catch {
             errorBanner = error.localizedDescription
         }

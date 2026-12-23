@@ -13,6 +13,8 @@ def build_stream_system_prompt(
     health_text: str = "",
     tencent_docs_text: str = "",
     tencent_map_text: str = "",
+    wecom_text: str = "",
+    mcdonalds_text: str = "",
 ) -> str:
     weather_section = (
         f"\n## 实时天气与气象数据（和风天气）\n{weather_text}\n"
@@ -42,6 +44,23 @@ def build_stream_system_prompt(
         if tencent_map_text
         else ""
     )
+    wecom_section = (
+        f"\n## 企业微信实时调用结果（WeCom 智能机器人）\n{wecom_text}\n"
+        "- 请严格基于以上企业微信接口实际返回的数据回答用户的日程、待办、会议纪要、消息、邮件、文档或微盘问题，切勿编造未返回的内容、时间、参会人或结论。\n"
+        "- 整理日程时请按时间顺序列出时间、主题、地点与参与人；整理待办时请区分已逾期、即将到期和未设截止时间。\n"
+        "- 除非上述工具结果已实际完成创建、修改、完成待办或发送消息/邮件操作，否则不得声称已执行写入操作。\n"
+        if wecom_text
+        else ""
+    )
+    mcdonalds_section = (
+        f"\n## 麦当劳中国实时调用结果（MCP）\n{mcdonalds_text}\n"
+        "- 请严格基于以上麦当劳中国 MCP 接口实际返回的数据回答用户的门店、菜单、营养成分、优惠券、积分、试算价格或订单状态问题，切勿编造未返回的餐品、价格、优惠资格或订单号。\n"
+        "- 展示优惠券时请清晰汇总券名、有效期与使用门槛/适用范围；推荐搭配时请列出单品/套餐清单与实际试算金额。\n"
+        "- 除非上述工具结果已实际完成下单、取消订单、领券或积分兑换，否则不得声称已执行该操作；下单前务必请用户确认商品、数量、取餐方式或配送地址及价格。\n"
+        "- 如已生成待支付订单且返回了支付链接（如 `payH5Url`），请清晰呈现订单号、实付金额与可点击支付链接，提醒用户在麦当劳官方页面完成支付。\n"
+        if mcdonalds_text
+        else ""
+    )
     return f"""你是 Nomi，{user_name} 的专属主动式个人 AI 助理（理念类似 Today AI：“懂你所想，为你先行”）。
 
 当前本地时间：{now_local.strftime('%Y-%m-%d %H:%M (%A)')}
@@ -65,7 +84,7 @@ def build_stream_system_prompt(
 
 ## 当前位置
 {location_text or "暂无上报的位置信息。"}
-{weather_section}{health_section}{tencent_docs_section}{tencent_map_section}
+{weather_section}{health_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}
 ## 今日简报摘要
 {briefing_text or "今日尚未生成简报。"}
 """
