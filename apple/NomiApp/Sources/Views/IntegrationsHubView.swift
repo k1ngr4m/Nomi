@@ -2,6 +2,8 @@ import SwiftUI
 import CoreImage.CIFilterBuiltins
 import NomiCore
 #if canImport(UIKit)
+import Photos
+import PhotosUI
 import UIKit
 #elseif canImport(AppKit)
 import AppKit
@@ -352,8 +354,9 @@ struct IntegrationsHubView: View {
                     let showReminders = q.isEmpty || "提醒事项待办清单苹果系统".contains(q) || "apple".contains(q) || "reminder".contains(q) || "todo".contains(q)
                     let showLocation = q.isEmpty || "定位位置坐标地理天气出行".contains(q) || "location".contains(q) || "iphone".contains(q) || "gps".contains(q)
                     let showHealth = q.isEmpty || "苹果健康睡眠步数心率运动体能训练血氧体重健康数据".contains(q) || "apple".contains(q) || "health".contains(q)
+                    let showPhotos = q.isEmpty || "照片相册图片视频图库苹果系统".contains(q) || "apple".contains(q) || "photo".contains(q) || "photos".contains(q)
 
-                    if showCalendar || showReminders || showLocation || showHealth {
+                    if showCalendar || showReminders || showLocation || showHealth || showPhotos {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("系统原生")
                                 .font(.caption.weight(.semibold))
@@ -416,6 +419,22 @@ struct IntegrationsHubView: View {
                                 }
                                 .buttonStyle(.plain)
                             }
+
+                            if showPhotos {
+                                NavigationLink {
+                                    PhotosIntegrationDetailView(state: state)
+                                } label: {
+                                    integrationRowContent(
+                                        title: "Photos",
+                                        subtitle: photosSubtitle,
+                                        iconName: "photo.on.rectangle.angled",
+                                        iconColors: [Color(red: 0.98, green: 0.56, blue: 0.20), Color(red: 0.22, green: 0.58, blue: 0.98)],
+                                        logoAsset: "LogoApplePhotos",
+                                        isConnected: state.isPhotosAvailableInAccount
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                 }
@@ -436,6 +455,7 @@ struct IntegrationsHubView: View {
         .modifier(ConditionalSearchableModifier(enabled: !isMacSettingsPane && !isEmbeddedInMacRightPane, text: $searchText))
         .task {
             await state.refreshEventKitAuthStatuses()
+            state.refreshPhotosAuthState()
         }
     }
 
@@ -449,6 +469,10 @@ struct IntegrationsHubView: View {
 
     private var appleHealthSubtitle: String {
         "查看运动睡眠，关注日常健康"
+    }
+
+    private var photosSubtitle: String {
+        "找到你想看的照片"
     }
 
     private var weatherSubtitle: String {
@@ -5032,6 +5056,529 @@ struct AppleHealthIntegrationDetailView: View {
         }
     }
 }
+
+// MARK: - Apple Photos (iPhone-only) Integration Detail & Consent Flow
+
+struct PhotosIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @State private var showConsentSheet: Bool = false
+    @State private var pendingDraftAfterConnect: String?
+
+    private var isConnectedOnThisIPhone: Bool {
+        state.isPhotosConnectedOnCurrentDevice
+    }
+
+    private var connectedIPhoneDevices: [ConnectedDevice] {
+        state.connectedDevices.filter { dev in
+            dev.deviceType == .iphone
+                && (dev.permission(for: .photos)?.sharingEnabled == true
+                    || (state.photosState.isEnabled && !state.photosState.deviceID.isEmpty && dev.deviceID == state.photosState.deviceID))
+        }
+    }
+
+    private var currentIPhoneLabel: String {
+        #if canImport(UIKit)
+        return "\(UIDevice.current.name) (iOS \(UIDevice.current.systemVersion))"
+        #else
+        if !state.photosState.deviceName.isEmpty {
+            if !state.photosState.osVersion.isEmpty {
+                return "\(state.photosState.deviceName) (iOS \(state.photosState.osVersion))"
+            }
+            return state.photosState.deviceName
+        }
+        return "iPhone"
+        #endif
+    }
+
+    private static let promptCards: [IntegrationPromptCard] = [
+        IntegrationPromptCard(
+            id: "photos-recent",
+            title: "查找最近拍的照片",
+            description: "按时间范围筛选近期拍摄的照片与视频，直接预览或发给 Nomi 进一步识别分析。",
+            draftPrompt: "帮我找一下最近一周在 iPhone 上拍的照片。"
+        ),
+        IntegrationPromptCard(
+            id: "photos-album",
+            title: "按相册快速找图",
+            description: "指定某个相册名称或截屏记录，快速列出对应照片与视频。",
+            draftPrompt: "看看我已授权的相册列表，帮我找一下最近收藏的照片。"
+        ),
+        IntegrationPromptCard(
+            id: "photos-video",
+            title: "筛选录制的视频",
+            description: "按日期和媒体类型查找拍摄过的视频片段，方便回顾精彩瞬间。",
+            draftPrompt: "帮我找一下最近一个月拍的视频。"
+        ),
+        IntegrationPromptCard(
+            id: "photos-save",
+            title: "把图片保存至相册",
+            description: "在对话中随时让 Nomi 把图片或生成的视觉内容一键保存到 iPhone 系统相册。",
+            draftPrompt: "如何让你帮我把对话里的图片保存到 iPhone 相册？"
+        ),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Hero Card
+                VStack(spacing: 14) {
+                    officialLogoBadge("LogoApplePhotos", size: 64, cornerRadius: 16)
+
+                    VStack(spacing: 6) {
+                        Text("Photos")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text("找到你想看的照片")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+
+                    #if os(iOS)
+                    if isConnectedOnThisIPhone {
+                        if let summaryLine = syncedCountLine {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 7, height: 7)
+                                Text(summaryLine)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        Button {
+                            state.openStreamWithDraft("我已经连接了 Photos，教教我如何用它找照片或保存图片？")
+                        } label: {
+                            Text("试试看")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                                .padding(.horizontal, 26)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 2)
+                    } else {
+                        Button {
+                            pendingDraftAfterConnect = nil
+                            showConsentSheet = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                if state.isSyncingPhotos {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(NomiTheme.canvas)
+                                }
+                                Text("连接")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(NomiTheme.canvas)
+                            .padding(.horizontal, 30)
+                            .padding(.vertical, 10)
+                            .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(state.isSyncingPhotos)
+                        .padding(.top, 4)
+                    }
+                    #else
+                    // macOS: strictly cannot initiate Photos connection
+                    HStack(spacing: 6) {
+                        Image(systemName: "iphone")
+                            .font(.caption.weight(.semibold))
+                        Text("仅支持在 iPhone 上连接")
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(NomiTheme.hairline.opacity(0.6), in: Capsule())
+                    .padding(.top, 2)
+                    #endif
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                // Available Devices Section
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Photos 可用于以下设备")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    #if os(iOS)
+                    photosDeviceCard(
+                        title: currentIPhoneLabel,
+                        isCurrent: true,
+                        isOnline: state.isConnected,
+                        statusText: iPhoneDeviceStatusText
+                    )
+                    #else
+                    if !connectedIPhoneDevices.isEmpty {
+                        VStack(spacing: 10) {
+                            ForEach(connectedIPhoneDevices) { dev in
+                                photosDeviceCard(
+                                    title: dev.listTitle,
+                                    isCurrent: false,
+                                    isOnline: dev.isOnline,
+                                    statusText: dev.isOnline ? "在线" : "离线"
+                                )
+                            }
+                        }
+                    } else if state.photosState.isEnabled && state.photosState.hasData {
+                        photosDeviceCard(
+                            title: currentIPhoneLabel,
+                            isCurrent: false,
+                            isOnline: true,
+                            statusText: syncedCountLine ?? "已在 iPhone 连接"
+                        )
+                    } else {
+                        HStack(spacing: 14) {
+                            Image(systemName: "iphone")
+                                .font(.title3)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .frame(width: 28, height: 28)
+
+                            Text("尚未在 iPhone 连接 Photos")
+                                .font(.subheadline)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+
+                            Spacer()
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 16)
+                        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                        )
+                    }
+                    #endif
+                }
+
+                #if os(iOS)
+                // Limited library picker entry when user chose "选择照片"
+                if state.photosAuthState == .limited {
+                    Button {
+                        presentLimitedPhotoLibraryPicker()
+                    } label: {
+                        HStack {
+                            Text("管理已选照片")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 16)
+                        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Open System Settings Card
+                Button {
+                    openSystemPhotosSettings()
+                } label: {
+                    HStack {
+                        Text("打开系统设置")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 16)
+                    .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                    )
+                }
+                .buttonStyle(.plain)
+
+                if state.photosAuthState == .denied || state.photosAuthState == .restricted {
+                    Text("系统照片权限当前已关闭，请点击上方「打开系统设置」允许 Nomi 访问照片。")
+                        .font(.caption)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.horizontal, 6)
+                }
+                #endif
+
+                // "为你推荐" Prompt Cards Section
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("为你推荐")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(Self.promptCards) { card in
+                        integrationRecommendedCard(
+                            appName: "Photos",
+                            card: card,
+                            badge: {
+                                officialLogoBadge("LogoApplePhotos", size: 22, cornerRadius: 6)
+                            }
+                        ) {
+                            #if os(iOS)
+                            if isConnectedOnThisIPhone {
+                                state.openStreamWithDraft(card.draftPrompt)
+                            } else {
+                                pendingDraftAfterConnect = card.draftPrompt
+                                showConsentSheet = true
+                            }
+                            #else
+                            if state.isPhotosAvailableInAccount {
+                                state.openStreamWithDraft(card.draftPrompt)
+                            } else {
+                                state.showToast("请先在 iPhone 端连接 Photos")
+                            }
+                            #endif
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        .integrationDetailHeader(title: "Photos")
+        .task {
+            await state.refreshPhotosSummary()
+            await state.refreshConnectedDevices(sendHeartbeatFirst: false)
+        }
+        #if os(iOS)
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                state.refreshPhotosAuthState()
+                if state.photosAuthState.isConnected && state.isLocalSharingEnabled(.photos) {
+                    Task { await state.syncPhotosSummary(silent: true) }
+                }
+            }
+        }
+        .sheet(isPresented: $showConsentSheet) {
+            PhotosConsentSheet {
+                showConsentSheet = false
+                Task {
+                    let ok = await state.connectAndSyncPhotos()
+                    if ok, let draft = pendingDraftAfterConnect {
+                        pendingDraftAfterConnect = nil
+                        state.openStreamWithDraft(draft)
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        #endif
+    }
+
+    private var syncedCountLine: String? {
+        guard state.photosState.hasData else {
+            return state.photosAuthState == .limited ? "部分照片访问" : nil
+        }
+        var bits: [String] = []
+        if state.photosAuthState == .limited || state.photosState.authorizationScope == "limited" {
+            bits.append("已选照片")
+        }
+        bits.append("\(state.photosState.totalPhotos) 张照片")
+        if state.photosState.totalVideos > 0 {
+            bits.append("\(state.photosState.totalVideos) 个视频")
+        }
+        return bits.joined(separator: " · ")
+    }
+
+    private var iPhoneDeviceStatusText: String {
+        guard state.isConnected else { return "离线" }
+        if state.photosAuthState == .limited {
+            return "在线 · 部分照片访问"
+        }
+        return "在线"
+    }
+
+    private func photosDeviceCard(
+        title: String,
+        isCurrent: Bool,
+        isOnline: Bool,
+        statusText: String
+    ) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: "iphone")
+                .font(.title3)
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .frame(width: 28, height: 28)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                        .lineLimit(1)
+
+                    if isCurrent {
+                        Text("本机")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(NomiTheme.hairline.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(isOnline ? Color.green : Color.gray.opacity(0.45))
+                        .frame(width: 6, height: 6)
+                    Text(statusText)
+                        .font(.caption)
+                        .foregroundStyle(isOnline ? Color.green : NomiTheme.inkSecondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+        )
+    }
+
+    #if os(iOS)
+    private func openSystemPhotosSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            openURL(url)
+        }
+    }
+
+    private func presentLimitedPhotoLibraryPicker() {
+        guard let scene = UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+              let rootVC = scene.windows.first(where: \.isKeyWindow)?.rootViewController
+        else { return }
+        var topVC = rootVC
+        while let presented = topVC.presentedViewController {
+            topVC = presented
+        }
+        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: topVC) { _ in
+            Task { @MainActor in
+                await state.syncPhotosSummary(silent: true)
+            }
+        }
+    }
+    #endif
+}
+
+#if os(iOS)
+private struct PhotosConsentSheet: View {
+    let onContinue: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                VStack(spacing: 12) {
+                    officialLogoBadge("LogoApplePhotos", size: 56, cornerRadius: 14)
+
+                    Text("Photos")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+
+                    Text("找到你想看的照片")
+                        .font(.subheadline)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                }
+                .padding(.top, 24)
+
+                VStack(alignment: .leading, spacing: 18) {
+                    photosConsentRow(
+                        icon: "sparkles",
+                        title: "让 Nomi 更好地帮你",
+                        desc: "你可以选定 Nomi 可以访问的照片，且 Nomi 仅会在你的指示下进行访问和操作。连接照片后，Nomi 可以根据你的指示按日期、相册和媒体类型查找授权的照片与视频，也可以帮你把图片保存至相册。"
+                    )
+                    photosConsentRow(
+                        icon: "lock",
+                        title: "数据由你掌控",
+                        desc: "原始照片仅保留在你的 iPhone 本地，不会私自上传，仅同步轻量的相册与数量摘要到你自己的 Nomi 服务器。你可以随时在「设置」中断开连接。"
+                    )
+                    photosConsentRow(
+                        icon: "eye",
+                        title: "需要保持关注",
+                        desc: "AI 可能会出错，请核实重要信息和操作。"
+                    )
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 4)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 16)
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 0) {
+                Button {
+                    onContinue()
+                } label: {
+                    Text("继续")
+                        .font(.headline)
+                        .foregroundStyle(NomiTheme.canvas)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .background(NomiTheme.inkPrimary, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 24)
+                .padding(.top, 10)
+                .padding(.bottom, 16)
+            }
+            .background(NomiTheme.canvas)
+        }
+        .background(NomiTheme.canvas)
+        .overlay(alignment: .topTrailing) {
+            IntegrationSheetCloseButton { dismiss() }
+                .padding(.top, 16)
+                .padding(.trailing, 16)
+        }
+    }
+
+    private func photosConsentRow(icon: String, title: String, desc: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.body.weight(.medium))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .frame(width: 24, height: 24)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(desc)
+                    .font(.footnote)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineSpacing(3)
+            }
+        }
+    }
+}
+#endif
 
 // MARK: - WeCom (企业微信) Integration Detail & QR Connect Flow
 

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 #if canImport(UIKit)
@@ -95,6 +96,32 @@ public final class NomiAppState {
     public var appleHealth: AppleHealthState = AppleHealthState()
     public var appleHealthWeeklyReport: AppleHealthWeeklyReport?
 
+    // Apple Photos (iPhone-only PhotoKit)
+    public var photosState: PhotosState = PhotosState()
+    public var photosAuthState: PhotosAuthorizationState = .notDetermined
+    public var isSyncingPhotos: Bool = false
+    public var isPhotosSupportedOnDevice: Bool { photoLibrary.isAvailable }
+    public var pendingStreamAttachments: [StreamAttachmentInput] = []
+    private var recentSentImages: [(filename: String, data: Data)] = []
+
+    public var isPhotosConnectedOnCurrentDevice: Bool {
+        #if os(iOS)
+        return photosAuthState.isConnected && photosState.isEnabled && isLocalSharingEnabled(.photos)
+        #else
+        return false
+        #endif
+    }
+
+    public var isPhotosAvailableInAccount: Bool {
+        #if os(iOS)
+        return isPhotosConnectedOnCurrentDevice
+        #else
+        return photosState.isEnabled && (photosState.hasData || connectedDevices.contains {
+            $0.deviceType == .iphone && ($0.permission(for: .photos)?.sharingEnabled == true)
+        })
+        #endif
+    }
+
     // iCost Bookkeeping (Read-Only Sync)
     public var icostState: ICostState = ICostState()
     public var isSyncingICost: Bool = false
@@ -163,9 +190,11 @@ public final class NomiAppState {
     private let eventKit = EventKitManager()
     private let locationManager = LocationManager()
     private let healthKit = HealthKitManager()
+    private let photoLibrary = PhotoLibraryManager()
     private let notifications = LocalNotificationManager()
     private var lastAutoHealthSyncAt: Date?
     private var heartbeatTask: Task<Void, Never>?
+    private var streamSyncTask: Task<Void, Never>?
 
     public init(
         sessionStore: AuthSessionStore = AuthSessionStore(),
@@ -240,6 +269,7 @@ public final class NomiAppState {
             async let wecomTask = api.fetchWeComConfig()
             async let appleHealthTask = api.fetchAppleHealthSummary()
             async let healthWeeklyTask = api.fetchAppleHealthWeeklyReport()
+            async let photosTask = api.fetchPhotosSummary()
             async let icostTask = api.fetchICostSummary()
             async let skillsTask = api.fetchSkills()
 
@@ -264,15 +294,18 @@ public final class NomiAppState {
             self.wecomConfig = (try? await wecomTask) ?? WeComConfig()
             self.appleHealth = (try? await appleHealthTask) ?? AppleHealthState()
             self.appleHealthWeeklyReport = (try? await healthWeeklyTask) ?? nil
+            self.photosState = (try? await photosTask) ?? PhotosState()
             self.icostState = (try? await icostTask) ?? ICostState()
             self.skills = (try? await skillsTask) ?? []
             self.locationAuthState = locationManager.authorizationState
+            self.photosAuthState = photoLibrary.currentAuthorizationState()
 
             await sendDeviceHeartbeatNow()
             if let fetchedDevices = try? await api.fetchConnectedDevices() {
                 self.connectedDevices = fetchedDevices
             }
             startDeviceHeartbeatLoop()
+            startStreamSyncLoop()
 
             await notifications.scheduleDailyBriefingReminders(
                 morningEnabled: preferences.morningBriefingEnabled,
@@ -287,6 +320,11 @@ public final class NomiAppState {
             }
             if appleHealth.isEnabled && healthKit.isAvailable && isLocalSharingEnabled(.appleHealth) {
                 await syncAppleHealth(requestPermissionIfNeeded: false, silent: true)
+            }
+            if photosState.isEnabled && photoLibrary.isAvailable && photosAuthState.isConnected && isLocalSharingEnabled(.photos) {
+                Task { [weak self] in
+                    await self?.syncPhotosSummary(silent: true)
+                }
             }
             if isLocalSharingEnabled(.location) {
                 refreshLocationAuthState()
@@ -425,6 +463,7 @@ public final class NomiAppState {
 
     private func clearLocalSession() async {
         stopDeviceHeartbeatLoop()
+        stopStreamSyncLoop()
         sessionStore.clearAll()
         await api.updateCredentials(baseURL: NomiServerDefaults.serverURL, accessToken: "")
         currentUser = nil
@@ -460,6 +499,10 @@ public final class NomiAppState {
         mcdonaldsConfig = McDonaldsConfig()
         wecomConfig = WeComConfig()
         appleHealth = AppleHealthState()
+        photosState = PhotosState()
+        photosAuthState = photoLibrary.currentAuthorizationState()
+        pendingStreamAttachments = []
+        recentSentImages = []
         icostState = ICostState()
         connectedDevices = []
         updatingDevicePermissionKeys = []
@@ -497,7 +540,8 @@ public final class NomiAppState {
     public func sendMessage(
         _ rawContent: String,
         attachments: [StreamAttachmentInput] = [],
-        explicitSkillSlugs: [String] = []
+        explicitSkillSlugs: [String] = [],
+        replyTo: StreamMessage? = nil
     ) async {
         let trimmed = rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (!trimmed.isEmpty || !attachments.isEmpty), !isStreaming else { return }
@@ -506,8 +550,12 @@ public final class NomiAppState {
         activeStreamingSkills = []
         errorBanner = nil
 
+        let replySummary: ReplyToSummary? = replyTo.map {
+            ReplyToSummary(id: $0.id, role: $0.role, content: String($0.content.prefix(400)))
+        }
         let optimisticMeta = MessageMetadata(
-            attachments: attachments.isEmpty ? nil : attachments.map(\.summary)
+            attachments: attachments.isEmpty ? nil : attachments.map(\.summary),
+            replyTo: replySummary
         )
         let now = Date()
         let optimisticUser = StreamMessage(
@@ -526,6 +574,15 @@ public final class NomiAppState {
 
         messages.append(optimisticUser)
         messages.append(placeholderAssistant)
+
+        for att in attachments where att.kind == .image {
+            if let data = att.previewData ?? Data(base64Encoded: att.dataBase64), !data.isEmpty {
+                recentSentImages.append((filename: att.filename, data: data))
+                if recentSentImages.count > 8 {
+                    recentSentImages.removeFirst(recentSentImages.count - 8)
+                }
+            }
+        }
 
         if Self.messageNeedsLocation(trimmed) && isLocalSharingEnabled(.location) {
             refreshLocationAuthState()
@@ -553,7 +610,8 @@ public final class NomiAppState {
             let stream = await api.sendMessageStream(
                 content: trimmed,
                 attachments: attachments,
-                explicitSkillSlugs: explicitSkillSlugs
+                explicitSkillSlugs: explicitSkillSlugs,
+                replyToMessageID: replyTo?.id
             )
             for try await chunk in stream {
                 switch chunk {
@@ -921,7 +979,11 @@ public final class NomiAppState {
         }
     }
 
-    public func executeClientAction(_ action: NomiClientAction) async {
+    public func executeClientAction(_ action: NomiClientAction, message: StreamMessage? = nil) async {
+        if action.action == "save_photo" {
+            await executeSavePhotoAction(action, message: message)
+            return
+        }
         do {
             try await eventKit.executeAction(action)
             executedActionIDs.insert(action.id)
@@ -1633,7 +1695,9 @@ public final class NomiAppState {
     public func handleAppBecameActive() async {
         guard isAuthenticated else { return }
         startDeviceHeartbeatLoop()
+        startStreamSyncLoop()
         await sendDeviceHeartbeatNow()
+        await syncLatestMessagesSilently()
         guard isConnected, appleHealth.isEnabled else { return }
         if let last = lastAutoHealthSyncAt, Date().timeIntervalSince(last) < 300 {
             return
@@ -1648,6 +1712,158 @@ public final class NomiAppState {
 
     public func handleAppEnteredBackground() {
         stopDeviceHeartbeatLoop()
+        stopStreamSyncLoop()
+    }
+
+    public func startStreamSyncLoop() {
+        guard isAuthenticated else { return }
+        if let existing = streamSyncTask, !existing.isCancelled {
+            return
+        }
+        streamSyncTask = Task { @MainActor [weak self] in
+            var retryDelaySeconds: UInt64 = 2
+            var hasConnectedOnce = false
+            while !Task.isCancelled {
+                guard let self, self.isAuthenticated else { break }
+                if hasConnectedOnce {
+                    await self.syncLatestMessagesSilently()
+                }
+                do {
+                    let events = await self.api.subscribeStreamEvents()
+                    hasConnectedOnce = true
+                    retryDelaySeconds = 2
+                    for try await event in events {
+                        if Task.isCancelled { break }
+                        self.applyStreamSyncEvent(event)
+                    }
+                } catch NomiAPIError.unauthorized {
+                    break
+                } catch {
+                    // Transient network drop; fall through to reconnect with backoff.
+                }
+                if Task.isCancelled { break }
+                try? await Task.sleep(nanoseconds: retryDelaySeconds * 1_000_000_000)
+                retryDelaySeconds = min(retryDelaySeconds * 2, 15)
+            }
+        }
+    }
+
+    public func stopStreamSyncLoop() {
+        streamSyncTask?.cancel()
+        streamSyncTask = nil
+    }
+
+    public func syncLatestMessagesSilently() async {
+        guard isAuthenticated, !isStreaming else { return }
+        do {
+            let latest = try await api.fetchMessages(limit: 80)
+            let remotePlaceholders = messages.filter { $0.id.hasPrefix("remote-") }
+            var merged = latest
+            for placeholder in remotePlaceholders {
+                let alreadyFinished = latest.contains {
+                    $0.role == .assistant && abs($0.createdAt.timeIntervalSince(placeholder.createdAt)) < 10
+                        && !$0.content.isEmpty
+                        && (placeholder.content.isEmpty || $0.content.hasPrefix(String(placeholder.content.prefix(24))))
+                }
+                if !alreadyFinished {
+                    merged.append(placeholder)
+                }
+            }
+            if merged != messages {
+                messages = merged
+            }
+        } catch {
+            // Silent catch-up; avoid surfacing noisy banners on background reconnect.
+        }
+    }
+
+    private func applyStreamSyncEvent(_ event: StreamSyncEvent) {
+        switch event {
+        case let .userMessage(msg):
+            if let idx = messages.firstIndex(where: { $0.id == msg.id }) {
+                messages[idx] = msg
+            } else {
+                messages.append(msg)
+            }
+        case let .assistantStart(turnID, createdAt):
+            let remoteID = "remote-\(turnID)"
+            if !messages.contains(where: { $0.id == remoteID }) {
+                let minDate = (messages.last?.createdAt ?? createdAt).addingTimeInterval(0.001)
+                let placeholder = StreamMessage(
+                    id: remoteID,
+                    role: .assistant,
+                    content: "",
+                    createdAt: max(createdAt, minDate)
+                )
+                messages.append(placeholder)
+            }
+        case let .turnSnapshot(turnID, content, usedSkills, artifacts, createdAt):
+            let remoteID = "remote-\(turnID)"
+            let meta = MessageMetadata(
+                usedSkills: usedSkills.isEmpty ? nil : usedSkills,
+                artifacts: artifacts.isEmpty ? nil : artifacts
+            )
+            if let idx = messages.firstIndex(where: { $0.id == remoteID }) {
+                messages[idx].content = content
+                messages[idx].metadata = meta
+            } else {
+                let minDate = (messages.last?.createdAt ?? createdAt).addingTimeInterval(0.001)
+                let placeholder = StreamMessage(
+                    id: remoteID,
+                    role: .assistant,
+                    content: content,
+                    metadata: meta,
+                    createdAt: max(createdAt, minDate)
+                )
+                messages.append(placeholder)
+            }
+        case let .skillActivated(turnID, skills):
+            let remoteID = "remote-\(turnID)"
+            if let idx = messages.firstIndex(where: { $0.id == remoteID }) {
+                messages[idx].metadata.usedSkills = skills
+            }
+        case let .artifactCreated(turnID, artifact):
+            let remoteID = "remote-\(turnID)"
+            if let idx = messages.firstIndex(where: { $0.id == remoteID }) {
+                var list = messages[idx].metadata.artifacts ?? []
+                if !list.contains(where: { $0.id == artifact.id }) {
+                    list.append(artifact)
+                    messages[idx].metadata.artifacts = list
+                }
+            }
+        case let .delta(turnID, text):
+            let remoteID = "remote-\(turnID)"
+            if let idx = messages.firstIndex(where: { $0.id == remoteID }) {
+                messages[idx].content += text
+            } else {
+                let minDate = (messages.last?.createdAt ?? Date()).addingTimeInterval(0.001)
+                messages.append(
+                    StreamMessage(
+                        id: remoteID,
+                        role: .assistant,
+                        content: text,
+                        createdAt: minDate
+                    )
+                )
+            }
+        case let .done(turnID, finalAssistant):
+            let remoteID = "remote-\(turnID)"
+            if let idx = messages.firstIndex(where: { $0.id == remoteID }) {
+                messages[idx] = finalAssistant
+            } else if let idx = messages.firstIndex(where: { $0.id == finalAssistant.id }) {
+                messages[idx] = finalAssistant
+            } else {
+                messages.append(finalAssistant)
+            }
+        case let .messageDeleted(id):
+            messages.removeAll { $0.id == id }
+        case let .memoriesExtracted(newMemories):
+            for mem in newMemories {
+                if !memories.contains(where: { $0.id == mem.id }) {
+                    memories.insert(mem, at: 0)
+                }
+            }
+        }
     }
 
     public func refreshAppleHealthSummary() async {
@@ -1826,6 +2042,209 @@ public final class NomiAppState {
         }
     }
 
+    // MARK: - Apple Photos (iPhone-only)
+
+    public func refreshPhotosAuthState() {
+        photosAuthState = photoLibrary.currentAuthorizationState()
+    }
+
+    public func refreshPhotosSummary() async {
+        refreshPhotosAuthState()
+        guard isConnected else { return }
+        if let fetched = try? await api.fetchPhotosSummary() {
+            photosState = fetched
+        }
+    }
+
+    @discardableResult
+    public func connectAndSyncPhotos() async -> Bool {
+        guard photoLibrary.isAvailable else {
+            showToast("Photos 仅支持在 iPhone 上连接")
+            return false
+        }
+        let status = await photoLibrary.requestReadWriteAuthorization()
+        photosAuthState = status
+        guard status.isConnected else {
+            if status == .denied || status == .restricted {
+                showToast("未获得照片权限，请在系统设置中开启")
+            }
+            await sendDeviceHeartbeatNow()
+            return false
+        }
+        let synced = await syncPhotosSummary(silent: false)
+        if synced != nil {
+            if let patched = try? await api.updateDevicePermissions(
+                deviceID: localDeviceID,
+                patches: [
+                    DevicePermissionPatch(
+                        key: .photos,
+                        sharingEnabled: true,
+                        systemStatus: status.toDeviceSystemAuthStatus,
+                        lastUploadedAt: synced?.syncedAt ?? Date()
+                    )
+                ]
+            ) {
+                mergeDevice(patched)
+            }
+            return true
+        }
+        return false
+    }
+
+    @discardableResult
+    public func syncPhotosSummary(silent: Bool = false) async -> PhotosState? {
+        guard !isSyncingPhotos else { return nil }
+        refreshPhotosAuthState()
+        guard photoLibrary.isAvailable else {
+            await refreshPhotosSummary()
+            return photosState
+        }
+        guard photosAuthState.isConnected else {
+            if !silent {
+                showToast("尚未获得照片访问权限")
+            }
+            return nil
+        }
+        isSyncingPhotos = true
+        defer { isSyncingPhotos = false }
+
+        do {
+            let profile = currentDeviceProfile
+            let draft = try await photoLibrary.fetchLibrarySnapshot(
+                deviceID: localDeviceID,
+                deviceName: profile.deviceName,
+                osVersion: profile.osVersion
+            )
+            guard isConnected else { return nil }
+            let synced = try await api.syncPhotosSummary(draft)
+            photosState = synced
+            deviceIdentityStore.recordUpload(for: .photos, at: synced.syncedAt ?? Date())
+            await sendDeviceHeartbeatNow()
+            if !silent {
+                showToast("已连接 Photos")
+            }
+            return synced
+        } catch {
+            if !silent {
+                errorBanner = error.localizedDescription
+            }
+            return nil
+        }
+    }
+
+    public func setPhotosEnabled(_ enabled: Bool) async {
+        let previous = photosState.isEnabled
+        photosState.isEnabled = enabled
+        do {
+            let updated = try await api.updatePhotosEnabled(enabled)
+            photosState = updated
+            if currentDeviceProfile.deviceType == .iphone {
+                refreshPhotosAuthState()
+                if let patched = try? await api.updateDevicePermissions(
+                    deviceID: localDeviceID,
+                    patches: [
+                        DevicePermissionPatch(
+                            key: .photos,
+                            sharingEnabled: enabled,
+                            systemStatus: photosAuthState.toDeviceSystemAuthStatus,
+                            lastUploadedAt: updated.syncedAt
+                        )
+                    ]
+                ) {
+                    mergeDevice(patched)
+                }
+            }
+            showToast(enabled ? "已开启 Photos" : "已暂停 Photos")
+        } catch {
+            photosState.isEnabled = previous
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func searchLocalPhotos(action: NomiClientAction) async throws -> [LocalPhotoAssetSummary] {
+        guard photoLibrary.isAvailable else {
+            throw PhotoLibraryServiceError.unavailableOnDevice
+        }
+        refreshPhotosAuthState()
+        guard photosAuthState.isConnected else {
+            throw PhotoLibraryServiceError.permissionDenied
+        }
+        return try await photoLibrary.searchAssets(action: action)
+    }
+
+    public func loadLocalPhotoThumbnail(localIdentifier: String, size: CGSize) async -> Data? {
+        await photoLibrary.loadThumbnailData(localIdentifier: localIdentifier, targetSize: size)
+    }
+
+    public func loadLocalPhotoPreview(localIdentifier: String) async -> Data? {
+        await photoLibrary.loadThumbnailData(localIdentifier: localIdentifier, targetSize: CGSize(width: 900, height: 900))
+    }
+
+    public func attachLocalPhotoToStream(localIdentifier: String, suggestedPrompt: String? = nil) async {
+        do {
+            let attachment = try await photoLibrary.loadImageAttachment(localIdentifier: localIdentifier)
+            pendingStreamAttachments.append(attachment)
+            if let suggestedPrompt, composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                composerText = suggestedPrompt
+            }
+            selectedTab = .stream
+            navigateToStreamTrigger += 1
+            showToast("已添加照片到输入框")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    public func saveImageDataToPhotos(_ data: Data) async -> Bool {
+        guard photoLibrary.isAvailable else {
+            showToast("仅支持在 iPhone 上保存至相册")
+            return false
+        }
+        do {
+            try await photoLibrary.saveImageDataToLibrary(data)
+            showToast("已保存到系统相册")
+            return true
+        } catch {
+            errorBanner = error.localizedDescription
+            return false
+        }
+    }
+
+    public func executeSavePhotoAction(_ action: NomiClientAction, message: StreamMessage?) async {
+        guard photoLibrary.isAvailable else {
+            showToast("仅支持在 iPhone 上保存至相册")
+            return
+        }
+        // 1. Prefer image artifact attached to this assistant message
+        if let artifacts = message?.metadata.artifacts {
+            let imageExts = [".png", ".jpg", ".jpeg", ".webp", ".heic"]
+            if let imgArt = artifacts.first(where: { art in
+                let lower = art.filename.lowercased()
+                return imageExts.contains(where: { lower.hasSuffix($0) }) || art.mimeType.lowercased().hasPrefix("image/")
+            }) {
+                do {
+                    let data = try await api.downloadArtifact(artifactID: imgArt.id)
+                    if await saveImageDataToPhotos(data) {
+                        executedActionIDs.insert(action.id)
+                    }
+                    return
+                } catch {
+                    errorBanner = "下载图片失败：\(error.localizedDescription)"
+                    return
+                }
+            }
+        }
+        // 2. Fallback to most recently sent image in current session
+        if let latestImage = recentSentImages.last {
+            if await saveImageDataToPhotos(latestImage.data) {
+                executedActionIDs.insert(action.id)
+            }
+            return
+        }
+        showToast("当前对话中没有可保存的图片")
+    }
+
     // MARK: - Connected Devices & System Authorizations
 
     public func isLocalSharingEnabled(_ key: DevicePermissionKey) -> Bool {
@@ -1953,6 +2372,26 @@ public final class NomiAppState {
                 )
                 reportedUploadAt = synced?.syncedAt ?? appleHealth.syncedAt ?? deviceIdentityStore.lastUploadDate(for: .appleHealth)
 
+            case .photos:
+                guard photoLibrary.isAvailable else {
+                    showToast("Photos 仅支持在 iPhone 上连接")
+                    return
+                }
+                let authStatus = await photoLibrary.requestReadWriteAuthorization()
+                photosAuthState = authStatus
+                reportedStatus = authStatus.toDeviceSystemAuthStatus
+                if !authStatus.isConnected {
+                    _ = try? await api.updateDevicePermissions(
+                        deviceID: deviceID,
+                        patches: [DevicePermissionPatch(key: .photos, sharingEnabled: false, systemStatus: authStatus.toDeviceSystemAuthStatus)]
+                    )
+                    await refreshConnectedDevices(sendHeartbeatFirst: false)
+                    showToast("照片权限未开启，请点击「管理系统授权」前往系统设置开启")
+                    return
+                }
+                let synced = await syncPhotosSummary(silent: true)
+                reportedUploadAt = synced?.syncedAt ?? photosState.syncedAt ?? deviceIdentityStore.lastUploadDate(for: .photos)
+
             case .calendar:
                 let granted = await eventKit.requestCalendarAccess()
                 let ekAuth = await eventKit.authorizationStates()
@@ -1998,6 +2437,14 @@ public final class NomiAppState {
                 if let updatedHealth = try? await api.updateAppleHealthEnabled(false) {
                     appleHealth = updatedHealth
                 }
+            } else if key == .photos {
+                if let updatedPhotos = try? await api.updatePhotosEnabled(false) {
+                    photosState = updatedPhotos
+                }
+            }
+        } else if !isCurrent && key == .photos {
+            if let updatedPhotos = try? await api.updatePhotosEnabled(enabled) {
+                photosState = updatedPhotos
             }
         }
 
@@ -2071,6 +2518,14 @@ public final class NomiAppState {
                     lastUploadedAt: deviceIdentityStore.lastUploadDate(for: .appleHealth) ?? appleHealth.syncedAt
                 )
             )
+            refreshPhotosAuthState()
+            reports.append(
+                DevicePermissionReport(
+                    key: .photos,
+                    systemStatus: photosAuthState.toDeviceSystemAuthStatus,
+                    lastUploadedAt: deviceIdentityStore.lastUploadDate(for: .photos) ?? photosState.syncedAt
+                )
+            )
         }
 
         reports.append(
@@ -2113,7 +2568,18 @@ public final class NomiAppState {
         }
     }
 
-    private func showToast(_ text: String) {
+    public func deleteMessage(_ message: StreamMessage) async {
+        guard !message.id.hasPrefix("streaming-") else { return }
+        do {
+            try await api.deleteStreamMessage(id: message.id)
+            messages.removeAll { $0.id == message.id }
+            showToast("已删除")
+        } catch {
+            errorBanner = "删除消息失败：\(error.localizedDescription)"
+        }
+    }
+
+    public func showToast(_ text: String) {
         toastMessage = text
         Task {
             try? await Task.sleep(for: .seconds(2.5))

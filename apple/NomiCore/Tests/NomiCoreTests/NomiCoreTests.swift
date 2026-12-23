@@ -818,4 +818,67 @@ struct NomiCoreTests {
         #expect(message.metadata.artifacts?.first?.filename == "report.pdf")
         #expect(message.metadata.artifacts?.first?.sizeBytes == 12048)
     }
+
+    @Test("NomiJSON decodes PhotosState, photo search NomiClientAction, and enforces iPhone-only PhotoLibraryManager")
+    func testPhotosModelsAndPlatformGuard() throws {
+        let stateJSON = """
+        {
+          "is_enabled": true,
+          "has_data": true,
+          "authorization_scope": "limited",
+          "device_id": "iphone-1",
+          "device_name": "iPhone 16 Pro",
+          "os_version": "18.3",
+          "total_photos": 128,
+          "total_videos": 9,
+          "favorites_count": 14,
+          "screenshots_count": 21,
+          "albums": [
+            {"id": "alb-1", "title": "旅行", "asset_count": 40, "album_type": "user"}
+          ],
+          "earliest_date": "2024-05-01T00:00:00Z",
+          "latest_date": "2026-12-23T12:00:00Z",
+          "synced_at": "2026-12-23T12:05:00Z"
+        }
+        """
+        let state = try NomiJSON.makeDecoder().decode(
+            PhotosState.self,
+            from: #require(stateJSON.data(using: .utf8))
+        )
+        #expect(state.isEnabled == true)
+        #expect(state.hasData == true)
+        #expect(state.authorizationScope == "limited")
+        #expect(state.totalPhotos == 128)
+        #expect(state.albums.first?.title == "旅行")
+
+        let actionJSON = """
+        {
+          "action": "search_photos",
+          "title": "上周的旅行照片",
+          "start_at": "2026-12-16T00:00:00+08:00",
+          "end_at": "2026-12-23T23:59:59+08:00",
+          "album": "旅行",
+          "media_type": "image",
+          "favorites_only": true,
+          "screenshots_only": false,
+          "limit": 12
+        }
+        """
+        let action = try NomiJSON.makeDecoder().decode(
+            NomiClientAction.self,
+            from: #require(actionJSON.data(using: .utf8))
+        )
+        #expect(action.action == "search_photos")
+        #expect(action.album == "旅行")
+        #expect(action.mediaType == "image")
+        #expect(action.favoritesOnly == true)
+        #expect(action.limit == 12)
+
+        #expect(DevicePermissionKey.photos.rawValue == "photos")
+        let manager = PhotoLibraryManager()
+        #if os(macOS)
+        #expect(manager.isAvailable == false)
+        #expect(manager.currentAuthorizationState() == .unsupported)
+        #endif
+    }
 }

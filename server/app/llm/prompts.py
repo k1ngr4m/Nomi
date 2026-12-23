@@ -11,6 +11,7 @@ def build_stream_system_prompt(
     location_text: str = "",
     weather_text: str = "",
     health_text: str = "",
+    photos_text: str = "",
     tencent_docs_text: str = "",
     tencent_map_text: str = "",
     wecom_text: str = "",
@@ -30,6 +31,21 @@ def build_stream_system_prompt(
         f"\n## Apple 健康数据（只读同步）\n{health_text}\n"
         "- 如用户问及睡眠、步数、运动、心率、体重、疲劳或身体状态，请直接结合以上真实数据给出温和、可执行的健康生活建议（非医疗诊断），切勿编造未记录的指标。\n"
         if health_text
+        else ""
+    )
+    photos_section = (
+        f"\n## Apple Photos 相册能力（仅限 iPhone 本地检索与保存）\n{photos_text}\n"
+        "- 仅同步了相册列表与数量摘要，原始照片保存在用户 iPhone 本地，未上传到服务端。\n"
+        "- 当用户要求查找、筛选、浏览照片或视频（按日期/时间段、相册名、照片/视频类型、个人收藏、截屏或最近拍摄）时，在回复末尾附加 `nomi_action` JSON 代码块触发 iPhone 本地检索并展示照片卡片：\n"
+        "```nomi_action\n"
+        '{"action": "search_photos", "title": "简洁中文标题", "start_at": "ISO8601起始时间或null", "end_at": "ISO8601结束时间或null", "album": "相册名或null", "media_type": "all|image|video", "favorites_only": false, "screenshots_only": false, "limit": 12, "notes": "可选检索条件摘要"}\n'
+        "```\n"
+        "- 当用户明确要求把聊天中的图片或生成的图片保存到 iPhone 相册时，在回复末尾附加：\n"
+        "```nomi_action\n"
+        '{"action": "save_photo", "title": "保存图片到相册", "notes": "可选说明"}\n'
+        "```\n"
+        "- 严禁编造未实际看到的照片画面内容；发起 `search_photos` 后请简洁告知已在 iPhone 本地筛选结果，并提示用户可点击任意照片查看大图或发送给你进一步分析。\n"
+        if photos_text
         else ""
     )
     tencent_docs_section = (
@@ -114,7 +130,7 @@ def build_stream_system_prompt(
 
 ## 当前位置
 {location_text or "暂无上报的位置信息。"}
-{weather_section}{health_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}{icost_section}{skills_section}{skill_tools_section}
+{weather_section}{health_section}{photos_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}{icost_section}{skills_section}{skill_tools_section}
 ## 今日简报摘要
 {briefing_text or "今日尚未生成简报。"}
 """

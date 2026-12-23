@@ -27,6 +27,7 @@ from app.routers import (
     location,
     mcdonalds,
     memories,
+    photos,
     settings,
     skills,
     stream,
@@ -174,6 +175,7 @@ def create_app() -> FastAPI:
     app.include_router(icost.router)
     app.include_router(wecom.router)
     app.include_router(apple_health.router)
+    app.include_router(photos.router)
     app.include_router(skills.router)
     app.include_router(artifacts.router)
     app.include_router(settings.router)

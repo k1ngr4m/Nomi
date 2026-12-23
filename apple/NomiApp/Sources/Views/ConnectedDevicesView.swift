@@ -626,6 +626,18 @@ private struct PermissionIconBadge: View {
             }
             .frame(width: 42, height: 42)
 
+        case .photos:
+            Image("LogoApplePhotos")
+                .resizable()
+                .interpolation(.high)
+                .scaledToFill()
+                .frame(width: 42, height: 42)
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(NomiTheme.hairline, lineWidth: 0.6)
+                )
+
         case .calendar:
             ZStack {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)

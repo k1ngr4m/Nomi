@@ -265,7 +265,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Nomi.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = WA7U45K5KU;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -275,6 +275,8 @@
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Nomi 仅以只读方式读取你的 Apple 健康数据（活动、睡眠、心率、体能训练与身体指标等），用于在对话与晨间简报中提供更贴合身体状态的建议。";
 				INFOPLIST_KEY_NSLocationUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Nomi 需要获得写入权限，以便在你的指示下将图片保存至系统相册。";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Nomi 仅在你的指示下访问已授权的照片与视频，用于按日期、相册或媒体类型查找照片，以及保存图片至相册，不会私自扫描或上传你的整个相册。";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Nomi 需要访问你的提醒事项，以汇总未完成待办并在对话中为你添加提醒。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -302,7 +304,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Nomi.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = WA7U45K5KU;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -312,6 +314,8 @@
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Nomi 仅以只读方式读取你的 Apple 健康数据（活动、睡眠、心率、体能训练与身体指标等），用于在对话与晨间简报中提供更贴合身体状态的建议。";
 				INFOPLIST_KEY_NSLocationUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Nomi 需要获得写入权限，以便在你的指示下将图片保存至系统相册。";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Nomi 仅在你的指示下访问已授权的照片与视频，用于按日期、相册或媒体类型查找照片，以及保存图片至相册，不会私自扫描或上传你的整个相册。";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Nomi 需要访问你的提醒事项，以汇总未完成待办并在对话中为你添加提醒。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

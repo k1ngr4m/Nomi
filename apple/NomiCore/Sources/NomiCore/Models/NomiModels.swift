@@ -8,12 +8,19 @@ public enum MessageRole: String, Codable, Sendable {
 }
 
 public struct NomiClientAction: Codable, Sendable, Equatable, Identifiable {
-    public var id: String { "\(action)-\(title)-\(startAt ?? "")" }
+    public var id: String {
+        "\(action)-\(title)-\(startAt ?? "")-\(endAt ?? "")-\(album ?? "")-\(mediaType ?? "")"
+    }
     public let action: String
     public let title: String
     public let startAt: String?
     public let endAt: String?
     public let notes: String?
+    public let album: String?
+    public let mediaType: String?
+    public let favoritesOnly: Bool?
+    public let screenshotsOnly: Bool?
+    public let limit: Int?
 
     enum CodingKeys: String, CodingKey {
         case action
@@ -21,14 +28,35 @@ public struct NomiClientAction: Codable, Sendable, Equatable, Identifiable {
         case startAt = "start_at"
         case endAt = "end_at"
         case notes
+        case album
+        case mediaType = "media_type"
+        case favoritesOnly = "favorites_only"
+        case screenshotsOnly = "screenshots_only"
+        case limit
     }
 
-    public init(action: String, title: String, startAt: String? = nil, endAt: String? = nil, notes: String? = nil) {
+    public init(
+        action: String,
+        title: String,
+        startAt: String? = nil,
+        endAt: String? = nil,
+        notes: String? = nil,
+        album: String? = nil,
+        mediaType: String? = nil,
+        favoritesOnly: Bool? = nil,
+        screenshotsOnly: Bool? = nil,
+        limit: Int? = nil
+    ) {
         self.action = action
         self.title = title
         self.startAt = startAt
         self.endAt = endAt
         self.notes = notes
+        self.album = album
+        self.mediaType = mediaType
+        self.favoritesOnly = favoritesOnly
+        self.screenshotsOnly = screenshotsOnly
+        self.limit = limit
     }
 }
 
@@ -208,12 +236,25 @@ public struct GeneratedArtifact: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+public struct ReplyToSummary: Codable, Sendable, Equatable {
+    public let id: String
+    public let role: MessageRole
+    public let content: String
+
+    public init(id: String, role: MessageRole, content: String) {
+        self.id = id
+        self.role = role
+        self.content = content
+    }
+}
+
 public struct MessageMetadata: Codable, Sendable, Equatable {
     public var clientActions: [NomiClientAction]?
     public var memoryIDs: [String]?
     public var attachments: [MessageAttachmentSummary]?
     public var usedSkills: [UsedSkillSummary]?
     public var artifacts: [GeneratedArtifact]?
+    public var replyTo: ReplyToSummary?
 
     enum CodingKeys: String, CodingKey {
         case clientActions = "client_actions"
@@ -221,6 +262,7 @@ public struct MessageMetadata: Codable, Sendable, Equatable {
         case attachments
         case usedSkills = "used_skills"
         case artifacts
+        case replyTo = "reply_to"
     }
 
     public init(
@@ -228,13 +270,15 @@ public struct MessageMetadata: Codable, Sendable, Equatable {
         memoryIDs: [String]? = nil,
         attachments: [MessageAttachmentSummary]? = nil,
         usedSkills: [UsedSkillSummary]? = nil,
-        artifacts: [GeneratedArtifact]? = nil
+        artifacts: [GeneratedArtifact]? = nil,
+        replyTo: ReplyToSummary? = nil
     ) {
         self.clientActions = clientActions
         self.memoryIDs = memoryIDs
         self.attachments = attachments
         self.usedSkills = usedSkills
         self.artifacts = artifacts
+        self.replyTo = replyTo
     }
 }
 
@@ -2336,6 +2380,7 @@ public enum ConnectedDeviceType: String, Codable, Sendable, Equatable {
 public enum DevicePermissionKey: String, Codable, Sendable, CaseIterable, Identifiable, Equatable {
     case location
     case appleHealth = "apple_health"
+    case photos
     case calendar
     case reminders
 
@@ -2345,9 +2390,218 @@ public enum DevicePermissionKey: String, Codable, Sendable, CaseIterable, Identi
         switch self {
         case .location: return "当前位置"
         case .appleHealth: return "Apple 健康"
+        case .photos: return "Photos"
         case .calendar: return "日历"
         case .reminders: return "提醒事项"
         }
+    }
+}
+
+// MARK: - Apple Photos (iPhone-only)
+
+public enum PhotosAuthorizationState: String, Sendable, Equatable {
+    case notDetermined
+    case authorized
+    case limited
+    case denied
+    case restricted
+    case unsupported
+
+    public var isConnected: Bool {
+        self == .authorized || self == .limited
+    }
+
+    public var toDeviceSystemAuthStatus: DeviceSystemAuthStatus {
+        switch self {
+        case .authorized, .limited:
+            return .authorized
+        case .denied:
+            return .denied
+        case .restricted:
+            return .restricted
+        case .notDetermined:
+            return .notDetermined
+        case .unsupported:
+            return .unsupported
+        }
+    }
+}
+
+public struct PhotoAlbumSummary: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var title: String
+    public var assetCount: Int
+    public var albumType: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case assetCount = "asset_count"
+        case albumType = "album_type"
+    }
+
+    public init(id: String = "", title: String, assetCount: Int = 0, albumType: String = "user") {
+        self.id = id.isEmpty ? title : id
+        self.title = title
+        self.assetCount = assetCount
+        self.albumType = albumType
+    }
+}
+
+public struct PhotosSyncDraft: Encodable, Sendable {
+    public var deviceID: String
+    public var deviceName: String
+    public var osVersion: String
+    public var authorizationScope: String
+    public var totalPhotos: Int
+    public var totalVideos: Int
+    public var favoritesCount: Int
+    public var screenshotsCount: Int
+    public var albums: [PhotoAlbumSummary]
+    public var earliestDate: Date?
+    public var latestDate: Date?
+    public var syncedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case deviceID = "device_id"
+        case deviceName = "device_name"
+        case osVersion = "os_version"
+        case authorizationScope = "authorization_scope"
+        case totalPhotos = "total_photos"
+        case totalVideos = "total_videos"
+        case favoritesCount = "favorites_count"
+        case screenshotsCount = "screenshots_count"
+        case albums
+        case earliestDate = "earliest_date"
+        case latestDate = "latest_date"
+        case syncedAt = "synced_at"
+    }
+
+    public init(
+        deviceID: String = "",
+        deviceName: String = "",
+        osVersion: String = "",
+        authorizationScope: String = "full",
+        totalPhotos: Int = 0,
+        totalVideos: Int = 0,
+        favoritesCount: Int = 0,
+        screenshotsCount: Int = 0,
+        albums: [PhotoAlbumSummary] = [],
+        earliestDate: Date? = nil,
+        latestDate: Date? = nil,
+        syncedAt: Date? = nil
+    ) {
+        self.deviceID = deviceID
+        self.deviceName = deviceName
+        self.osVersion = osVersion
+        self.authorizationScope = authorizationScope
+        self.totalPhotos = totalPhotos
+        self.totalVideos = totalVideos
+        self.favoritesCount = favoritesCount
+        self.screenshotsCount = screenshotsCount
+        self.albums = albums
+        self.earliestDate = earliestDate
+        self.latestDate = latestDate
+        self.syncedAt = syncedAt
+    }
+}
+
+public struct PhotosState: Codable, Sendable, Equatable {
+    public var isEnabled: Bool
+    public var hasData: Bool
+    public var authorizationScope: String
+    public var deviceID: String
+    public var deviceName: String
+    public var osVersion: String
+    public var totalPhotos: Int
+    public var totalVideos: Int
+    public var favoritesCount: Int
+    public var screenshotsCount: Int
+    public var albums: [PhotoAlbumSummary]
+    public var earliestDate: Date?
+    public var latestDate: Date?
+    public var syncedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case isEnabled = "is_enabled"
+        case hasData = "has_data"
+        case authorizationScope = "authorization_scope"
+        case deviceID = "device_id"
+        case deviceName = "device_name"
+        case osVersion = "os_version"
+        case totalPhotos = "total_photos"
+        case totalVideos = "total_videos"
+        case favoritesCount = "favorites_count"
+        case screenshotsCount = "screenshots_count"
+        case albums
+        case earliestDate = "earliest_date"
+        case latestDate = "latest_date"
+        case syncedAt = "synced_at"
+    }
+
+    public init(
+        isEnabled: Bool = false,
+        hasData: Bool = false,
+        authorizationScope: String = "none",
+        deviceID: String = "",
+        deviceName: String = "",
+        osVersion: String = "",
+        totalPhotos: Int = 0,
+        totalVideos: Int = 0,
+        favoritesCount: Int = 0,
+        screenshotsCount: Int = 0,
+        albums: [PhotoAlbumSummary] = [],
+        earliestDate: Date? = nil,
+        latestDate: Date? = nil,
+        syncedAt: Date? = nil
+    ) {
+        self.isEnabled = isEnabled
+        self.hasData = hasData
+        self.authorizationScope = authorizationScope
+        self.deviceID = deviceID
+        self.deviceName = deviceName
+        self.osVersion = osVersion
+        self.totalPhotos = totalPhotos
+        self.totalVideos = totalVideos
+        self.favoritesCount = favoritesCount
+        self.screenshotsCount = screenshotsCount
+        self.albums = albums
+        self.earliestDate = earliestDate
+        self.latestDate = latestDate
+        self.syncedAt = syncedAt
+    }
+}
+
+public enum LocalPhotoMediaType: String, Sendable, Equatable {
+    case image
+    case video
+}
+
+public struct LocalPhotoAssetSummary: Sendable, Identifiable, Equatable {
+    public let id: String
+    public let mediaType: LocalPhotoMediaType
+    public let creationDate: Date?
+    public let duration: TimeInterval
+    public let pixelWidth: Int
+    public let pixelHeight: Int
+    public let isFavorite: Bool
+
+    public init(
+        id: String,
+        mediaType: LocalPhotoMediaType,
+        creationDate: Date?,
+        duration: TimeInterval,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        isFavorite: Bool
+    ) {
+        self.id = id
+        self.mediaType = mediaType
+        self.creationDate = creationDate
+        self.duration = duration
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.isFavorite = isFavorite
     }
 }
 

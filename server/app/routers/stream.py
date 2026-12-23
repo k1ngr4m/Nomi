@@ -1,12 +1,20 @@
-from fastapi import APIRouter, Depends, Query
+import asyncio
+from collections.abc import AsyncGenerator
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
 from app.db.database import get_db
 from app.db.models import User
-from app.schemas import StreamMessageOut, StreamSendRequest
-from app.services.stream_service import list_stream_messages, stream_user_turn
+from app.schemas import StreamMessageDeleteResponse, StreamMessageOut, StreamSendRequest
+from app.services.stream_events import format_sse_event, stream_event_bus
+from app.services.stream_service import (
+    delete_stream_message,
+    list_stream_messages,
+    stream_user_turn,
+)
 
 router = APIRouter(
     prefix="/api/stream",
@@ -26,9 +34,65 @@ async def get_messages(
     )
 
 
+@router.get("/events")
+async def stream_events(
+    request: Request,
+    client_id: str | None = Query(default=None, max_length=64),
+    current_user: User = Depends(get_current_user),
+) -> StreamingResponse:
+    async def event_generator() -> AsyncGenerator[str, None]:
+        queue = stream_event_bus.subscribe(current_user.id, client_id=client_id)
+        try:
+            yield ": connected\n\n"
+            for snap in stream_event_bus.active_turns_for(
+                current_user.id, exclude_client_id=client_id
+            ):
+                yield format_sse_event("turn_snapshot", snap.to_payload())
+
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    frame = await asyncio.wait_for(queue.get(), timeout=25.0)
+                    yield frame
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            stream_event_bus.unsubscribe(current_user.id, queue)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.delete("/messages/{message_id}", response_model=StreamMessageDeleteResponse)
+async def remove_message(
+    message_id: str,
+    x_nomi_client_id: str | None = Header(default=None, alias="X-Nomi-Client-Id"),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> StreamMessageDeleteResponse:
+    deleted = await delete_stream_message(
+        db,
+        user_id=current_user.id,
+        message_id=message_id,
+        origin_client_id=x_nomi_client_id,
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Message not found")
+    return StreamMessageDeleteResponse(deleted=True, id=message_id)
+
+
 @router.post("/send")
 async def send_message(
     payload: StreamSendRequest,
+    x_nomi_client_id: str | None = Header(default=None, alias="X-Nomi-Client-Id"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
@@ -40,6 +104,8 @@ async def send_message(
         provider_id=payload.provider_id,
         client_timezone=payload.client_timezone,
         explicit_skill_slugs=payload.explicit_skill_slugs,
+        reply_to_message_id=payload.reply_to_message_id,
+        origin_client_id=x_nomi_client_id,
     )
     return StreamingResponse(
         generator,

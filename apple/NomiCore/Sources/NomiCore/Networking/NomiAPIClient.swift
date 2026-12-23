@@ -29,10 +29,30 @@ public enum StreamSSEChunk: Sendable {
     case done(StreamMessage)
 }
 
+public enum StreamSyncEvent: Sendable {
+    case userMessage(StreamMessage)
+    case assistantStart(turnID: String, createdAt: Date)
+    case turnSnapshot(
+        turnID: String,
+        content: String,
+        usedSkills: [UsedSkillSummary],
+        artifacts: [GeneratedArtifact],
+        createdAt: Date
+    )
+    case skillActivated(turnID: String, skills: [UsedSkillSummary])
+    case artifactCreated(turnID: String, artifact: GeneratedArtifact)
+    case delta(turnID: String, text: String)
+    case done(turnID: String, message: StreamMessage)
+    case messageDeleted(id: String)
+    case memoriesExtracted([MemoryItem])
+}
+
 public actor NomiAPIClient {
     private var baseURL: String
     private var accessToken: String
     private let session: URLSession
+    private let eventStreamSession: URLSession
+    private let clientSyncID: String
 
     public init(
         baseURL: String = NomiServerDefaults.serverURL,
@@ -42,6 +62,12 @@ public actor NomiAPIClient {
         self.baseURL = baseURL
         self.accessToken = accessToken
         self.session = session
+        self.clientSyncID = UUID().uuidString
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 3600
+        config.timeoutIntervalForResource = 0
+        config.waitsForConnectivity = true
+        self.eventStreamSession = URLSession(configuration: config)
     }
 
     public func updateCredentials(baseURL: String, accessToken: String) {
@@ -272,15 +298,31 @@ public actor NomiAPIClient {
         return try await send(req)
     }
 
+    public func deleteStreamMessage(id: String) async throws {
+        var req = try makeRequest(path: "/api/stream/messages/\(id)", method: "DELETE")
+        req.setValue(clientSyncID, forHTTPHeaderField: "X-Nomi-Client-Id")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 { throw NomiAPIError.unauthorized }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+    }
+
     public func sendMessageStream(
         content: String,
         attachments: [StreamAttachmentInput] = [],
         providerID: String? = nil,
-        explicitSkillSlugs: [String] = []
+        explicitSkillSlugs: [String] = [],
+        replyToMessageID: String? = nil
     ) -> AsyncThrowingStream<StreamSSEChunk, Error> {
         let baseURLSnapshot = baseURL
         let tokenSnapshot = accessToken
         let sessionSnapshot = session
+        let clientIDSnapshot = clientSyncID
 
         return AsyncThrowingStream { continuation in
             let task = Task {
@@ -295,12 +337,14 @@ public actor NomiAPIClient {
                         let provider_id: String?
                         let client_timezone: String
                         let explicit_skill_slugs: [String]
+                        let reply_to_message_id: String?
                     }
                     var request = URLRequest(url: url)
                     request.httpMethod = "POST"
                     request.timeoutInterval = 120
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    request.setValue(clientIDSnapshot, forHTTPHeaderField: "X-Nomi-Client-Id")
                     if !tokenSnapshot.isEmpty {
                         request.setValue("Bearer \(tokenSnapshot)", forHTTPHeaderField: "Authorization")
                     }
@@ -310,7 +354,8 @@ public actor NomiAPIClient {
                             attachments: attachments,
                             provider_id: providerID,
                             client_timezone: TimeZone.current.identifier,
-                            explicit_skill_slugs: explicitSkillSlugs
+                            explicit_skill_slugs: explicitSkillSlugs,
+                            reply_to_message_id: replyToMessageID
                         )
                     )
 
@@ -394,6 +439,156 @@ public actor NomiAPIClient {
         case "done":
             if let msg = try? decoder.decode(StreamMessage.self, from: data) {
                 continuation.yield(.done(msg))
+            }
+        default:
+            break
+        }
+    }
+
+    public func subscribeStreamEvents() -> AsyncThrowingStream<StreamSyncEvent, Error> {
+        let baseURLSnapshot = baseURL
+        let tokenSnapshot = accessToken
+        let sessionSnapshot = eventStreamSession
+        let clientIDSnapshot = clientSyncID
+
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let normalizedBase = baseURLSnapshot.hasSuffix("/") ? String(baseURLSnapshot.dropLast()) : baseURLSnapshot
+                    var components = URLComponents(string: normalizedBase + "/api/stream/events")
+                    components?.queryItems = [URLQueryItem(name: "client_id", value: clientIDSnapshot)]
+                    guard let url = components?.url else {
+                        throw NomiAPIError.invalidURL
+                    }
+
+                    var request = URLRequest(url: url)
+                    request.httpMethod = "GET"
+                    request.timeoutInterval = 3600
+                    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    if !tokenSnapshot.isEmpty {
+                        request.setValue("Bearer \(tokenSnapshot)", forHTTPHeaderField: "Authorization")
+                    }
+
+                    let (bytes, response) = try await sessionSnapshot.bytes(for: request)
+                    guard let http = response as? HTTPURLResponse else {
+                        throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+                    }
+                    if http.statusCode == 401 {
+                        throw NomiAPIError.unauthorized
+                    }
+                    guard (200...299).contains(http.statusCode) else {
+                        throw NomiAPIError.serverError(statusCode: http.statusCode, message: "Event stream failed")
+                    }
+
+                    let decoder = NomiJSON.makeDecoder()
+                    var parser = SSELineParser()
+                    var lineBuffer: [UInt8] = []
+
+                    for try await byte in bytes {
+                        if byte == 0x0A {
+                            let line = String(decoding: lineBuffer, as: UTF8.self)
+                            lineBuffer.removeAll(keepingCapacity: true)
+                            if let event = parser.feed(line: line) {
+                                Self.dispatchSyncSSE(event: event, decoder: decoder, continuation: continuation)
+                            }
+                        } else if byte != 0x0D {
+                            lineBuffer.append(byte)
+                        }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    private static func dispatchSyncSSE(
+        event: SSEEvent,
+        decoder: JSONDecoder,
+        continuation: AsyncThrowingStream<StreamSyncEvent, Error>.Continuation
+    ) {
+        guard let data = event.data.data(using: .utf8) else { return }
+        switch event.event {
+        case "user_message":
+            if let msg = try? decoder.decode(StreamMessage.self, from: data) {
+                continuation.yield(.userMessage(msg))
+            }
+        case "assistant_start":
+            struct StartPayload: Decodable {
+                let turn_id: String
+                let created_at: Date?
+            }
+            if let payload = try? decoder.decode(StartPayload.self, from: data) {
+                continuation.yield(.assistantStart(turnID: payload.turn_id, createdAt: payload.created_at ?? Date()))
+            }
+        case "turn_snapshot":
+            struct SnapshotPayload: Decodable {
+                let turn_id: String
+                let content: String
+                let used_skills: [UsedSkillSummary]?
+                let artifacts: [GeneratedArtifact]?
+                let created_at: Date?
+            }
+            if let payload = try? decoder.decode(SnapshotPayload.self, from: data) {
+                continuation.yield(
+                    .turnSnapshot(
+                        turnID: payload.turn_id,
+                        content: payload.content,
+                        usedSkills: payload.used_skills ?? [],
+                        artifacts: payload.artifacts ?? [],
+                        createdAt: payload.created_at ?? Date()
+                    )
+                )
+            }
+        case "skill_activated":
+            struct SkillPayload: Decodable {
+                let turn_id: String
+                let skills: [UsedSkillSummary]
+            }
+            if let payload = try? decoder.decode(SkillPayload.self, from: data) {
+                continuation.yield(.skillActivated(turnID: payload.turn_id, skills: payload.skills))
+            }
+        case "artifact_created":
+            struct ArtifactPayload: Decodable {
+                let turn_id: String
+                let artifact: GeneratedArtifact
+            }
+            if let payload = try? decoder.decode(ArtifactPayload.self, from: data) {
+                continuation.yield(.artifactCreated(turnID: payload.turn_id, artifact: payload.artifact))
+            }
+        case "delta":
+            struct DeltaPayload: Decodable {
+                let turn_id: String
+                let text: String
+            }
+            if let payload = try? decoder.decode(DeltaPayload.self, from: data) {
+                continuation.yield(.delta(turnID: payload.turn_id, text: payload.text))
+            }
+        case "done":
+            struct DonePayload: Decodable {
+                let turn_id: String
+                let message: StreamMessage
+            }
+            if let payload = try? decoder.decode(DonePayload.self, from: data) {
+                continuation.yield(.done(turnID: payload.turn_id, message: payload.message))
+            }
+        case "message_deleted":
+            struct DeletePayload: Decodable {
+                let id: String
+            }
+            if let payload = try? decoder.decode(DeletePayload.self, from: data) {
+                continuation.yield(.messageDeleted(id: payload.id))
+            }
+        case "memories_extracted":
+            struct MemPayload: Decodable {
+                let memories: [MemoryItem]
+            }
+            if let payload = try? decoder.decode(MemPayload.self, from: data) {
+                continuation.yield(.memoriesExtracted(payload.memories))
             }
         default:
             break
@@ -1072,6 +1267,33 @@ public actor NomiAPIClient {
 
     public func clearAppleHealthData() async throws -> AppleHealthState {
         let req = try makeRequest(path: "/api/apple-health/data", method: "DELETE")
+        return try await send(req)
+    }
+
+    // MARK: - Apple Photos (iPhone-only)
+
+    public func fetchPhotosSummary() async throws -> PhotosState {
+        let req = try makeRequest(path: "/api/photos/summary")
+        return try await send(req)
+    }
+
+    public func updatePhotosEnabled(_ isEnabled: Bool) async throws -> PhotosState {
+        struct Body: Encodable {
+            let is_enabled: Bool
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(is_enabled: isEnabled))
+        let req = try makeRequest(path: "/api/photos/config", method: "PUT", body: data)
+        return try await send(req)
+    }
+
+    public func syncPhotosSummary(_ draft: PhotosSyncDraft) async throws -> PhotosState {
+        let data = try NomiJSON.makeEncoder().encode(draft)
+        let req = try makeRequest(path: "/api/photos/sync", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func clearPhotosData() async throws -> PhotosState {
+        let req = try makeRequest(path: "/api/photos/data", method: "DELETE")
         return try await send(req)
     }
 

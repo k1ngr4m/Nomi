@@ -34,12 +34,18 @@ class StreamSendRequest(BaseModel):
     provider_id: str | None = None
     client_timezone: str | None = None
     explicit_skill_slugs: list[str] = Field(default_factory=list, max_length=2)
+    reply_to_message_id: str | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
     def _validate_content_or_attachments(self) -> "StreamSendRequest":
         if not self.content.strip() and not self.attachments:
             raise ValueError("content or attachments must be provided")
         return self
+
+
+class StreamMessageDeleteResponse(BaseModel):
+    deleted: bool = True
+    id: str
 
 
 MemoryCategoryLiteral = Literal[
@@ -793,7 +799,50 @@ class AppleHealthWeeklyReportOut(BaseModel):
     generated_at: datetime
 
 
-DevicePermissionKey = Literal["location", "apple_health", "calendar", "reminders"]
+class PhotoAlbumSummary(BaseModel):
+    id: str = ""
+    title: str
+    asset_count: int = 0
+    album_type: str = "user"
+
+
+class PhotosSyncRequest(BaseModel):
+    device_id: str = Field(default="", max_length=80)
+    device_name: str = Field(default="", max_length=120)
+    os_version: str = Field(default="", max_length=32)
+    authorization_scope: Literal["full", "limited"] = "full"
+    total_photos: int = Field(default=0, ge=0)
+    total_videos: int = Field(default=0, ge=0)
+    favorites_count: int = Field(default=0, ge=0)
+    screenshots_count: int = Field(default=0, ge=0)
+    albums: list[PhotoAlbumSummary] = Field(default_factory=list)
+    earliest_date: datetime | None = None
+    latest_date: datetime | None = None
+    synced_at: datetime | None = None
+
+
+class PhotosConfigIn(BaseModel):
+    is_enabled: bool
+
+
+class PhotosStateOut(BaseModel):
+    is_enabled: bool = False
+    has_data: bool = False
+    authorization_scope: Literal["none", "full", "limited"] = "none"
+    device_id: str = ""
+    device_name: str = ""
+    os_version: str = ""
+    total_photos: int = 0
+    total_videos: int = 0
+    favorites_count: int = 0
+    screenshots_count: int = 0
+    albums: list[PhotoAlbumSummary] = Field(default_factory=list)
+    earliest_date: datetime | None = None
+    latest_date: datetime | None = None
+    synced_at: datetime | None = None
+
+
+DevicePermissionKey = Literal["location", "apple_health", "photos", "calendar", "reminders"]
 DeviceSystemAuthStatus = Literal[
     "authorized", "denied", "not_determined", "restricted", "unsupported"
 ]

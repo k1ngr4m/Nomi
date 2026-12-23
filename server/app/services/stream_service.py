@@ -45,6 +45,11 @@ from app.services.apple_health_service import (
     get_apple_health_state,
     is_health_detailed_query,
 )
+from app.services.photos_service import (
+    format_photos_for_prompt,
+    get_photos_state,
+)
+from app.services.stream_events import stream_event_bus
 
 logger = logging.getLogger(__name__)
 ACTION_BLOCK_RE = re.compile(r"```nomi_action\s*([\s\S]*?)```", re.MULTILINE)
@@ -88,6 +93,32 @@ async def list_stream_messages(
     res = await db.execute(stmt)
     rows = list(reversed(res.scalars().all()))
     return [message_to_out(r) for r in rows]
+
+
+async def delete_stream_message(
+    db: AsyncSession,
+    user_id: str,
+    message_id: str,
+    origin_client_id: str | None = None,
+) -> bool:
+    res = await db.execute(
+        select(StreamMessage).where(
+            StreamMessage.id == message_id,
+            StreamMessage.user_id == user_id,
+        )
+    )
+    msg = res.scalar_one_or_none()
+    if msg is None:
+        return False
+    await db.delete(msg)
+    await db.commit()
+    stream_event_bus.publish(
+        user_id,
+        "message_deleted",
+        {"id": message_id},
+        exclude_client_id=origin_client_id,
+    )
+    return True
 
 
 def _extract_client_actions(text: str) -> tuple[str, list[dict]]:
@@ -142,11 +173,22 @@ def _decode_text_attachment(att: StreamAttachmentIn) -> str | None:
 def _build_user_llm_content(
     text: str,
     attachments: list[StreamAttachmentIn],
+    reply_to_msg: StreamMessage | None = None,
 ) -> str | list[dict[str, Any]]:
+    quoted_prefix = ""
+    if reply_to_msg is not None and reply_to_msg.content.strip():
+        sender_label = "用户之前发送" if reply_to_msg.role == "user" else "Nomi 之前回复"
+        quoted_body = reply_to_msg.content.strip()[:1500]
+        quoted_prefix = f"[引用回复 · {sender_label}]\n{quoted_body}\n[/引用回复]"
+
     if not attachments:
-        return text
+        if quoted_prefix and text:
+            return f"{quoted_prefix}\n\n{text}"
+        return quoted_prefix or text
 
     text_sections: list[str] = []
+    if quoted_prefix:
+        text_sections.append(quoted_prefix)
     if text:
         text_sections.append(text)
 
@@ -201,6 +243,41 @@ async def stream_user_turn(
     provider_id: str | None = None,
     client_timezone: str | None = None,
     explicit_skill_slugs: list[str] | None = None,
+    reply_to_message_id: str | None = None,
+    origin_client_id: str | None = None,
+    router: LLMRouter = llm_router,
+) -> AsyncGenerator[str, None]:
+    turn_id = str(uuid.uuid4())
+    try:
+        async for chunk in _stream_user_turn_body(
+            db=db,
+            user_id=user_id,
+            content=content,
+            attachments=attachments,
+            provider_id=provider_id,
+            client_timezone=client_timezone,
+            explicit_skill_slugs=explicit_skill_slugs,
+            reply_to_message_id=reply_to_message_id,
+            origin_client_id=origin_client_id,
+            turn_id=turn_id,
+            router=router,
+        ):
+            yield chunk
+    finally:
+        stream_event_bus.finish_turn(user_id, turn_id)
+
+
+async def _stream_user_turn_body(
+    db: AsyncSession,
+    user_id: str,
+    content: str,
+    attachments: list[StreamAttachmentIn] | None = None,
+    provider_id: str | None = None,
+    client_timezone: str | None = None,
+    explicit_skill_slugs: list[str] | None = None,
+    reply_to_message_id: str | None = None,
+    origin_client_id: str | None = None,
+    turn_id: str = "",
     router: LLMRouter = llm_router,
 ) -> AsyncGenerator[str, None]:
     attachment_list = list(attachments or [])
@@ -219,6 +296,22 @@ async def stream_user_turn(
     if attachment_summaries:
         user_metadata["attachments"] = attachment_summaries
 
+    reply_to_msg: StreamMessage | None = None
+    if reply_to_message_id:
+        ref_res = await db.execute(
+            select(StreamMessage).where(
+                StreamMessage.id == reply_to_message_id,
+                StreamMessage.user_id == user_id,
+            )
+        )
+        reply_to_msg = ref_res.scalar_one_or_none()
+        if reply_to_msg is not None:
+            user_metadata["reply_to"] = {
+                "id": reply_to_msg.id,
+                "role": reply_to_msg.role,
+                "content": reply_to_msg.content[:400],
+            }
+
     # 1. Persist user message
     user_msg = StreamMessage(
         user_id=user_id,
@@ -230,7 +323,28 @@ async def stream_user_turn(
     await db.commit()
     await db.refresh(user_msg)
 
-    yield _sse_event("user_message", message_to_out(user_msg).model_dump(mode="json"))
+    user_msg_payload = message_to_out(user_msg).model_dump(mode="json")
+    yield _sse_event("user_message", user_msg_payload)
+
+    turn_started_at = datetime.now(timezone.utc)
+    stream_event_bus.publish(
+        user_id,
+        "user_message",
+        user_msg_payload,
+        exclude_client_id=origin_client_id,
+    )
+    stream_event_bus.start_turn(
+        user_id,
+        turn_id=turn_id,
+        origin_client_id=origin_client_id,
+        created_at=turn_started_at,
+    )
+    stream_event_bus.publish(
+        user_id,
+        "assistant_start",
+        {"turn_id": turn_id, "created_at": turn_started_at.isoformat()},
+        exclude_client_id=origin_client_id,
+    )
 
     # 2. Assemble context (preferences, memories, schedule, today's briefing, recent stream)
     prefs = await get_preferences(db, user_id)
@@ -257,6 +371,7 @@ async def stream_user_turn(
     today_briefing_text = await get_today_briefings_context_text(db, user_id)
     latest_location = await get_latest_location(db, user_id)
     apple_health_state = await get_apple_health_state(db, user_id)
+    photos_state = await get_photos_state(db, user_id)
 
     recent_res = await db.execute(
         select(StreamMessage)
@@ -391,6 +506,13 @@ async def stream_user_turn(
     used_skill_summaries = [a.to_summary().model_dump(mode="json") for a in activated_skills]
     if used_skill_summaries:
         yield _sse_event("skill_activated", {"skills": used_skill_summaries})
+        stream_event_bus.set_turn_skills(user_id, turn_id, used_skill_summaries)
+        stream_event_bus.publish(
+            user_id,
+            "skill_activated",
+            {"turn_id": turn_id, "skills": used_skill_summaries},
+            exclude_client_id=origin_client_id,
+        )
 
     skill_tool_outcome = await run_skill_tools_if_needed(
         db=db,
@@ -407,6 +529,13 @@ async def stream_user_turn(
     ]
     for art_dict in created_artifact_dicts:
         yield _sse_event("artifact_created", art_dict)
+        stream_event_bus.add_turn_artifact(user_id, turn_id, art_dict)
+        stream_event_bus.publish(
+            user_id,
+            "artifact_created",
+            {"turn_id": turn_id, "artifact": art_dict},
+            exclude_client_id=origin_client_id,
+        )
 
     skills_prompt_text = format_skills_for_prompt(activated_skills)
 
@@ -416,6 +545,7 @@ async def stream_user_turn(
     health_text = format_apple_health_for_prompt(
         apple_health_state, tz_name=tz_name, detailed=health_detailed
     )
+    photos_text = format_photos_for_prompt(photos_state, tz_name=tz_name)
 
     system_prompt = build_stream_system_prompt(
         user_name=prefs.user_name,
@@ -427,6 +557,7 @@ async def stream_user_turn(
         location_text=format_location_for_prompt(latest_location, tz_name=tz_name),
         weather_text=weather_text,
         health_text=health_text,
+        photos_text=photos_text,
         tencent_docs_text=tencent_docs_text,
         tencent_map_text=tencent_map_text,
         wecom_text=wecom_text,
@@ -442,7 +573,12 @@ async def stream_user_turn(
         if row.role in ("user", "assistant") and row.content.strip():
             llm_messages.append({"role": row.role, "content": row.content})
     llm_messages.append(
-        {"role": "user", "content": _build_user_llm_content(user_msg.content, attachment_list)}
+        {
+            "role": "user",
+            "content": _build_user_llm_content(
+                user_msg.content, attachment_list, reply_to_msg=reply_to_msg
+            ),
+        }
     )
 
     # 3. Stream tokens from LLM
@@ -451,11 +587,25 @@ async def stream_user_turn(
         async for token in router.stream_chat(provider, llm_messages, temperature=0.6):
             accumulated.append(token)
             yield _sse_event("delta", {"text": token})
+            stream_event_bus.append_turn_delta(user_id, turn_id, token)
+            stream_event_bus.publish(
+                user_id,
+                "delta",
+                {"turn_id": turn_id, "text": token},
+                exclude_client_id=origin_client_id,
+            )
     except Exception as exc:
         logger.exception("LLM streaming error")
         err_text = f"抱歉，调用大模型时出现错误：{format_llm_error(exc)}"
         accumulated.append(err_text)
         yield _sse_event("delta", {"text": err_text})
+        stream_event_bus.append_turn_delta(user_id, turn_id, err_text)
+        stream_event_bus.publish(
+            user_id,
+            "delta",
+            {"turn_id": turn_id, "text": err_text},
+            exclude_client_id=origin_client_id,
+        )
 
     full_raw = "".join(accumulated)
     cleaned_text, actions = _extract_client_actions(full_raw)
@@ -510,9 +660,21 @@ async def stream_user_turn(
         router=router,
     )
     if extracted:
-        yield _sse_event(
+        extracted_payload = {"memories": [m.model_dump(mode="json") for m in extracted]}
+        yield _sse_event("memories_extracted", extracted_payload)
+        stream_event_bus.publish(
+            user_id,
             "memories_extracted",
-            {"memories": [m.model_dump(mode="json") for m in extracted]},
+            extracted_payload,
+            exclude_client_id=origin_client_id,
         )
 
-    yield _sse_event("done", message_to_out(assistant_msg).model_dump(mode="json"))
+    assistant_payload = message_to_out(assistant_msg).model_dump(mode="json")
+    stream_event_bus.publish(
+        user_id,
+        "done",
+        {"turn_id": turn_id, "message": assistant_payload},
+        exclude_client_id=origin_client_id,
+    )
+    stream_event_bus.finish_turn(user_id, turn_id)
+    yield _sse_event("done", assistant_payload)

@@ -25,6 +25,9 @@ struct StreamView: View {
     @State private var forceShowSkillPopup: Bool = false
     @State private var downloadingArtifactID: String?
     @State private var previewArtifactURL: URL?
+    @State private var replyingToMessage: StreamMessage?
+    @State private var selectingTextMessage: StreamMessage?
+    @State private var pendingDeleteMessage: StreamMessage?
 
     private let maxAttachmentCount = 5
     private let maxFileBytes = 10 * 1024 * 1024
@@ -78,15 +81,33 @@ struct StreamView: View {
                                 .padding(.vertical, 6)
 
                                 ForEach(group.messages) { msg in
+                                    let isActionable = !msg.id.hasPrefix("streaming-")
+                                        && !msg.id.hasPrefix("remote-")
+                                        && !(state.isStreaming && msg.id == state.messages.last?.id && msg.content.isEmpty)
                                     MessageRowView(
                                         message: msg,
+                                        state: state,
                                         executedActionIDs: state.executedActionIDs,
                                         downloadingArtifactID: downloadingArtifactID,
+                                        isActionable: isActionable,
                                         onExecuteAction: { action in
-                                            Task { await state.executeClientAction(action) }
+                                            Task { await state.executeClientAction(action, message: msg) }
                                         },
                                         onOpenArtifact: { artifact in
                                             openArtifact(artifact)
+                                        },
+                                        onCopy: {
+                                            copyMessage(msg)
+                                        },
+                                        onReply: {
+                                            replyingToMessage = msg
+                                            isComposerFocused = true
+                                        },
+                                        onSelectText: {
+                                            selectingTextMessage = msg
+                                        },
+                                        onDelete: {
+                                            pendingDeleteMessage = msg
                                         }
                                     )
                                     .id(msg.id)
@@ -158,11 +179,51 @@ struct StreamView: View {
             handleFileImport(result)
         }
         .quickLookPreview($previewArtifactURL)
+        #if os(iOS)
+        .sheet(item: $selectingTextMessage) { msg in
+            MessageTextSelectionSheet(
+                text: msg.content,
+                onCopyAll: {
+                    copyMessage(msg)
+                }
+            )
+        }
+        #endif
+        .alert(
+            "删除这条消息？",
+            isPresented: Binding(
+                get: { pendingDeleteMessage != nil },
+                set: { if !$0 { pendingDeleteMessage = nil } }
+            ),
+            presenting: pendingDeleteMessage
+        ) { msg in
+            Button("删除", role: .destructive) {
+                if replyingToMessage?.id == msg.id {
+                    replyingToMessage = nil
+                }
+                pendingDeleteMessage = nil
+                Task { await state.deleteMessage(msg) }
+            }
+            Button("取消", role: .cancel) {
+                pendingDeleteMessage = nil
+            }
+        } message: { _ in
+            Text("删除后将从历史对话中永久移除，无法恢复。")
+        }
         .onChange(of: state.composerText) { _, newValue in
             slashHighlightIndex = 0
             if forceShowSkillPopup && SlashSkillMatcher.activeQuery(in: newValue) == nil {
                 forceShowSkillPopup = false
             }
+        }
+        .onChange(of: state.pendingStreamAttachments) { _, incoming in
+            guard !incoming.isEmpty else { return }
+            let remaining = max(0, maxAttachmentCount - pendingAttachments.count)
+            if remaining > 0 {
+                pendingAttachments.append(contentsOf: incoming.prefix(remaining))
+            }
+            state.pendingStreamAttachments = []
+            isComposerFocused = true
         }
     }
 
@@ -243,6 +304,10 @@ struct StreamView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
+                if let replying = replyingToMessage {
+                    replyComposerPreviewBar(replying)
+                }
+
                 if !selectedSkillSlugs.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -598,6 +663,7 @@ struct StreamView: View {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachmentsToSend = overrideText == nil ? pendingAttachments : []
         let skillsToSend = overrideText == nil ? selectedSkillSlugs : []
+        let replyToSend = overrideText == nil ? replyingToMessage : nil
         guard (!trimmed.isEmpty || !attachmentsToSend.isEmpty), !state.isStreaming else { return }
 
         composerResetID = UUID()
@@ -606,6 +672,7 @@ struct StreamView: View {
         if overrideText == nil {
             pendingAttachments = []
             selectedSkillSlugs = []
+            replyingToMessage = nil
         }
         #if os(iOS)
         isComposerFocused = false
@@ -621,9 +688,66 @@ struct StreamView: View {
             await state.sendMessage(
                 trimmed,
                 attachments: attachmentsToSend,
-                explicitSkillSlugs: skillsToSend
+                explicitSkillSlugs: skillsToSend,
+                replyTo: replyToSend
             )
         }
+    }
+
+    private func copyMessage(_ message: StreamMessage) {
+        let text = message.content
+        guard !text.isEmpty else { return }
+        #if canImport(UIKit)
+        UIPasteboard.general.string = text
+        #elseif canImport(AppKit)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+        state.showToast("已复制")
+    }
+
+    private func replyComposerPreviewBar(_ message: StreamMessage) -> some View {
+        let previewText: String = {
+            let clean = message.content
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty { return clean }
+            if let filename = message.metadata.attachments?.first?.filename {
+                return filename
+            }
+            return "引用消息"
+        }()
+
+        return HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                .fill(NomiTheme.accent)
+                .frame(width: 2.5, height: 28)
+
+            Text(previewText)
+                .font(.caption)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                replyingToMessage = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("取消回复")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            NomiTheme.surface,
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+        .padding(.top, 4)
     }
 
     private var activeSlashQuery: String? {
@@ -713,3 +837,63 @@ struct StreamView: View {
         }
     }
 }
+
+#if os(iOS)
+private struct MessageTextSelectionSheet: View {
+    let text: String
+    let onCopyAll: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            SelectableMessageTextView(text: text)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(NomiTheme.canvas)
+                .navigationTitle("选择文字")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("完成") {
+                            dismiss()
+                        }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("复制全部") {
+                            onCopyAll()
+                            dismiss()
+                        }
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+private struct SelectableMessageTextView: UIViewRepresentable {
+    let text: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView()
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.backgroundColor = .clear
+        tv.textContainerInset = UIEdgeInsets(top: 4, left: 0, bottom: 20, right: 0)
+        tv.textContainer.lineFragmentPadding = 0
+        tv.alwaysBounceVertical = true
+        return tv
+    }
+
+    func updateUIView(_ uiView: UITextView, context: Context) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 6
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.preferredFont(forTextStyle: .body),
+            .foregroundColor: UIColor(NomiTheme.inkPrimary),
+            .paragraphStyle: paragraph,
+        ]
+        uiView.attributedText = NSAttributedString(string: text, attributes: attrs)
+    }
+}
+#endif
