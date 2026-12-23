@@ -16,6 +16,7 @@ from app.db.database import get_session_factory, init_db
 from app.db.models import User
 from app.routers import (
     apple_health,
+    artifacts,
     auth,
     briefings,
     calendar,
@@ -27,6 +28,7 @@ from app.routers import (
     mcdonalds,
     memories,
     settings,
+    skills,
     stream,
     tencent_docs,
     tencent_map,
@@ -172,6 +174,8 @@ def create_app() -> FastAPI:
     app.include_router(icost.router)
     app.include_router(wecom.router)
     app.include_router(apple_health.router)
+    app.include_router(skills.router)
+    app.include_router(artifacts.router)
     app.include_router(settings.router)
     return app
 

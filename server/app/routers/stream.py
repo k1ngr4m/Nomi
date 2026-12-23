@@ -39,6 +39,7 @@ async def send_message(
         attachments=payload.attachments,
         provider_id=payload.provider_id,
         client_timezone=payload.client_timezone,
+        explicit_skill_slugs=payload.explicit_skill_slugs,
     )
     return StreamingResponse(
         generator,

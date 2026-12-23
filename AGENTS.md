@@ -1,12 +1,16 @@
 # Nomi — Agent Guidelines (`AGENTS.md`)
 
-本文件用于规范 AI 编程助手在 `nomi` Monorepo 中的需求澄清、分支管理、版本号管理、测试、部署与提交行为。
+本文件用于规范 AI 编程助手在 `nomi` Monorepo 中的需求澄清、分支管理、版本号管理、测试、部署与提交行为。Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.
+
+**UI-规定：布局表达关系，文案只留必要信息。** 所有新增或修改界面必须执行，设计时确定、交付前复核。优先通过分组、位置、对齐和视觉层级表达内容关系与操作顺序；布局、标题或控件已清楚表达的信息，不再添加重复的次级标签、副标题或说明。UI 只保留帮助用户理解、判断或完成操作的必要文案，删除重复说明、装饰性文字和无实际帮助的提示。不为填满留白而添加文字，也不以说明文字弥补含混的布局。精简不得损失必要的字段标签、业务口径、数量与单位、操作条件、状态与错误反馈、不可逆后果提示及无障碍名称。仅清理本次改动涉及的界面，不据此扩大为全站整改。
 
 ## 需求澄清规范（重要）
-- **遇不明确需求必须先问清楚**：当用户的需求存在歧义、边界不清、交互/技术方案有多种合理选择，或任何尚未完全理解的细节时，**必须使用 `AskUserQuestion`（`ask_question`）工具向用户提问以澄清需求**。
+
+- **遇不明确需求必须先问清楚**：当用户的需求存在歧义、边界不清、交互/技术方案有多种合理选择，或任何尚未完全理解的细节时，**必须使用** `AskUserQuestion`**（**`ask_question`**）工具向用户提问以澄清需求**。
 - **持续追问直到完全清晰**：不要猜测或擅自做主，可以连续追问直到对目标、范围、验收标准与约束完全清楚后再动手实现。
 
 ## 仓库结构
+
 - `VERSION` — Monorepo 统一版本号单一真相源（记录基础版本 `base` 以及 `server` / `ios` / `macos` 三端各自版本号）。
 - `scripts/version.py` — 跨后端与 Apple 端同步及校验版本号的工具脚本。
 - `server/` — Python 3.12 + FastAPI 自部署 24h Agent 后端（`uv` 管理本地开发环境，Docker 容器部署）。
@@ -15,6 +19,7 @@
 - `docker-compose.yml` — 单容器部署配置（通过 `NOMI_PORT` 指定宿主机映射端口）。
 
 ## 分支与发版流程（重要）
+
 - **版本开发分支命名**：统一采用 `release/vx.y.z`（例如 `release/v0.3.1`、`release/v0.4.0`），由用户评估下阶段需求后从 `main` 拉取。
 - **禁止私自提升主/次/修订版本号**：日常修复 bug 或新增小功能时，**不要**主动升级 `MAJOR.MINOR.PATCH`（如 `0.3.1` -> `0.3.2` 或 `0.4.0`），只按改动端递增 4 位开发后缀（`0.3.1.0001` -> `0.3.1.0002`）。
 - **正式发版与合并时机**：
@@ -25,6 +30,7 @@
   - 发版完成后，由用户评估后续需求定位（如 `0.3.2` 还是 `0.4.0`）再拉取新的 `release/vx.y.z` 分支。
 
 ## 版本号管理规范（重要）
+
 - **三端独立 4 段开发版本号**：
   - 基础版本采用语义化版本（SemVer）`MAJOR.MINOR.PATCH`（如 `0.3.1`）。
   - 在 `release/vx.y.z` 分支开发期间，每次修复 bug、新增功能或重新编译/部署时，**按实际改动的端独立递增 4 位开发构建号**：
@@ -61,7 +67,8 @@
   ```
 
 ## 服务端部署规则（重要）
-> **每次修改 `server/` 目录下的任何代码、依赖或 `docker-compose.yml` 后，必须同步部署到远端服务器 `ubuntu@49.235.23.27` 并验证健康检查通过。**
+
+> **每次修改** `server/` **目录下的任何代码、依赖或** `docker-compose.yml` **后，必须同步部署到远端服务器** `ubuntu@49.235.23.27` **并验证健康检查通过。**
 
 - **远端主机**：`ubuntu@49.235.23.27`
 - **远端部署目录**：`~/nomi`
@@ -81,9 +88,10 @@
 
   ssh ubuntu@49.235.23.27 'cd ~/nomi && sudo docker compose up -d --build && sleep 2 && curl -fsS http://127.0.0.1:28471/api/health'
   ```
-- **注意**：远端服务器环境变量（含 `NOMI_ACCESS_TOKEN`）保存在 `ubuntu@49.235.23.27:~/nomi/.env`，同步时**切勿覆盖或删除远端 `.env`**，也**切勿将任何真实 Token 或 API Key 提交到 Git 仓库**。
+- **注意**：远端服务器环境变量（含 `NOMI_ACCESS_TOKEN`）保存在 `ubuntu@49.235.23.27:~/nomi/.env`，同步时**切勿覆盖或删除远端** `.env`，也**切勿将任何真实 Token 或 API Key 提交到 Git 仓库**。
 
 ## 本地验证命令
+
 - **后端测试**：
   ```bash
   cd server && uv run pytest -v
@@ -100,6 +108,7 @@
   ```
 
 ## 开发约束
+
 - `apple/NomiApp/Nomi.xcodeproj/project.pbxproj` 中的 macOS 沙盒 entitlements 必须限定为 `[sdk=macosx*]`，`CODE_SIGN_IDENTITY` 保持 `"Apple Development"`，避免破坏 iOS 真机签名。
 - `apple/NomiApp/Info.plist` 中保持仅使用 `NSAllowsArbitraryLoads = true`（不要同时添加 `NSAllowsLocalNetworking = true`，否则 iOS 会忽略 `NSAllowsArbitraryLoads` 并拦截公网自部署 HTTP 请求）。
 - 后端 `server/Dockerfile` 保持直接基于 `python:3.12-slim` + 清华源 `pip` 安装，不依赖 `ghcr.io` 镜像源以确保国内服务器稳定快速构建。

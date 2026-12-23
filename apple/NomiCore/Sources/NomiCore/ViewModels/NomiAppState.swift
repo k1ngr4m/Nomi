@@ -147,6 +147,16 @@ public final class NomiAppState {
         connectedDevices.first(where: { $0.isCurrent || $0.deviceID == localDeviceID })
     }
 
+    // Skills
+    public var skills: [NomiSkill] = []
+    public var marketplaceSkills: [MarketplaceSkill] = []
+    public var isLoadingSkills: Bool = false
+    public var isLoadingMarketplace: Bool = false
+    public var activeStreamingSkills: [UsedSkillSummary] = []
+    public var enabledSkills: [NomiSkill] {
+        skills.filter(\.isEnabled)
+    }
+
     private let sessionStore: AuthSessionStore
     private let deviceIdentityStore: DeviceIdentityStore
     private let api: NomiAPIClient
@@ -231,6 +241,7 @@ public final class NomiAppState {
             async let appleHealthTask = api.fetchAppleHealthSummary()
             async let healthWeeklyTask = api.fetchAppleHealthWeeklyReport()
             async let icostTask = api.fetchICostSummary()
+            async let skillsTask = api.fetchSkills()
 
             self.messages = try await msgsTask
             let dayBundle = (try? await dayBriefingsTask) ?? DayBriefings()
@@ -254,6 +265,7 @@ public final class NomiAppState {
             self.appleHealth = (try? await appleHealthTask) ?? AppleHealthState()
             self.appleHealthWeeklyReport = (try? await healthWeeklyTask) ?? nil
             self.icostState = (try? await icostTask) ?? ICostState()
+            self.skills = (try? await skillsTask) ?? []
             self.locationAuthState = locationManager.authorizationState
 
             await sendDeviceHeartbeatNow()
@@ -275,6 +287,18 @@ public final class NomiAppState {
             }
             if appleHealth.isEnabled && healthKit.isAvailable && isLocalSharingEnabled(.appleHealth) {
                 await syncAppleHealth(requestPermissionIfNeeded: false, silent: true)
+            }
+            if isLocalSharingEnabled(.location) {
+                refreshLocationAuthState()
+                if locationAuthState == .authorized && shouldRefreshLocationNow(minInterval: 15 * 60) {
+                    Task { [weak self] in
+                        await self?.syncCurrentLocation(
+                            requestPermissionIfNeeded: false,
+                            timeoutSeconds: 10,
+                            silent: true
+                        )
+                    }
+                }
             }
         } catch NomiAPIError.unauthorized {
             await clearLocalSession()
@@ -409,6 +433,9 @@ public final class NomiAppState {
         messages = []
         composerText = ""
         isStreaming = false
+        activeStreamingSkills = []
+        skills = []
+        marketplaceSkills = []
         executedActionIDs = []
         todayBriefing = nil
         todayMorningBriefing = nil
@@ -467,11 +494,16 @@ public final class NomiAppState {
         await sendMessage(trimmed)
     }
 
-    public func sendMessage(_ rawContent: String, attachments: [StreamAttachmentInput] = []) async {
+    public func sendMessage(
+        _ rawContent: String,
+        attachments: [StreamAttachmentInput] = [],
+        explicitSkillSlugs: [String] = []
+    ) async {
         let trimmed = rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (!trimmed.isEmpty || !attachments.isEmpty), !isStreaming else { return }
 
         isStreaming = true
+        activeStreamingSkills = []
         errorBanner = nil
 
         let optimisticMeta = MessageMetadata(
@@ -497,10 +529,12 @@ public final class NomiAppState {
 
         if Self.messageNeedsLocation(trimmed) && isLocalSharingEnabled(.location) {
             refreshLocationAuthState()
-            if locationAuthState == .authorized || locationAuthState == .notDetermined {
+            if (locationAuthState == .authorized || locationAuthState == .notDetermined)
+                && shouldRefreshLocationNow(minInterval: 3 * 60)
+            {
                 await syncCurrentLocation(
                     requestPermissionIfNeeded: true,
-                    timeoutSeconds: 5,
+                    timeoutSeconds: 8,
                     silent: true
                 )
             }
@@ -516,7 +550,11 @@ public final class NomiAppState {
 
         var receivedDone = false
         do {
-            let stream = await api.sendMessageStream(content: trimmed, attachments: attachments)
+            let stream = await api.sendMessageStream(
+                content: trimmed,
+                attachments: attachments,
+                explicitSkillSlugs: explicitSkillSlugs
+            )
             for try await chunk in stream {
                 switch chunk {
                 case let .userMessage(confirmedUser):
@@ -536,6 +574,19 @@ public final class NomiAppState {
                             )
                         }
                     }
+                case let .skillActivated(usedSkills):
+                    activeStreamingSkills = usedSkills
+                    if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
+                        messages[idx].metadata.usedSkills = usedSkills
+                    }
+                case let .artifactCreated(artifact):
+                    if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
+                        var list = messages[idx].metadata.artifacts ?? []
+                        if !list.contains(where: { $0.id == artifact.id }) {
+                            list.append(artifact)
+                            messages[idx].metadata.artifacts = list
+                        }
+                    }
                 case let .delta(text):
                     if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
                         messages[idx].content += text
@@ -551,6 +602,7 @@ public final class NomiAppState {
                     }
                 case let .done(finalAssistant):
                     receivedDone = true
+                    activeStreamingSkills = []
                     if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
                         messages[idx] = finalAssistant
                     }
@@ -1191,15 +1243,25 @@ public final class NomiAppState {
     public static func messageNeedsLocation(_ text: String) -> Bool {
         let lower = text.lowercased()
         let keywords = [
-            "我在哪", "我在哪儿", "我在哪里", "当前位置", "现在位置", "所在位置", "我的位置", "定位",
+            "我在哪", "我在哪儿", "我在哪里", "在哪", "位置", "当前位置", "现在位置", "所在位置", "我的位置", "定位",
             "附近", "周边", "周围", "边上", "旁边", "这附近", "这里有", "离我", "最近",
+            "规划", "安排", "接下来", "出门", "外出", "散步", "遛狗", "出行", "出发", "行程",
+            "去哪", "吃什么", "晚饭", "午饭", "早饭", "聚餐", "约会",
             "天气", "气温", "温度", "下雨", "下雪", "空气", "雾霾", "pm2.5", "aqi", "穿什么", "穿衣",
             "带伞", "雨伞", "防晒", "紫外线", "降温", "升温", "台风", "预报", "日出", "日落", "湿度", "风力", "冷不冷", "热不热",
             "导航", "路线", "怎么去", "怎么走", "通勤", "堵车", "路况", "打车", "开车去", "多远", "多久到",
             "地铁", "公交", "骑行", "步行", "沿途", "顺路", "加油站", "充电站", "停车场", "腾讯地图",
-            "where am i", "my location", "nearby", "near me", "weather", "forecast", "rain", "umbrella", "commute", "traffic", "directions"
+            "where am i", "location", "nearby", "near me", "weather", "forecast", "rain", "umbrella",
+            "commute", "traffic", "directions", "plan the next", "go out", "walk"
         ]
         return keywords.contains { lower.contains($0) }
+    }
+
+    private func shouldRefreshLocationNow(minInterval: TimeInterval) -> Bool {
+        guard let lastUploaded = deviceIdentityStore.lastUploadDate(for: .location) else {
+            return true
+        }
+        return Date().timeIntervalSince(lastUploaded) >= minInterval
     }
 
     @discardableResult
@@ -2186,5 +2248,155 @@ public final class NomiAppState {
         } catch {
             errorBanner = error.localizedDescription
         }
+    }
+
+    // MARK: - Skills & Artifacts
+
+    public func refreshSkills() async {
+        isLoadingSkills = true
+        defer { isLoadingSkills = false }
+        do {
+            self.skills = try await api.fetchSkills()
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func refreshMarketplaceSkills() async {
+        isLoadingMarketplace = true
+        defer { isLoadingMarketplace = false }
+        do {
+            self.marketplaceSkills = try await api.fetchMarketplaceSkills()
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func toggleSkill(_ skill: NomiSkill, enabled: Bool) async {
+        if let idx = skills.firstIndex(where: { $0.id == skill.id }) {
+            skills[idx].isEnabled = enabled
+        }
+        do {
+            let updated = try await api.updateSkill(id: skill.id, isEnabled: enabled)
+            if let idx = skills.firstIndex(where: { $0.id == updated.id }) {
+                skills[idx] = updated
+            }
+        } catch {
+            if let idx = skills.firstIndex(where: { $0.id == skill.id }) {
+                skills[idx].isEnabled = !enabled
+            }
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func createSkill(from draft: SkillDraft, isEnabled: Bool = true) async throws -> NomiSkill {
+        let created = try await api.createSkill(from: draft, isEnabled: isEnabled)
+        skills = try await api.fetchSkills()
+        showToast("已创建技能「\(created.displayName)」")
+        return created
+    }
+
+    public func updateCustomSkill(
+        id: String,
+        displayName: String? = nil,
+        description: String? = nil,
+        icon: String? = nil,
+        category: SkillCategory? = nil,
+        instructionsMarkdown: String? = nil,
+        tools: [String]? = nil
+    ) async throws -> NomiSkill {
+        let updated = try await api.updateSkill(
+            id: id,
+            displayName: displayName,
+            description: description,
+            icon: icon,
+            category: category,
+            instructionsMarkdown: instructionsMarkdown,
+            tools: tools
+        )
+        if let idx = skills.firstIndex(where: { $0.id == updated.id }) {
+            skills[idx] = updated
+        } else {
+            skills = try await api.fetchSkills()
+        }
+        showToast("已保存技能修改")
+        return updated
+    }
+
+    public func deleteSkill(_ skill: NomiSkill) async -> Bool {
+        do {
+            try await api.deleteSkill(id: skill.id)
+            skills.removeAll { $0.id == skill.id }
+            if let mIdx = marketplaceSkills.firstIndex(where: { $0.slug == skill.slug }) {
+                marketplaceSkills[mIdx].installed = false
+                marketplaceSkills[mIdx].installedSkillID = nil
+            }
+            showToast("已删除技能「\(skill.displayName)」")
+            return true
+        } catch {
+            errorBanner = error.localizedDescription
+            return false
+        }
+    }
+
+    public func duplicateSkill(_ skill: NomiSkill) async -> NomiSkill? {
+        do {
+            let copy = try await api.duplicateSkill(id: skill.id)
+            skills = try await api.fetchSkills()
+            showToast("已复制为自建技能「\(copy.displayName)」")
+            return copy
+        } catch {
+            errorBanner = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func generateSkillDraft(
+        messages: [SkillGenerateMessage],
+        existingSkillID: String? = nil
+    ) async throws -> SkillGenerateResponse {
+        try await api.generateSkillDraft(messages: messages, existingSkillID: existingSkillID)
+    }
+
+    public func previewImportSkillFile(filename: String, data: Data) async throws -> SkillImportPreview {
+        try await api.importSkillFilePreview(filename: filename, fileData: data)
+    }
+
+    public func previewImportSkillURL(_ url: String) async throws -> SkillImportPreview {
+        try await api.importSkillURLPreview(url: url)
+    }
+
+    public func confirmImportSkill(_ preview: SkillImportPreview, overwrite: Bool = false) async throws -> NomiSkill {
+        let installed = try await api.confirmImportSkill(preview: preview, overwrite: overwrite)
+        skills = try await api.fetchSkills()
+        showToast("已安装技能「\(installed.displayName)」")
+        return installed
+    }
+
+    public func installMarketplaceSkill(_ item: MarketplaceSkill) async -> NomiSkill? {
+        do {
+            let installed = try await api.installMarketplaceSkill(slug: item.slug)
+            skills = try await api.fetchSkills()
+            if let mIdx = marketplaceSkills.firstIndex(where: { $0.slug == item.slug }) {
+                marketplaceSkills[mIdx].installed = true
+                marketplaceSkills[mIdx].installedSkillID = installed.id
+            }
+            showToast("已安装技能「\(installed.displayName)」")
+            return installed
+        } catch {
+            errorBanner = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func downloadArtifactToTempFile(_ artifact: GeneratedArtifact) async throws -> URL {
+        let data = try await api.downloadArtifact(artifactID: artifact.id)
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nomi-artifacts", isDirectory: true)
+            .appendingPathComponent(artifact.id, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fileURL = dir.appendingPathComponent(artifact.filename)
+        try data.write(to: fileURL, options: .atomic)
+        return fileURL
     }
 }

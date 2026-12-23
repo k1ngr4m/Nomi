@@ -205,6 +205,28 @@ _FOLLOWUP_PATTERNS = (
     "如何",
 )
 
+_WEATHER_CONTEXT_PLANNING_KEYWORDS = (
+    "规划",
+    "安排",
+    "接下来",
+    "出门",
+    "外出",
+    "散步",
+    "遛狗",
+    "出行",
+    "出发",
+    "行程",
+    "去哪",
+    "现在的位置",
+    "当前位置",
+    "我的位置",
+    "附近",
+    "周边",
+    "plan the next",
+    "next two hours",
+    "go out",
+)
+
 # In-memory TTL cache: key -> (timestamp, value)
 _response_cache: dict[str, tuple[float, Any]] = {}
 
@@ -1188,6 +1210,13 @@ def _has_weather_keyword(text: str) -> bool:
     return any(kw in lower for kw in _WEATHER_KEYWORDS)
 
 
+def is_weather_helpful_planning_turn(user_text: str) -> bool:
+    cleaned = user_text.strip().lower()
+    if not cleaned:
+        return False
+    return any(kw in cleaned for kw in _WEATHER_CONTEXT_PLANNING_KEYWORDS)
+
+
 def is_weather_related_turn(
     user_text: str,
     recent_messages: list[tuple[str, str]] | None = None,
@@ -1760,7 +1789,30 @@ async def fetch_weather_context_for_chat(
         recent_messages=recent_messages,
         last_turn_used_weather=last_turn_used_weather,
     ):
-        return "", []
+        if not is_weather_helpful_planning_turn(user_text):
+            return "", []
+        try:
+            default_loc = await _resolve_default_target(cfg, latest_location)
+            if default_loc is None:
+                return "", []
+            light_modules = {"now", "minutely", "alerts"}
+            bundle = await _fetch_weather_bundle_for_location(
+                cfg,
+                default_loc,
+                light_modules,
+                now_local=now_local,
+            )
+            if not any(bundle.get(k) for k in light_modules):
+                return "", []
+            return _format_single_bundle(bundle), [
+                {
+                    "location": bundle["location"]["display_name"],
+                    "modules": sorted(light_modules),
+                }
+            ]
+        except Exception as exc:
+            logger.debug("Lightweight planning weather fetch skipped: %s", exc)
+            return "", []
 
     plan = await plan_weather_query(
         user_text=user_text,

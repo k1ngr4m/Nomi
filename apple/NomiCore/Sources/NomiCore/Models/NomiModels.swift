@@ -129,25 +129,112 @@ public struct MessageAttachmentSummary: Codable, Sendable, Identifiable, Equatab
     }
 }
 
+public struct UsedSkillSummary: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { slug }
+    public let slug: String
+    public let displayName: String
+    public let description: String
+    public let triggerMode: String
+
+    enum CodingKeys: String, CodingKey {
+        case slug
+        case displayName = "display_name"
+        case description
+        case triggerMode = "trigger_mode"
+    }
+
+    public init(
+        slug: String,
+        displayName: String,
+        description: String = "",
+        triggerMode: String = "auto"
+    ) {
+        self.slug = slug
+        self.displayName = displayName
+        self.description = description
+        self.triggerMode = triggerMode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.slug = try c.decode(String.self, forKey: .slug)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? slug
+        self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        self.triggerMode = try c.decodeIfPresent(String.self, forKey: .triggerMode) ?? "auto"
+    }
+}
+
+public struct GeneratedArtifact: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let skillSlug: String
+    public let filename: String
+    public let mimeType: String
+    public let sizeBytes: Int
+    public let createdAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case skillSlug = "skill_slug"
+        case filename
+        case mimeType = "mime_type"
+        case sizeBytes = "size_bytes"
+        case createdAt = "created_at"
+    }
+
+    public init(
+        id: String,
+        skillSlug: String = "",
+        filename: String,
+        mimeType: String,
+        sizeBytes: Int = 0,
+        createdAt: Date? = nil
+    ) {
+        self.id = id
+        self.skillSlug = skillSlug
+        self.filename = filename
+        self.mimeType = mimeType
+        self.sizeBytes = sizeBytes
+        self.createdAt = createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.skillSlug = try c.decodeIfPresent(String.self, forKey: .skillSlug) ?? ""
+        self.filename = try c.decode(String.self, forKey: .filename)
+        self.mimeType = try c.decodeIfPresent(String.self, forKey: .mimeType) ?? "application/octet-stream"
+        self.sizeBytes = try c.decodeIfPresent(Int.self, forKey: .sizeBytes) ?? 0
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
+    }
+}
+
 public struct MessageMetadata: Codable, Sendable, Equatable {
     public var clientActions: [NomiClientAction]?
     public var memoryIDs: [String]?
     public var attachments: [MessageAttachmentSummary]?
+    public var usedSkills: [UsedSkillSummary]?
+    public var artifacts: [GeneratedArtifact]?
 
     enum CodingKeys: String, CodingKey {
         case clientActions = "client_actions"
         case memoryIDs = "memory_ids"
         case attachments
+        case usedSkills = "used_skills"
+        case artifacts
     }
 
     public init(
         clientActions: [NomiClientAction]? = nil,
         memoryIDs: [String]? = nil,
-        attachments: [MessageAttachmentSummary]? = nil
+        attachments: [MessageAttachmentSummary]? = nil,
+        usedSkills: [UsedSkillSummary]? = nil,
+        artifacts: [GeneratedArtifact]? = nil
     ) {
         self.clientActions = clientActions
         self.memoryIDs = memoryIDs
         self.attachments = attachments
+        self.usedSkills = usedSkills
+        self.artifacts = artifacts
     }
 }
 
@@ -2643,5 +2730,265 @@ public struct ICostState: Codable, Sendable, Equatable {
         self.topCategoriesCurrentMonth = topCategoriesCurrentMonth
         self.recentRecords = recentRecords
         self.syncToken = syncToken
+    }
+}
+
+// MARK: - Skills Models
+
+public enum SkillSourceType: String, Codable, Sendable {
+    case official
+    case community
+    case custom
+
+    public var displayLabel: String {
+        switch self {
+        case .official: return "官方"
+        case .community: return "社区"
+        case .custom: return "自建"
+        }
+    }
+}
+
+public enum SkillCategory: String, Codable, Sendable, CaseIterable, Identifiable {
+    case document
+    case writing
+    case productivity
+    case research
+    case custom
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .document: return "文档处理"
+        case .writing: return "写作润色"
+        case .productivity: return "效率工作流"
+        case .research: return "信息研读"
+        case .custom: return "通用自建"
+        }
+    }
+}
+
+public struct SkillReferenceFile: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { name }
+    public let name: String
+    public let content: String
+
+    public init(name: String, content: String) {
+        self.name = name
+        self.content = content
+    }
+}
+
+public struct NomiSkill: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let slug: String
+    public let displayName: String
+    public let description: String
+    public let icon: String
+    public let category: SkillCategory
+    public let sourceType: SkillSourceType
+    public let sourceURL: String
+    public let author: String
+    public let version: String
+    public let instructionsMarkdown: String
+    public let references: [SkillReferenceFile]
+    public let tools: [String]
+    public let toolLabels: [String]
+    public let hasUnsupportedScripts: Bool
+    public let unsupportedScripts: [String]
+    public var isEnabled: Bool
+    public let usageCount: Int
+    public let lastUsedAt: Date?
+    public let createdAt: Date
+    public let updatedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case slug
+        case displayName = "display_name"
+        case description
+        case icon
+        case category
+        case sourceType = "source_type"
+        case sourceURL = "source_url"
+        case author
+        case version
+        case instructionsMarkdown = "instructions_md"
+        case references
+        case tools
+        case toolLabels = "tool_labels"
+        case hasUnsupportedScripts = "has_unsupported_scripts"
+        case unsupportedScripts = "unsupported_scripts"
+        case isEnabled = "is_enabled"
+        case usageCount = "usage_count"
+        case lastUsedAt = "last_used_at"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.slug = try c.decode(String.self, forKey: .slug)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? slug
+        self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        self.icon = try c.decodeIfPresent(String.self, forKey: .icon) ?? "wand.and.stars"
+        self.category = try c.decodeIfPresent(SkillCategory.self, forKey: .category) ?? .custom
+        self.sourceType = try c.decodeIfPresent(SkillSourceType.self, forKey: .sourceType) ?? .custom
+        self.sourceURL = try c.decodeIfPresent(String.self, forKey: .sourceURL) ?? ""
+        self.author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
+        self.version = try c.decodeIfPresent(String.self, forKey: .version) ?? "1.0.0"
+        self.instructionsMarkdown = try c.decodeIfPresent(String.self, forKey: .instructionsMarkdown) ?? ""
+        self.references = try c.decodeIfPresent([SkillReferenceFile].self, forKey: .references) ?? []
+        self.tools = try c.decodeIfPresent([String].self, forKey: .tools) ?? []
+        self.toolLabels = try c.decodeIfPresent([String].self, forKey: .toolLabels) ?? []
+        self.hasUnsupportedScripts = try c.decodeIfPresent(Bool.self, forKey: .hasUnsupportedScripts) ?? false
+        self.unsupportedScripts = try c.decodeIfPresent([String].self, forKey: .unsupportedScripts) ?? []
+        self.isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        self.usageCount = try c.decodeIfPresent(Int.self, forKey: .usageCount) ?? 0
+        self.lastUsedAt = try c.decodeIfPresent(Date.self, forKey: .lastUsedAt)
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+    }
+}
+
+public struct SkillDraft: Codable, Sendable, Equatable {
+    public var slug: String
+    public var displayName: String
+    public var description: String
+    public var icon: String
+    public var category: SkillCategory
+    public var instructionsMarkdown: String
+    public var tools: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case slug
+        case displayName = "display_name"
+        case description
+        case icon
+        case category
+        case instructionsMarkdown = "instructions_md"
+        case tools
+    }
+
+    public init(
+        slug: String,
+        displayName: String,
+        description: String,
+        icon: String = "wand.and.stars",
+        category: SkillCategory = .custom,
+        instructionsMarkdown: String,
+        tools: [String] = []
+    ) {
+        self.slug = slug
+        self.displayName = displayName
+        self.description = description
+        self.icon = icon
+        self.category = category
+        self.instructionsMarkdown = instructionsMarkdown
+        self.tools = tools
+    }
+}
+
+public struct SkillGenerateMessage: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let role: String
+    public let content: String
+
+    enum CodingKeys: String, CodingKey {
+        case role
+        case content
+    }
+
+    public init(id: String = UUID().uuidString, role: String, content: String) {
+        self.id = id
+        self.role = role
+        self.content = content
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = UUID().uuidString
+        self.role = try c.decode(String.self, forKey: .role)
+        self.content = try c.decode(String.self, forKey: .content)
+    }
+}
+
+public struct SkillGenerateResponse: Codable, Sendable, Equatable {
+    public let reply: String
+    public let draft: SkillDraft
+}
+
+public struct SkillImportPreview: Codable, Sendable, Equatable {
+    public var slug: String
+    public var displayName: String
+    public var description: String
+    public var icon: String
+    public var category: SkillCategory
+    public var instructionsMarkdown: String
+    public var references: [SkillReferenceFile]
+    public var tools: [String]
+    public var sourceType: SkillSourceType
+    public var sourceURL: String
+    public var author: String
+    public var version: String
+    public var hasUnsupportedScripts: Bool
+    public var unsupportedScripts: [String]
+    public var warnings: [String]
+    public var alreadyExists: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case slug
+        case displayName = "display_name"
+        case description
+        case icon
+        case category
+        case instructionsMarkdown = "instructions_md"
+        case references
+        case tools
+        case sourceType = "source_type"
+        case sourceURL = "source_url"
+        case author
+        case version
+        case hasUnsupportedScripts = "has_unsupported_scripts"
+        case unsupportedScripts = "unsupported_scripts"
+        case warnings
+        case alreadyExists = "already_exists"
+    }
+}
+
+public struct MarketplaceSkill: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { slug }
+    public let slug: String
+    public let displayName: String
+    public let description: String
+    public let icon: String
+    public let category: SkillCategory
+    public let author: String
+    public let version: String
+    public let tags: [String]
+    public let tools: [String]
+    public let toolLabels: [String]
+    public let sourceURL: String
+    public let instructionsPreview: String
+    public var installed: Bool
+    public var installedSkillID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case slug
+        case displayName = "display_name"
+        case description
+        case icon
+        case category
+        case author
+        case version
+        case tags
+        case tools
+        case toolLabels = "tool_labels"
+        case sourceURL = "source_url"
+        case instructionsPreview = "instructions_preview"
+        case installed
+        case installedSkillID = "installed_skill_id"
     }
 }
