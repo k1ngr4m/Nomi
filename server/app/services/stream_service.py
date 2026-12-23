@@ -23,6 +23,7 @@ from app.services.email_service import format_emails_for_prompt, list_recent_ema
 from app.services.memory_service import (
     extract_memories_from_turn,
     format_memories_for_prompt,
+    get_profile_memory,
     search_memories,
 )
 from app.services.settings_service import get_preferences, resolve_provider_spec
@@ -234,9 +235,16 @@ async def stream_user_turn(
 
     provider = await resolve_provider_spec(db, user_id, provider_id=provider_id)
     query_for_memory = trimmed_content or " ".join(att.filename for att in attachment_list)
-    relevant_memories = await search_memories(
+    profile_memory = await get_profile_memory(db, user_id=user_id)
+    raw_relevant_memories = await search_memories(
         db, user_id=user_id, query=query_for_memory, limit=8, provider=provider, router=router
     )
+    relevant_memories = [
+        m for m in raw_relevant_memories if m.doc_slug != "profile"
+    ][:6]
+    profile_text = ""
+    if profile_memory is not None and profile_memory.content.strip():
+        profile_text = profile_memory.content.strip()[:2800]
     upcoming_events = await list_upcoming_events(db, user_id, days_ahead=7)
     recent_emails = await list_recent_emails(db, user_id, limit=12)
     today_briefing_text = await get_today_briefings_context_text(db, user_id)
@@ -377,6 +385,7 @@ async def stream_user_turn(
         wecom_text=wecom_text,
         mcdonalds_text=mcdonalds_text,
         icost_text=icost_text,
+        profile_text=profile_text,
     )
 
     llm_messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]

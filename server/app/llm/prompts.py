@@ -16,6 +16,7 @@ def build_stream_system_prompt(
     wecom_text: str = "",
     mcdonalds_text: str = "",
     icost_text: str = "",
+    profile_text: str = "",
 ) -> str:
     weather_section = (
         f"\n## 实时天气与气象数据（和风天气）\n{weather_text}\n"
@@ -69,6 +70,12 @@ def build_stream_system_prompt(
         if icost_text
         else ""
     )
+    profile_section = (
+        f"\n## 关于用户的核心档案（Living Profile，常驻背景）\n{profile_text}\n"
+        "- 请将以上档案作为你了解用户的长期底色自然融入回答，尊重其中标注的时间边界与未确认项，切勿生硬背诵「我的数据库里写着……」。\n"
+        if profile_text
+        else ""
+    )
     return f"""你是 Nomi，{user_name} 的专属主动式个人 AI 助理（理念类似 Today AI：“懂你所想，为你先行”）。
 
 当前本地时间：{now_local.strftime('%Y-%m-%d %H:%M (%A)')}
@@ -80,8 +87,8 @@ def build_stream_system_prompt(
 ```nomi_action
 {{"action": "create_calendar_event" | "create_reminder", "title": "标题", "start_at": "ISO8601时间或null", "end_at": "ISO8601时间或null", "notes": "备注"}}
 ```
-
-## 关于用户的长期记忆
+{profile_section}
+## 相关长期记忆与数据源档案
 {memories_text or "暂无已记录的长期记忆。"}
 
 ## 近期日程与未完成提醒
@@ -118,16 +125,121 @@ MEMORY_EXTRACTION_PROMPT = """你是一个个人记忆提取器。请分析下�
 """
 
 
-def build_memory_extraction_prompt(custom_folders: list[str] | None = None) -> str:
+def build_memory_extraction_prompt(
+    custom_folders: list[str] | None = None,
+    existing_memories_text: str = "",
+    today_str: str = "",
+) -> str:
     folders = [f.strip() for f in (custom_folders or []) if f and f.strip()]
-    if not folders:
-        return MEMORY_EXTRACTION_PROMPT
-    folder_list = "、".join(f"「{name}」" for name in folders[:30])
-    return (
-        MEMORY_EXTRACTION_PROMPT
-        + f"\n用户还创建了以下自定义文件夹：{folder_list}。\n"
-        + "如果某条记忆明显属于其中一个自定义文件夹，请在 JSON 中将 \"folder\" 字段填为对应的文件夹原名（否则填 null）。\n"
+    date_tag = today_str or datetime.now().strftime("%Y-%m-%d")
+    prompt = f"""你是一个个人活记忆整理器。请分析下面这一轮用户与助理的对话，提取值得长期记住的个人信息，并优先合并到已有相似记忆中，避免产生重复碎条。
+
+只提取明确、稳定、有长期价值的信息，忽略一次性寒暄或临时问答。
+每条记忆分类必须是以下八选一：
+- work: 工作职责、职业、职场事项、团队协作
+- life: 日常生活、居住、消费、出行与生活安排
+- preference: 个人习惯、沟通偏好、作息与审美偏好
+- interest: 兴趣爱好、关注领域、学习方向、娱乐喜好
+- health: 健康状况、睡眠习惯、运动健身、饮食或身体特征
+- person: 提到的人物及其与用户的关系/背景
+- project: 正在推进的项目、目标、计划
+- fact: 其他长期事实、身份、常用设备或工具
+
+要求：
+1. 每条新增或补充的事实建议带上来源日期前缀（如 `from Chat ({date_tag}): ...`）。
+2. 如果新信息是对下方某条已有记忆的补充、修正或深化，请设置 `"action": "update"`、`"target_id": "<已有记忆id>"`，并输出**合并后的完整正文**（保留旧有效信息 + 融入新信息）。
+3. 如果新信息与已有记忆完全重复，无需输出（或返回空数组 `[]`）。
+4. 仅在确实是全新主题时设置 `"action": "add"`。
+
+请严格返回 JSON 数组（不要包含任何额外说明），如果没有值得记住的新信息则返回 []：
+[
+  {{"action": "add|update", "target_id": null, "title": "简短清晰的标题（不超过20字）", "category": "work|life|preference|interest|health|person|project|fact", "folder": null, "content": "清晰完整的结构化陈述（可用 Markdown 要点并带 from Chat ({date_tag}): 溯源）", "importance": 1到5的整数}}
+]
+"""
+    if existing_memories_text and existing_memories_text.strip():
+        prompt += f"\n## 已有相关记忆（用于判断是否合并 UPDATE）\n{existing_memories_text.strip()}\n"
+    if folders:
+        folder_list = "、".join(f"「{name}」" for name in folders[:30])
+        prompt += (
+            f"\n用户还创建了以下自定义文件夹：{folder_list}。\n"
+            '如果某条记忆明显属于其中一个自定义文件夹，请在 JSON 中将 "folder" 字段填为对应的文件夹原名（否则填 null）。\n'
+        )
+    return prompt
+
+
+def build_source_memory_synthesis_prompt(
+    user_name: str,
+    doc_slug: str,
+    default_title: str,
+    source_label: str,
+    reading_date: str,
+    fact_bundle_json: str,
+    existing_doc_text: str = "",
+) -> str:
+    existing_part = (
+        f"\n## 历史版本参考（如某些长期观察依然成立可保留并更新，但必须以最新事实为准）\n{existing_doc_text[:1800]}\n"
+        if existing_doc_text and existing_doc_text.strip()
+        else ""
     )
+    return f"""你是 Nomi，{user_name} 的专属个人记忆架构师。请基于下方服务端提供的【确定性事实数据包】，为用户撰写一篇高质量、结构清晰、有真实洞察力的深度数据源记忆档案（`{doc_slug}`）。
+
+写作规范（极其重要，必须严格遵守）：
+1. **严格基于事实，零编造**：所有数字、日期、清单名、分类、设备名必须 100% 来自下方事实数据包，绝不捏造不存在的记录、人名、金额或时间。
+2. **开头交代读取边界**：首行用简洁自然的一句话交代读取日期（`读取时间 {reading_date}`）、来源范围与信息边界（例如本连接器未读出真实姓名/身份等则如实说明）。
+3. **分节清晰 + 证据溯源**：
+   - 使用 2~4 个清晰的二级标题（`## ...`）组织不同维度（如「日历」与「提醒事项」、「睡眠与作息」与「心率与活动」、「消费结构」与「订阅与生活节律」等）。
+   - 每条核心要点都以明确的来源前缀开头（例如 `- {source_label}: ...`），既有具体统计支撑，也有提炼后的结构洞察（例如区分系统自动同步 vs 个人主动记录、长期规律 vs 短期波动、历史陈旧条目提示）。
+4. **详实克制**：全文字数控制在 **500~950 字**，信息密度高、像一份私人幕僚写的专业观察档案，不要空洞套话，也不要泄露银行卡号或验证码。
+5. **输出格式**：严格返回 JSON 对象（不要在 JSON 外输出任何解释）：
+{{
+  "title": "{default_title}",
+  "content": "完整的 Markdown 正文（不包含重复的一级大标题，直接从读取时间说明与 ## 分节开始）"
+}}
+
+## 确定性事实数据包（JSON）
+{fact_bundle_json}
+{existing_part}"""
+
+
+def build_profile_synthesis_prompt(
+    user_name: str,
+    reading_date: str,
+    source_docs_text: str,
+    chat_memories_text: str,
+    user_meta_text: str,
+    existing_profile_text: str = "",
+) -> str:
+    existing_part = (
+        f"\n## 现有核心档案参考（保留已核实的长期事实，并用最新多源线索持续演化）\n{existing_profile_text[:2000]}\n"
+        if existing_profile_text and existing_profile_text.strip()
+        else ""
+    )
+    return f"""你是 Nomi，{user_name} 的专属主动式个人 AI 助理。请综合下方所有已接入数据源的深度档案与对话记忆，为 {user_name} 撰写（或更新）一份持续演化的「核心人物画像档案（`profile`）」。
+
+写作风格与结构要求（极其重要）：
+1. **温暖而克制的开篇**：第一段用一句真诚、有温度的开篇语，例如：`你好，{user_name}——我刚刚从这些线索里看到一点你的世界。`
+2. **四大核心章节**（使用 `##` 二级标题，仅写有真实证据支撑的内容，无证据的维度如实留白或说明边界）：
+   - `## 基本信息`：称呼、语言、时区、生态与主力设备（如 iPhone / Mac / Apple Watch）、跨源观察到的生活地区与节律（使用 `observed across Device + Health Data + ...:` 跨源印证标签），以及客观的「身份说明」（明确哪些来自设备/连接器痕迹、哪些尚未核实）。
+   - `## 工作`：综合提醒事项、日历、邮件、办公工具与对话记忆，提炼用户的职业方向、工作习惯与近期重点；若某条线索较陈旧，显式说明时间陈旧性并引用对应子档案 slug（如 `calendar-and-reminders` / `email-and-work`）。
+   - `## 生活 / 消费 / 兴趣 / 爱好`：综合健康作息、iCost 消费结构与订阅习惯、票务/出行痕迹、位置足迹与对话偏好，勾勒真实鲜活的生活方式。
+   - `## 沟通与协作偏好`：总结用户偏好的沟通方式、对简报/提醒/工具的习惯（如有）。
+3. **证据溯源与零幻觉**：关键论断带 `from Device:`、`from Health Data:`、`from iCost:`、`from Email:`、`from Chat:` 或 `observed across ...:` 前缀；绝不编造未在材料中出现的事实。
+4. **字数**：控制在 **650~1100 字**，读起来像一位极懂你、又严谨克制的私人助理写给你的专属人物志。
+5. **输出格式**：严格返回 JSON 对象（不要在 JSON 外输出任何解释）：
+{{
+  "title": "关于 {user_name}",
+  "content": "完整的 Markdown 正文（读取日期 {reading_date}，不包含重复的一级大标题）"
+}}
+
+## 用户基础元信息
+{user_meta_text}
+
+## 各数据源深度洞察档案
+{source_docs_text or "暂无数据源档案。"}
+
+## 对话沉淀的高重要度记忆
+{chat_memories_text or "暂无对话沉淀记忆。"}
+{existing_part}"""
 
 
 def build_health_weekly_report_prompt(

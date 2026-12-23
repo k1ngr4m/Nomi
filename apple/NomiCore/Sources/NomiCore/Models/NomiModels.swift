@@ -254,6 +254,12 @@ public struct MemoryFolder: Codable, Sendable, Identifiable, Equatable, Hashable
     }
 }
 
+public enum MemoryKind: String, Codable, Sendable, Equatable, Hashable {
+    case profile
+    case sourceDoc = "source_doc"
+    case note
+}
+
 public struct MemoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
     public let id: String
     public var category: MemoryCategory
@@ -263,6 +269,10 @@ public struct MemoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
     public var content: String
     public var importance: Int
     public let sourceMessageID: String?
+    public var memoryKind: MemoryKind
+    public var docSlug: String?
+    public var sourceTags: [String]
+    public var lastSynthesizedAt: Date?
     public let createdAt: Date
     public var updatedAt: Date
 
@@ -275,6 +285,10 @@ public struct MemoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
         case content
         case importance
         case sourceMessageID = "source_message_id"
+        case memoryKind = "memory_kind"
+        case docSlug = "doc_slug"
+        case sourceTags = "source_tags"
+        case lastSynthesizedAt = "last_synthesized_at"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -288,6 +302,10 @@ public struct MemoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
         content: String,
         importance: Int = 3,
         sourceMessageID: String? = nil,
+        memoryKind: MemoryKind = .note,
+        docSlug: String? = nil,
+        sourceTags: [String] = [],
+        lastSynthesizedAt: Date? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -299,6 +317,10 @@ public struct MemoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
         self.content = content
         self.importance = importance
         self.sourceMessageID = sourceMessageID
+        self.memoryKind = memoryKind
+        self.docSlug = docSlug
+        self.sourceTags = sourceTags
+        self.lastSynthesizedAt = lastSynthesizedAt
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -314,6 +336,11 @@ public struct MemoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
         self.content = try container.decode(String.self, forKey: .content)
         self.importance = try container.decodeIfPresent(Int.self, forKey: .importance) ?? 3
         self.sourceMessageID = try container.decodeIfPresent(String.self, forKey: .sourceMessageID)
+        let rawKind = try container.decodeIfPresent(String.self, forKey: .memoryKind) ?? "note"
+        self.memoryKind = MemoryKind(rawValue: rawKind) ?? .note
+        self.docSlug = try container.decodeIfPresent(String.self, forKey: .docSlug)
+        self.sourceTags = try container.decodeIfPresent([String].self, forKey: .sourceTags) ?? []
+        self.lastSynthesizedAt = try container.decodeIfPresent(Date.self, forKey: .lastSynthesizedAt)
         self.createdAt = try container.decode(Date.self, forKey: .createdAt)
         self.updatedAt = try container.decode(Date.self, forKey: .updatedAt)
     }
@@ -639,6 +666,162 @@ public struct SyncedEventPayload: Codable, Sendable, Equatable, Identifiable {
         self.isAllDay = isAllDay
         self.isCompleted = isCompleted
         self.calendarName = calendarName
+    }
+}
+
+public struct CalendarListMetaPayload: Codable, Sendable, Equatable {
+    public let title: String
+    public let isWritable: Bool
+    public let sourceTitle: String
+    public let calendarType: String
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case isWritable = "is_writable"
+        case sourceTitle = "source_title"
+        case calendarType = "calendar_type"
+    }
+
+    public init(title: String, isWritable: Bool, sourceTitle: String = "", calendarType: String = "") {
+        self.title = title
+        self.isWritable = isWritable
+        self.sourceTitle = sourceTitle
+        self.calendarType = calendarType
+    }
+}
+
+public struct ReminderListMetaPayload: Codable, Sendable, Equatable {
+    public let title: String
+    public let incompleteCount: Int
+    public let completedCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case incompleteCount = "incomplete_count"
+        case completedCount = "completed_count"
+    }
+
+    public init(title: String, incompleteCount: Int = 0, completedCount: Int = 0) {
+        self.title = title
+        self.incompleteCount = incompleteCount
+        self.completedCount = completedCount
+    }
+}
+
+public struct CompletedReminderSamplePayload: Codable, Sendable, Equatable {
+    public let title: String
+    public let listName: String
+    public let completedAt: Date?
+    public let createdAt: Date?
+    public let notes: String
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case listName = "list_name"
+        case completedAt = "completed_at"
+        case createdAt = "created_at"
+        case notes
+    }
+
+    public init(title: String, listName: String, completedAt: Date? = nil, createdAt: Date? = nil, notes: String = "") {
+        self.title = title
+        self.listName = listName
+        self.completedAt = completedAt
+        self.createdAt = createdAt
+        self.notes = notes
+    }
+}
+
+public struct CalendarStructureMetaPayload: Codable, Sendable, Equatable {
+    public let deviceName: String
+    public let windowStart: String
+    public let windowEnd: String
+    public let totalEventsInWindow: Int
+    public let eventsWithAttendees: Int
+    public let calendarLists: [CalendarListMetaPayload]
+    public let reminderLists: [ReminderListMetaPayload]
+    public let completedReminders: [CompletedReminderSamplePayload]
+
+    enum CodingKeys: String, CodingKey {
+        case deviceName = "device_name"
+        case windowStart = "window_start"
+        case windowEnd = "window_end"
+        case totalEventsInWindow = "total_events_in_window"
+        case eventsWithAttendees = "events_with_attendees"
+        case calendarLists = "calendar_lists"
+        case reminderLists = "reminder_lists"
+        case completedReminders = "completed_reminders"
+    }
+
+    public init(
+        deviceName: String = "",
+        windowStart: String = "",
+        windowEnd: String = "",
+        totalEventsInWindow: Int = 0,
+        eventsWithAttendees: Int = 0,
+        calendarLists: [CalendarListMetaPayload] = [],
+        reminderLists: [ReminderListMetaPayload] = [],
+        completedReminders: [CompletedReminderSamplePayload] = []
+    ) {
+        self.deviceName = deviceName
+        self.windowStart = windowStart
+        self.windowEnd = windowEnd
+        self.totalEventsInWindow = totalEventsInWindow
+        self.eventsWithAttendees = eventsWithAttendees
+        self.calendarLists = calendarLists
+        self.reminderLists = reminderLists
+        self.completedReminders = completedReminders
+    }
+}
+
+public struct MemorySynthesisResponse: Codable, Sendable, Equatable {
+    public let updatedCount: Int
+    public let skippedCount: Int
+    public let generatedSlugs: [String]
+    public let memories: [MemoryItem]
+    public let synthesizedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case updatedCount = "updated_count"
+        case skippedCount = "skipped_count"
+        case generatedSlugs = "generated_slugs"
+        case memories
+        case synthesizedAt = "synthesized_at"
+    }
+}
+
+public struct MemorySynthesisSourceStatus: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { docSlug }
+    public let docSlug: String
+    public let title: String
+    public let hasData: Bool
+    public let exists: Bool
+    public let lastSynthesizedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case docSlug = "doc_slug"
+        case title
+        case hasData = "has_data"
+        case exists
+        case lastSynthesizedAt = "last_synthesized_at"
+    }
+}
+
+public struct MemorySynthesisStatus: Codable, Sendable, Equatable {
+    public let isRunning: Bool
+    public let lastRunAt: Date?
+    public let sources: [MemorySynthesisSourceStatus]
+
+    enum CodingKeys: String, CodingKey {
+        case isRunning = "is_running"
+        case lastRunAt = "last_run_at"
+        case sources
+    }
+
+    public init(isRunning: Bool = false, lastRunAt: Date? = nil, sources: [MemorySynthesisSourceStatus] = []) {
+        self.isRunning = isRunning
+        self.lastRunAt = lastRunAt
+        self.sources = sources
     }
 }
 

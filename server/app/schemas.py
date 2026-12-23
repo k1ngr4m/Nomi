@@ -72,6 +72,9 @@ class MemoryFolderUpdateRequest(BaseModel):
     icon: str | None = Field(default=None, max_length=40)
 
 
+MemoryKindLiteral = Literal["profile", "source_doc", "note"]
+
+
 class MemoryItemOut(BaseModel):
     id: str
     category: MemoryCategoryLiteral
@@ -81,8 +84,39 @@ class MemoryItemOut(BaseModel):
     content: str
     importance: int = Field(ge=1, le=5)
     source_message_id: str | None = None
+    memory_kind: MemoryKindLiteral = "note"
+    doc_slug: str | None = None
+    source_tags: list[str] = Field(default_factory=list)
+    last_synthesized_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class MemorySynthesisRequest(BaseModel):
+    scope: str = Field(default="all", max_length=80)  # "all" | "profile" | "<doc_slug>"
+    force: bool = True
+
+
+class MemorySynthesisSourceStatus(BaseModel):
+    doc_slug: str
+    title: str
+    has_data: bool = False
+    exists: bool = False
+    last_synthesized_at: datetime | None = None
+
+
+class MemorySynthesisStatusOut(BaseModel):
+    is_running: bool = False
+    last_run_at: datetime | None = None
+    sources: list[MemorySynthesisSourceStatus] = Field(default_factory=list)
+
+
+class MemorySynthesisResponse(BaseModel):
+    updated_count: int = 0
+    skipped_count: int = 0
+    generated_slugs: list[str] = Field(default_factory=list)
+    memories: list[MemoryItemOut] = Field(default_factory=list)
+    synthesized_at: datetime
 
 
 class MemoryCreateRequest(BaseModel):
@@ -173,9 +207,42 @@ class SyncedEventOut(SyncedEventIn):
     synced_at: datetime
 
 
+class CalendarListMetaIn(BaseModel):
+    title: str = Field(default="", max_length=120)
+    is_writable: bool = True
+    source_title: str = Field(default="", max_length=120)
+    calendar_type: str = Field(default="", max_length=40)
+
+
+class ReminderListMetaIn(BaseModel):
+    title: str = Field(default="", max_length=120)
+    incomplete_count: int = 0
+    completed_count: int = 0
+
+
+class CompletedReminderSampleIn(BaseModel):
+    title: str = Field(default="", max_length=256)
+    list_name: str = Field(default="", max_length=120)
+    completed_at: datetime | None = None
+    created_at: datetime | None = None
+    notes: str = Field(default="", max_length=300)
+
+
+class CalendarStructureMetaIn(BaseModel):
+    device_name: str = Field(default="", max_length=120)
+    window_start: str = Field(default="", max_length=32)
+    window_end: str = Field(default="", max_length=32)
+    total_events_in_window: int = 0
+    events_with_attendees: int = 0
+    calendar_lists: list[CalendarListMetaIn] = Field(default_factory=list)
+    reminder_lists: list[ReminderListMetaIn] = Field(default_factory=list)
+    completed_reminders: list[CompletedReminderSampleIn] = Field(default_factory=list)
+
+
 class CalendarSyncRequest(BaseModel):
     events: list[SyncedEventIn] = Field(default_factory=list)
     replace_missing: bool = False
+    metadata: CalendarStructureMetaIn | None = None
 
 
 class CalendarSyncResponse(BaseModel):

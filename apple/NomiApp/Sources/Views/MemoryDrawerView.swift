@@ -18,10 +18,10 @@ struct MemoryDrawerView: View {
         GridItem(.flexible(), spacing: 12),
     ]
 
-    /// Preset categories that currently have at least one unfoldered memory item.
+    /// Preset categories that currently have at least one unfoldered regular note item.
     private var visiblePresetCategories: [(category: MemoryCategory, count: Int)] {
         MemoryCategory.allCases.compactMap { cat in
-            let count = state.memories.filter { $0.folderID == nil && $0.category == cat }.count
+            let count = state.regularNoteMemories.filter { $0.folderID == nil && $0.category == cat }.count
             return count > 0 ? (cat, count) : nil
         }
     }
@@ -59,7 +59,15 @@ struct MemoryDrawerView: View {
                     if isSearching {
                         searchResultsSection
                     } else {
-                        // Top Health Hero Card (always shown, linked to Apple Health + Health Records)
+                        // 1. Pinned Master Profile Hero Card ("关于 {userName}")
+                        profileHeroSection
+
+                        // 2. Per-Source Deep Analysis Docs (calendar-and-reminders, finance-and-lifestyle, etc.)
+                        if !state.sourceDocMemories.isEmpty {
+                            sourceDocsSection
+                        }
+
+                        // 3. Health Metrics Hero Card (linked to Apple Health + Weekly Reports)
                         NavigationLink {
                             HealthMemoryDetailView(state: state)
                         } label: {
@@ -67,50 +75,57 @@ struct MemoryDrawerView: View {
                         }
                         .buttonStyle(.plain)
 
-                        // Two-column Folder Grid (custom folders + non-empty preset categories)
+                        // 4. Two-column Folder Grid (custom folders + non-empty preset categories for regular notes)
                         if state.memoryFolders.isEmpty && visiblePresetCategories.isEmpty {
                             emptyFoldersHintCard
                         } else {
-                            LazyVGrid(columns: gridColumns, spacing: 12) {
-                                ForEach(state.memoryFolders) { folder in
-                                    let count = state.memories.filter { $0.folderID == folder.id }.count
-                                    NavigationLink {
-                                        MemoryFolderDetailView(state: state, bucket: .customFolder(folder.id))
-                                    } label: {
-                                        folderCard(
-                                            title: folder.name,
-                                            count: count,
-                                            isCustom: true,
-                                            category: nil
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                    .contextMenu {
-                                        Button {
-                                            folderToRename = folder
-                                        } label: {
-                                            Label("重命名文件夹", systemImage: "pencil")
-                                        }
-                                        Button(role: .destructive) {
-                                            folderToDelete = folder
-                                        } label: {
-                                            Label("删除文件夹", systemImage: "trash")
-                                        }
-                                    }
-                                }
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("对话沉淀与文件夹")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                                    .padding(.leading, 4)
 
-                                ForEach(visiblePresetCategories, id: \.category) { entry in
-                                    NavigationLink {
-                                        MemoryFolderDetailView(state: state, bucket: .preset(entry.category))
-                                    } label: {
-                                        folderCard(
-                                            title: entry.category.displayName,
-                                            count: entry.count,
-                                            isCustom: false,
-                                            category: entry.category
-                                        )
+                                LazyVGrid(columns: gridColumns, spacing: 12) {
+                                    ForEach(state.memoryFolders) { folder in
+                                        let count = state.memories.filter { $0.folderID == folder.id }.count
+                                        NavigationLink {
+                                            MemoryFolderDetailView(state: state, bucket: .customFolder(folder.id))
+                                        } label: {
+                                            folderCard(
+                                                title: folder.name,
+                                                count: count,
+                                                isCustom: true,
+                                                category: nil
+                                            )
+                                        }
+                                        .buttonStyle(.plain)
+                                        .contextMenu {
+                                            Button {
+                                                folderToRename = folder
+                                            } label: {
+                                                Label("重命名文件夹", systemImage: "pencil")
+                                            }
+                                            Button(role: .destructive) {
+                                                folderToDelete = folder
+                                            } label: {
+                                                Label("删除文件夹", systemImage: "trash")
+                                            }
+                                        }
                                     }
-                                    .buttonStyle(.plain)
+
+                                    ForEach(visiblePresetCategories, id: \.category) { entry in
+                                        NavigationLink {
+                                            MemoryFolderDetailView(state: state, bucket: .preset(entry.category))
+                                        } label: {
+                                            folderCard(
+                                                title: entry.category.displayName,
+                                                count: entry.count,
+                                                isCustom: false,
+                                                category: entry.category
+                                            )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
                                 }
                             }
                         }
@@ -204,42 +219,303 @@ struct MemoryDrawerView: View {
 
             Spacer()
 
-            Menu {
+            HStack(spacing: 10) {
                 Button {
-                    showNewMemorySheet = true
+                    Task { await state.synthesizeMemories(scope: "all", force: true) }
                 } label: {
-                    Label("新建记忆", systemImage: "square.and.pencil")
-                }
-                Button {
-                    showNewFolderSheet = true
-                } label: {
-                    Label("新建文件夹", systemImage: "folder.badge.plus")
-                }
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(NomiTheme.elevated)
-                        .frame(width: 44, height: 44)
-                        .overlay(
-                            Circle()
-                                .stroke(NomiTheme.hairline, lineWidth: 0.9)
-                        )
-                        .shadow(color: Color.black.opacity(0.05), radius: 6, y: 2)
+                    ZStack {
+                        Circle()
+                            .fill(NomiTheme.elevated)
+                            .frame(width: 44, height: 44)
+                            .overlay(
+                                Circle()
+                                    .stroke(NomiTheme.hairline, lineWidth: 0.9)
+                            )
+                            .shadow(color: Color.black.opacity(0.05), radius: 6, y: 2)
 
-                    ZStack(alignment: .bottomTrailing) {
-                        Image(systemName: "book")
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(NomiTheme.inkPrimary)
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(NomiTheme.accent)
-                            .background(Circle().fill(NomiTheme.elevated).padding(-1))
-                            .offset(x: 4, y: 3)
+                        if state.isSynthesizingMemories {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(NomiTheme.accent)
+                        } else {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(NomiTheme.accent)
+                        }
                     }
                 }
+                .buttonStyle(.plain)
+                .disabled(state.isSynthesizingMemories)
+                .help("基于已接入数据源深度刷新记忆档案")
+                .accessibilityLabel("深度刷新记忆档案")
+
+                Menu {
+                    Button {
+                        Task { await state.synthesizeMemories(scope: "all", force: true) }
+                    } label: {
+                        Label("一键深度刷新记忆", systemImage: "sparkles")
+                    }
+                    .disabled(state.isSynthesizingMemories)
+                    Divider()
+                    Button {
+                        showNewMemorySheet = true
+                    } label: {
+                        Label("新建记忆", systemImage: "square.and.pencil")
+                    }
+                    Button {
+                        showNewFolderSheet = true
+                    } label: {
+                        Label("新建文件夹", systemImage: "folder.badge.plus")
+                    }
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(NomiTheme.elevated)
+                            .frame(width: 44, height: 44)
+                            .overlay(
+                                Circle()
+                                    .stroke(NomiTheme.hairline, lineWidth: 0.9)
+                            )
+                            .shadow(color: Color.black.opacity(0.05), radius: 6, y: 2)
+
+                        ZStack(alignment: .bottomTrailing) {
+                            Image(systemName: "book")
+                                .font(.system(size: 17, weight: .medium))
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(NomiTheme.accent)
+                                .background(Circle().fill(NomiTheme.elevated).padding(-1))
+                                .offset(x: 4, y: 3)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("新建记忆或文件夹")
+            }
+        }
+    }
+
+    // MARK: - Pinned Core Profile Hero Card ("profile")
+
+    @ViewBuilder
+    private var profileHeroSection: some View {
+        if let profile = state.profileMemory {
+            NavigationLink {
+                MemoryNoteDetailView(state: state, memoryID: profile.id)
+            } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "person.text.rectangle.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(NomiTheme.accent)
+                            Text("profile")
+                                .font(.caption.monospaced().weight(.semibold))
+                                .foregroundStyle(NomiTheme.accent)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(NomiTheme.accentSoft, in: Capsule())
+
+                        Spacer()
+
+                        Text("更新于 \(MemoryDateFormatters.relativeOrShortDate(profile.updatedAt))")
+                            .font(.caption2)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkSecondary.opacity(0.7))
+                    }
+
+                    Text(profile.displayTitle)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+
+                    Text(MemoryDateFormatters.plainPreview(from: profile.content))
+                        .font(.subheadline)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .lineLimit(3)
+                        .lineSpacing(3)
+                        .multilineTextAlignment(.leading)
+
+                    if !profile.sourceTags.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(profile.sourceTags.prefix(6), id: \.self) { tag in
+                                    Text(tag)
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(NomiTheme.inkSecondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(NomiTheme.surface, in: Capsule())
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    LinearGradient(
+                        colors: [
+                            NomiTheme.elevated,
+                            NomiTheme.accentSoft.opacity(0.35),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.85), lineWidth: 0.8)
+                )
+                .shadow(color: Color.black.opacity(0.04), radius: 8, y: 3)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("新建记忆或文件夹")
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill(NomiTheme.accentSoft)
+                            .frame(width: 38, height: 38)
+                        Image(systemName: "sparkles")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NomiTheme.accent)
+                    }
+                    Text("生成你的深度个人档案（profile）")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                    Spacer()
+                }
+
+                Button {
+                    Task { await state.synthesizeMemories(scope: "all", force: true) }
+                } label: {
+                    HStack(spacing: 6) {
+                        if state.isSynthesizingMemories {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(NomiTheme.canvas)
+                        } else {
+                            Image(systemName: "sparkles")
+                                .font(.caption.weight(.semibold))
+                        }
+                        Text(state.isSynthesizingMemories ? "正在深度提炼多源记忆..." : "一键生成深度档案")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(NomiTheme.canvas)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(state.isSynthesizingMemories)
+            }
+            .padding(16)
+            .background(NomiTheme.elevated, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(NomiTheme.hairline.opacity(0.8), lineWidth: 0.8)
+            )
+        }
+    }
+
+    // MARK: - Per-Source Deep Analysis Docs Section
+
+    private var sourceDocsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("数据源洞察档案")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .padding(.leading, 4)
+                Spacer()
+                Text("\(state.sourceDocMemories.count) 篇")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(NomiTheme.inkSecondary)
+            }
+
+            LazyVGrid(columns: gridColumns, spacing: 12) {
+                ForEach(state.sourceDocMemories) { doc in
+                    NavigationLink {
+                        MemoryNoteDetailView(state: state, memoryID: doc.id)
+                    } label: {
+                        sourceDocCard(doc)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func sourceDocCard(_ doc: MemoryItem) -> some View {
+        let spec = Self.sourceDocVisualSpec(for: doc.docSlug ?? "")
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: spec.icon)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(spec.color)
+                    .frame(width: 24, height: 24)
+                    .background(spec.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                if let slug = doc.docSlug {
+                    Text(slug)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text(doc.displayTitle)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+
+            Text(MemoryDateFormatters.plainPreview(from: doc.content))
+                .font(.caption)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .lineLimit(3)
+                .lineSpacing(2)
+                .multilineTextAlignment(.leading)
+
+            Spacer(minLength: 0)
+
+            Text("更新于 \(MemoryDateFormatters.relativeOrShortDate(doc.updatedAt))")
+                .font(.caption2)
+                .foregroundStyle(NomiTheme.inkSecondary.opacity(0.85))
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 146, alignment: .topLeading)
+        .background(NomiTheme.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7)
+        )
+    }
+
+    private static func sourceDocVisualSpec(for slug: String) -> (icon: String, color: Color) {
+        switch slug {
+        case "calendar-and-reminders":
+            return ("calendar", Color(red: 0.90, green: 0.34, blue: 0.28))
+        case "health-and-rhythm":
+            return ("heart.fill", Color(red: 0.96, green: 0.32, blue: 0.42))
+        case "finance-and-lifestyle":
+            return ("yensign.circle.fill", Color(red: 0.94, green: 0.64, blue: 0.16))
+        case "email-and-work":
+            return ("envelope.fill", Color(red: 0.22, green: 0.56, blue: 0.96))
+        case "devices-and-footprints":
+            return ("laptopcomputer.and.iphone", Color(red: 0.20, green: 0.68, blue: 0.52))
+        case "work-tools":
+            return ("briefcase.fill", Color(red: 0.46, green: 0.42, blue: 0.92))
+        default:
+            return ("doc.text.fill", NomiTheme.accent)
         }
     }
 

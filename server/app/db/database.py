@@ -234,7 +234,7 @@ async def _run_sqlite_migrations(conn: AsyncConnection) -> None:
             text("CREATE INDEX IF NOT EXISTS ix_user_sessions_device_id ON user_sessions (device_id)")
         )
 
-    # Add title and folder_id columns to memory_items if missing
+    # Add title, folder_id, and living memory columns to memory_items if missing
     mem_cols = await _sqlite_table_columns(conn, "memory_items")
     if mem_cols:
         if "title" not in mem_cols:
@@ -247,6 +247,32 @@ async def _run_sqlite_migrations(conn: AsyncConnection) -> None:
             )
             await conn.execute(
                 text("CREATE INDEX IF NOT EXISTS ix_memory_items_folder_id ON memory_items (folder_id)")
+            )
+        if "memory_kind" not in mem_cols:
+            await conn.execute(
+                text("ALTER TABLE memory_items ADD COLUMN memory_kind VARCHAR(24) NOT NULL DEFAULT 'note'")
+            )
+            await conn.execute(
+                text("CREATE INDEX IF NOT EXISTS ix_memory_items_memory_kind ON memory_items (memory_kind)")
+            )
+        if "doc_slug" not in mem_cols:
+            await conn.execute(
+                text("ALTER TABLE memory_items ADD COLUMN doc_slug VARCHAR(80)")
+            )
+            await conn.execute(
+                text("CREATE INDEX IF NOT EXISTS ix_memory_items_doc_slug ON memory_items (doc_slug)")
+            )
+        if "source_tags_json" not in mem_cols:
+            await conn.execute(
+                text("ALTER TABLE memory_items ADD COLUMN source_tags_json TEXT NOT NULL DEFAULT '[]'")
+            )
+        if "data_fingerprint" not in mem_cols:
+            await conn.execute(
+                text("ALTER TABLE memory_items ADD COLUMN data_fingerprint VARCHAR(64) NOT NULL DEFAULT ''")
+            )
+        if "last_synthesized_at" not in mem_cols:
+            await conn.execute(
+                text("ALTER TABLE memory_items ADD COLUMN last_synthesized_at DATETIME")
             )
 
 

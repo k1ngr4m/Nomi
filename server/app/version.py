@@ -3,4 +3,4 @@
 Managed by `scripts/version.py`. Do not edit manually.
 """
 
-__version__ = "0.3.1.0002"
+__version__ = "0.3.1.0003"

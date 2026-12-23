@@ -893,7 +893,7 @@ private struct MacIntegrationDetailHeaderModifier: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func integrationDetailHeader(title: String) -> some View {
         modifier(MacIntegrationDetailHeaderModifier(title: title))
     }

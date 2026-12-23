@@ -101,6 +101,37 @@ public final class NomiAppState {
     public var isConnectingICost: Bool = false
     public var icostConnectProgress: String = ""
     public var isICostLocalSyncSupported: Bool { ICostLocalSyncManager.shared.isSupportedOnDevice }
+
+    // Living Memory Synthesis
+    public var isSynthesizingMemories: Bool = false
+    public var synthesizingScope: String? = nil
+
+    public var profileMemory: MemoryItem? {
+        memories.first(where: { $0.docSlug == "profile" || $0.memoryKind == .profile })
+    }
+
+    public var sourceDocMemories: [MemoryItem] {
+        let order = [
+            "calendar-and-reminders",
+            "health-and-rhythm",
+            "finance-and-lifestyle",
+            "email-and-work",
+            "devices-and-footprints",
+            "work-tools",
+        ]
+        return memories
+            .filter { $0.memoryKind == .sourceDoc }
+            .sorted { lhs, rhs in
+                let li = order.firstIndex(of: lhs.docSlug ?? "") ?? 99
+                let ri = order.firstIndex(of: rhs.docSlug ?? "") ?? 99
+                if li != ri { return li < ri }
+                return lhs.updatedAt > rhs.updatedAt
+            }
+    }
+
+    public var regularNoteMemories: [MemoryItem] {
+        memories.filter { $0.memoryKind == .note }
+    }
     public var isSyncingHealth: Bool = false
     public var isGeneratingHealthWeeklyReport: Bool = false
     public var isSummarizingHealthRecords: Bool = false
@@ -689,15 +720,20 @@ public final class NomiAppState {
         }
 
         let includeReminders = isLocalSharingEnabled(.reminders)
-        let fetched = await eventKit.fetchUpcomingEvents(
-            daysAhead: 7,
+        let devName = deviceIdentityStore.currentProfile().modelName.isEmpty
+            ? deviceIdentityStore.currentProfile().deviceName
+            : deviceIdentityStore.currentProfile().modelName
+        let snapshot = await eventKit.fetchRichCalendarSnapshot(
+            pastDays: 90,
+            futureDays: 14,
             includeCalendar: true,
-            includeReminders: includeReminders
+            includeReminders: includeReminders,
+            deviceName: devName
         )
-        upcomingEvents = fetched
+        upcomingEvents = snapshot.upcoming
         guard isConnected else { return }
         do {
-            try await api.syncCalendarEvents(fetched, replaceMissing: true)
+            try await api.syncCalendarEvents(snapshot.events, replaceMissing: true, metadata: snapshot.metadata)
             let now = Date()
             deviceIdentityStore.recordUpload(for: .calendar, at: now)
             if let updated = try? await api.updateDevicePermissions(
@@ -714,8 +750,8 @@ public final class NomiAppState {
                 mergeDevice(updated)
             }
             if requestPermissionIfNeeded {
-                let calCount = fetched.filter { $0.kind == "calendar" }.count
-                showToast("已同步 \(calCount) 条近期日程")
+                let calCount = snapshot.events.filter { $0.kind == "calendar" }.count
+                showToast("已同步 \(calCount) 条日历与结构数据")
             }
         } catch {
             errorBanner = error.localizedDescription
@@ -741,15 +777,20 @@ public final class NomiAppState {
         }
 
         let includeCalendar = isLocalSharingEnabled(.calendar)
-        let fetched = await eventKit.fetchUpcomingEvents(
-            daysAhead: 7,
+        let devName = deviceIdentityStore.currentProfile().modelName.isEmpty
+            ? deviceIdentityStore.currentProfile().deviceName
+            : deviceIdentityStore.currentProfile().modelName
+        let snapshot = await eventKit.fetchRichCalendarSnapshot(
+            pastDays: 90,
+            futureDays: 14,
             includeCalendar: includeCalendar,
-            includeReminders: true
+            includeReminders: true,
+            deviceName: devName
         )
-        upcomingEvents = fetched
+        upcomingEvents = snapshot.upcoming
         guard isConnected else { return }
         do {
-            try await api.syncCalendarEvents(fetched, replaceMissing: true)
+            try await api.syncCalendarEvents(snapshot.events, replaceMissing: true, metadata: snapshot.metadata)
             let now = Date()
             deviceIdentityStore.recordUpload(for: .reminders, at: now)
             if let updated = try? await api.updateDevicePermissions(
@@ -766,7 +807,7 @@ public final class NomiAppState {
                 mergeDevice(updated)
             }
             if requestPermissionIfNeeded {
-                let remCount = fetched.filter { $0.kind == "reminder" }.count
+                let remCount = snapshot.events.filter { $0.kind == "reminder" }.count
                 showToast("已同步 \(remCount) 条待办提醒")
             }
         } catch {
@@ -798,15 +839,20 @@ public final class NomiAppState {
         calendarAuthStatus = ekAuth.calendar
         remindersAuthStatus = ekAuth.reminders
 
-        let fetched = await eventKit.fetchUpcomingEvents(
-            daysAhead: 7,
+        let devName = deviceIdentityStore.currentProfile().modelName.isEmpty
+            ? deviceIdentityStore.currentProfile().deviceName
+            : deviceIdentityStore.currentProfile().modelName
+        let snapshot = await eventKit.fetchRichCalendarSnapshot(
+            pastDays: 90,
+            futureDays: 14,
             includeCalendar: shouldIncludeCalendar,
-            includeReminders: shouldIncludeReminders
+            includeReminders: shouldIncludeReminders,
+            deviceName: devName
         )
-        upcomingEvents = fetched
+        upcomingEvents = snapshot.upcoming
         guard isConnected else { return }
         do {
-            try await api.syncCalendarEvents(fetched, replaceMissing: true)
+            try await api.syncCalendarEvents(snapshot.events, replaceMissing: true, metadata: snapshot.metadata)
             let now = Date()
             if shouldIncludeCalendar && ekAuth.calendar.isAuthorized {
                 deviceIdentityStore.recordUpload(for: .calendar, at: now)
@@ -816,7 +862,7 @@ public final class NomiAppState {
             }
             await sendDeviceHeartbeatNow()
             if requestPermissionIfNeeded {
-                showToast("已同步 \(fetched.count) 条系统日程与提醒")
+                showToast("已同步 \(snapshot.events.count) 条系统日程与提醒")
             }
         } catch {
             errorBanner = error.localizedDescription
@@ -2114,6 +2160,29 @@ public final class NomiAppState {
             #endif
             icostState = try await api.clearICostData()
             showToast("已清空云端 iCost 账单数据")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - Living Memory Synthesis
+
+    public func synthesizeMemories(scope: String = "all", force: Bool = true) async {
+        guard !isSynthesizingMemories else { return }
+        isSynthesizingMemories = true
+        synthesizingScope = scope
+        defer {
+            isSynthesizingMemories = false
+            synthesizingScope = nil
+        }
+        do {
+            let result = try await api.synthesizeMemories(scope: scope, force: force)
+            self.memories = result.memories
+            if result.updatedCount > 0 {
+                showToast("已深度更新 \(result.updatedCount) 篇记忆档案")
+            } else {
+                showToast("所有记忆档案已是最新状态")
+            }
         } catch {
             errorBanner = error.localizedDescription
         }

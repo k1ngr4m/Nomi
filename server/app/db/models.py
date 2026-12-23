@@ -118,6 +118,15 @@ class MemoryItem(Base):
     importance: Mapped[int] = mapped_column(Integer, default=3)  # 1..5
     embedding_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    memory_kind: Mapped[str] = mapped_column(
+        String(24), default="note", index=True
+    )  # profile, source_doc, note
+    doc_slug: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    source_tags_json: Mapped[str] = mapped_column(Text, default="[]")
+    data_fingerprint: Mapped[str] = mapped_column(String(64), default="")
+    last_synthesized_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(

@@ -372,10 +372,7 @@ struct DeviceDetailView: View {
             .padding(16)
         }
         .background(NomiTheme.canvas)
-        .navigationTitle(device.detailTitle)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .integrationDetailHeader(title: device.detailTitle)
         .task {
             await state.refreshConnectedDevices(sendHeartbeatFirst: true)
         }
@@ -445,6 +442,7 @@ struct DeviceDetailView: View {
                 )
             )
             .labelsHidden()
+            .toggleStyle(.switch)
             .tint(NomiTheme.accent)
             .disabled(isUpdating)
         }

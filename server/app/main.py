@@ -35,6 +35,7 @@ from app.routers import (
 )
 from app.services.briefing_service import generate_today_briefing, get_day_briefings
 from app.services.email_service import sync_email_accounts
+from app.services.memory_synthesis_service import synthesize_user_memories
 from app.services.settings_service import get_preferences
 from app.version import __version__
 
@@ -92,6 +93,21 @@ async def _scheduled_email_sync_job() -> None:
         await sync_email_accounts(db)
 
 
+async def _scheduled_memory_synthesis_job() -> None:
+    logger.info("Running scheduled incremental memory synthesis job")
+    factory = get_session_factory()
+    async with factory() as db:
+        res = await db.execute(select(User))
+        users = list(res.scalars().all())
+        for user in users:
+            try:
+                await synthesize_user_memories(
+                    db=db, user_id=user.id, scope="all", force=False
+                )
+            except Exception as exc:
+                logger.warning("Scheduled memory synthesis failed for user %s: %s", user.id, exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     cfg = get_settings()
@@ -110,8 +126,16 @@ async def lifespan(app: FastAPI):
             id="periodic_email_sync",
             replace_existing=True,
         )
+        scheduler.add_job(
+            _scheduled_memory_synthesis_job,
+            trigger=IntervalTrigger(hours=24),
+            id="daily_memory_synthesis",
+            replace_existing=True,
+        )
         scheduler.start()
-        logger.info("Multi-user scheduler started (briefing check every 10m, email sync every 15m)")
+        logger.info(
+            "Multi-user scheduler started (briefing check 10m, email sync 15m, memory synthesis 24h)"
+        )
 
     yield
 

@@ -146,6 +146,7 @@ public actor ICostLocalSyncManager {
             try await connectAndSync(serverURL: serverURL, syncToken: syncToken) { _ in }
             return
         }
+        try writeEngineFiles()
         try writeConfigFile(serverURL: serverURL, syncToken: syncToken)
         try await runProcess(
             executable: nodeBin,
@@ -153,6 +154,9 @@ public actor ICostLocalSyncManager {
             workingDirectory: engineDirURL,
             extraPathDir: binDir
         )
+        if !isBackgroundAgentInstalled() {
+            try? await installAndStartLaunchAgent(nodeBin: nodeBin)
+        }
     }
 
     public func uninstallBackgroundAgent() async {

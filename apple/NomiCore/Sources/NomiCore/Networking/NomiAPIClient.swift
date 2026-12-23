@@ -574,15 +574,38 @@ public actor NomiAPIClient {
         }
     }
 
+    public func synthesizeMemories(
+        scope: String = "all",
+        force: Bool = true
+    ) async throws -> MemorySynthesisResponse {
+        struct Body: Encodable {
+            let scope: String
+            let force: Bool
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(scope: scope, force: force))
+        let req = try makeRequest(path: "/api/memories/synthesize", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func fetchMemorySynthesisStatus() async throws -> MemorySynthesisStatus {
+        let req = try makeRequest(path: "/api/memories/synthesis-status")
+        return try await send(req)
+    }
+
     // MARK: - Calendar
 
-    public func syncCalendarEvents(_ events: [SyncedEventPayload], replaceMissing: Bool = true) async throws {
+    public func syncCalendarEvents(
+        _ events: [SyncedEventPayload],
+        replaceMissing: Bool = true,
+        metadata: CalendarStructureMetaPayload? = nil
+    ) async throws {
         struct Body: Encodable {
             let events: [SyncedEventPayload]
             let replace_missing: Bool
+            let metadata: CalendarStructureMetaPayload?
         }
         let data = try NomiJSON.makeEncoder().encode(
-            Body(events: events, replace_missing: replaceMissing)
+            Body(events: events, replace_missing: replaceMissing, metadata: metadata)
         )
         let req = try makeRequest(path: "/api/calendar/sync", method: "POST", body: data)
         struct Resp: Decodable { let synced_count: Int }

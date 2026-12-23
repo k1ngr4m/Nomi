@@ -589,6 +589,10 @@ async def sync_icost_snapshot(
     await _set_setting(db, user_id, ICOST_SNAPSHOT_KEY, snapshot_meta)
     sync_broker.notify_sync_finished(user_id)
 
+    from app.services.memory_synthesis_service import schedule_background_source_synthesis
+
+    schedule_background_source_synthesis(user_id, "finance-and-lifestyle")
+
     return await _build_state_out(
         db,
         user_id=user_id,
