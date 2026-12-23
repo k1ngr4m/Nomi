@@ -689,6 +689,18 @@ struct NomiCoreTests {
         #expect(parsed.shortLabel == "v0.2.0")
         #expect(parsed.fullLabel == "v0.2.0 (2)")
 
+        let devParsed = NomiAppVersion.from(
+            infoDictionary: [
+                "CFBundleShortVersionString": "0.3.1",
+                "CFBundleVersion": "5",
+            ],
+            platformDisplayVersion: "0.3.1.0002"
+        )
+        #expect(devParsed.marketingVersion == "0.3.1")
+        #expect(devParsed.displayVersion == "0.3.1.0002")
+        #expect(devParsed.shortLabel == "v0.3.1.0002")
+        #expect(devParsed.fullLabel == "v0.3.1.0002 (5)")
+
         let fallback = NomiAppVersion.from(infoDictionary: nil)
         #expect(fallback.marketingVersion == "0.0.0")
         #expect(fallback.buildNumber == "1")
