@@ -25,6 +25,8 @@
 		AA000121 /* Sources/Views/TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000121 /* Sources/Views/TodayView.swift */; };
 		AA000122 /* Sources/Views/MacWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000122 /* Sources/Views/MacWorkspaceView.swift */; };
 		AA000123 /* Sources/Views/MacSettingsWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000123 /* Sources/Views/MacSettingsWindowView.swift */; };
+		AA000124 /* Sources/Views/SkillsHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000124 /* Sources/Views/SkillsHubView.swift */; };
+		AA000125 /* Sources/Views/SkillCreatorAndImportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000125 /* Sources/Views/SkillCreatorAndImportViews.swift */; };
 		AA000111 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB000111 /* Assets.xcassets */; };
 		AA000201 /* NomiCore in Frameworks */ = {isa = PBXBuildFile; productRef = CC000201 /* NomiCore */; };
 /* End PBXBuildFile section */
@@ -49,6 +51,8 @@
 		BB000121 /* Sources/Views/TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/TodayView.swift; sourceTree = "<group>"; };
 		BB000122 /* Sources/Views/MacWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MacWorkspaceView.swift; sourceTree = "<group>"; };
 		BB000123 /* Sources/Views/MacSettingsWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MacSettingsWindowView.swift; sourceTree = "<group>"; };
+		BB000124 /* Sources/Views/SkillsHubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/SkillsHubView.swift; sourceTree = "<group>"; };
+		BB000125 /* Sources/Views/SkillCreatorAndImportViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/SkillCreatorAndImportViews.swift; sourceTree = "<group>"; };
 		BB000109 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB000110 /* Nomi.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Nomi.entitlements; sourceTree = "<group>"; };
 		BB000115 /* Nomi-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Nomi-iOS.entitlements"; sourceTree = "<group>"; };
@@ -100,6 +104,8 @@
 				BB000121 /* Sources/Views/TodayView.swift */,
 				BB000122 /* Sources/Views/MacWorkspaceView.swift */,
 				BB000123 /* Sources/Views/MacSettingsWindowView.swift */,
+				BB000124 /* Sources/Views/SkillsHubView.swift */,
+				BB000125 /* Sources/Views/SkillCreatorAndImportViews.swift */,
 			);
 			name = Sources;
 			sourceTree = "<group>";
@@ -201,6 +207,8 @@
 				AA000121 /* Sources/Views/TodayView.swift in Sources */,
 				AA000122 /* Sources/Views/MacWorkspaceView.swift in Sources */,
 				AA000123 /* Sources/Views/MacSettingsWindowView.swift in Sources */,
+				AA000124 /* Sources/Views/SkillsHubView.swift in Sources */,
+				AA000125 /* Sources/Views/SkillCreatorAndImportViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -257,7 +265,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Nomi.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = WA7U45K5KU;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -267,6 +275,8 @@
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Nomi 仅以只读方式读取你的 Apple 健康数据（活动、睡眠、心率、体能训练与身体指标等），用于在对话与晨间简报中提供更贴合身体状态的建议。";
 				INFOPLIST_KEY_NSLocationUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Nomi 需要获得写入权限，以便在你的指示下将图片保存至系统相册。";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Nomi 仅在你的指示下访问已授权的照片与视频，用于按日期、相册或媒体类型查找照片，以及保存图片至相册，不会私自扫描或上传你的整个相册。";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Nomi 需要访问你的提醒事项，以汇总未完成待办并在对话中为你添加提醒。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -275,7 +285,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kingram.nomi.assistant;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
@@ -294,7 +304,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Nomi.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = WA7U45K5KU;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -304,6 +314,8 @@
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Nomi 仅以只读方式读取你的 Apple 健康数据（活动、睡眠、心率、体能训练与身体指标等），用于在对话与晨间简报中提供更贴合身体状态的建议。";
 				INFOPLIST_KEY_NSLocationUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Nomi 需要获得写入权限，以便在你的指示下将图片保存至系统相册。";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Nomi 仅在你的指示下访问已授权的照片与视频，用于按日期、相册或媒体类型查找照片，以及保存图片至相册，不会私自扫描或上传你的整个相册。";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Nomi 需要访问你的提醒事项，以汇总未完成待办并在对话中为你添加提醒。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -312,7 +324,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kingram.nomi.assistant;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";

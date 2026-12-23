@@ -8,12 +8,19 @@ public enum MessageRole: String, Codable, Sendable {
 }
 
 public struct NomiClientAction: Codable, Sendable, Equatable, Identifiable {
-    public var id: String { "\(action)-\(title)-\(startAt ?? "")" }
+    public var id: String {
+        "\(action)-\(title)-\(startAt ?? "")-\(endAt ?? "")-\(album ?? "")-\(mediaType ?? "")"
+    }
     public let action: String
     public let title: String
     public let startAt: String?
     public let endAt: String?
     public let notes: String?
+    public let album: String?
+    public let mediaType: String?
+    public let favoritesOnly: Bool?
+    public let screenshotsOnly: Bool?
+    public let limit: Int?
 
     enum CodingKeys: String, CodingKey {
         case action
@@ -21,14 +28,35 @@ public struct NomiClientAction: Codable, Sendable, Equatable, Identifiable {
         case startAt = "start_at"
         case endAt = "end_at"
         case notes
+        case album
+        case mediaType = "media_type"
+        case favoritesOnly = "favorites_only"
+        case screenshotsOnly = "screenshots_only"
+        case limit
     }
 
-    public init(action: String, title: String, startAt: String? = nil, endAt: String? = nil, notes: String? = nil) {
+    public init(
+        action: String,
+        title: String,
+        startAt: String? = nil,
+        endAt: String? = nil,
+        notes: String? = nil,
+        album: String? = nil,
+        mediaType: String? = nil,
+        favoritesOnly: Bool? = nil,
+        screenshotsOnly: Bool? = nil,
+        limit: Int? = nil
+    ) {
         self.action = action
         self.title = title
         self.startAt = startAt
         self.endAt = endAt
         self.notes = notes
+        self.album = album
+        self.mediaType = mediaType
+        self.favoritesOnly = favoritesOnly
+        self.screenshotsOnly = screenshotsOnly
+        self.limit = limit
     }
 }
 
@@ -129,25 +157,128 @@ public struct MessageAttachmentSummary: Codable, Sendable, Identifiable, Equatab
     }
 }
 
+public struct UsedSkillSummary: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { slug }
+    public let slug: String
+    public let displayName: String
+    public let description: String
+    public let triggerMode: String
+
+    enum CodingKeys: String, CodingKey {
+        case slug
+        case displayName = "display_name"
+        case description
+        case triggerMode = "trigger_mode"
+    }
+
+    public init(
+        slug: String,
+        displayName: String,
+        description: String = "",
+        triggerMode: String = "auto"
+    ) {
+        self.slug = slug
+        self.displayName = displayName
+        self.description = description
+        self.triggerMode = triggerMode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.slug = try c.decode(String.self, forKey: .slug)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? slug
+        self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        self.triggerMode = try c.decodeIfPresent(String.self, forKey: .triggerMode) ?? "auto"
+    }
+}
+
+public struct GeneratedArtifact: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let skillSlug: String
+    public let filename: String
+    public let mimeType: String
+    public let sizeBytes: Int
+    public let createdAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case skillSlug = "skill_slug"
+        case filename
+        case mimeType = "mime_type"
+        case sizeBytes = "size_bytes"
+        case createdAt = "created_at"
+    }
+
+    public init(
+        id: String,
+        skillSlug: String = "",
+        filename: String,
+        mimeType: String,
+        sizeBytes: Int = 0,
+        createdAt: Date? = nil
+    ) {
+        self.id = id
+        self.skillSlug = skillSlug
+        self.filename = filename
+        self.mimeType = mimeType
+        self.sizeBytes = sizeBytes
+        self.createdAt = createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.skillSlug = try c.decodeIfPresent(String.self, forKey: .skillSlug) ?? ""
+        self.filename = try c.decode(String.self, forKey: .filename)
+        self.mimeType = try c.decodeIfPresent(String.self, forKey: .mimeType) ?? "application/octet-stream"
+        self.sizeBytes = try c.decodeIfPresent(Int.self, forKey: .sizeBytes) ?? 0
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
+    }
+}
+
+public struct ReplyToSummary: Codable, Sendable, Equatable {
+    public let id: String
+    public let role: MessageRole
+    public let content: String
+
+    public init(id: String, role: MessageRole, content: String) {
+        self.id = id
+        self.role = role
+        self.content = content
+    }
+}
+
 public struct MessageMetadata: Codable, Sendable, Equatable {
     public var clientActions: [NomiClientAction]?
     public var memoryIDs: [String]?
     public var attachments: [MessageAttachmentSummary]?
+    public var usedSkills: [UsedSkillSummary]?
+    public var artifacts: [GeneratedArtifact]?
+    public var replyTo: ReplyToSummary?
 
     enum CodingKeys: String, CodingKey {
         case clientActions = "client_actions"
         case memoryIDs = "memory_ids"
         case attachments
+        case usedSkills = "used_skills"
+        case artifacts
+        case replyTo = "reply_to"
     }
 
     public init(
         clientActions: [NomiClientAction]? = nil,
         memoryIDs: [String]? = nil,
-        attachments: [MessageAttachmentSummary]? = nil
+        attachments: [MessageAttachmentSummary]? = nil,
+        usedSkills: [UsedSkillSummary]? = nil,
+        artifacts: [GeneratedArtifact]? = nil,
+        replyTo: ReplyToSummary? = nil
     ) {
         self.clientActions = clientActions
         self.memoryIDs = memoryIDs
         self.attachments = attachments
+        self.usedSkills = usedSkills
+        self.artifacts = artifacts
+        self.replyTo = replyTo
     }
 }
 
@@ -254,6 +385,12 @@ public struct MemoryFolder: Codable, Sendable, Identifiable, Equatable, Hashable
     }
 }
 
+public enum MemoryKind: String, Codable, Sendable, Equatable, Hashable {
+    case profile
+    case sourceDoc = "source_doc"
+    case note
+}
+
 public struct MemoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
     public let id: String
     public var category: MemoryCategory
@@ -263,6 +400,10 @@ public struct MemoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
     public var content: String
     public var importance: Int
     public let sourceMessageID: String?
+    public var memoryKind: MemoryKind
+    public var docSlug: String?
+    public var sourceTags: [String]
+    public var lastSynthesizedAt: Date?
     public let createdAt: Date
     public var updatedAt: Date
 
@@ -275,6 +416,10 @@ public struct MemoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
         case content
         case importance
         case sourceMessageID = "source_message_id"
+        case memoryKind = "memory_kind"
+        case docSlug = "doc_slug"
+        case sourceTags = "source_tags"
+        case lastSynthesizedAt = "last_synthesized_at"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -288,6 +433,10 @@ public struct MemoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
         content: String,
         importance: Int = 3,
         sourceMessageID: String? = nil,
+        memoryKind: MemoryKind = .note,
+        docSlug: String? = nil,
+        sourceTags: [String] = [],
+        lastSynthesizedAt: Date? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -299,6 +448,10 @@ public struct MemoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
         self.content = content
         self.importance = importance
         self.sourceMessageID = sourceMessageID
+        self.memoryKind = memoryKind
+        self.docSlug = docSlug
+        self.sourceTags = sourceTags
+        self.lastSynthesizedAt = lastSynthesizedAt
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -314,6 +467,11 @@ public struct MemoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
         self.content = try container.decode(String.self, forKey: .content)
         self.importance = try container.decodeIfPresent(Int.self, forKey: .importance) ?? 3
         self.sourceMessageID = try container.decodeIfPresent(String.self, forKey: .sourceMessageID)
+        let rawKind = try container.decodeIfPresent(String.self, forKey: .memoryKind) ?? "note"
+        self.memoryKind = MemoryKind(rawValue: rawKind) ?? .note
+        self.docSlug = try container.decodeIfPresent(String.self, forKey: .docSlug)
+        self.sourceTags = try container.decodeIfPresent([String].self, forKey: .sourceTags) ?? []
+        self.lastSynthesizedAt = try container.decodeIfPresent(Date.self, forKey: .lastSynthesizedAt)
         self.createdAt = try container.decode(Date.self, forKey: .createdAt)
         self.updatedAt = try container.decode(Date.self, forKey: .updatedAt)
     }
@@ -639,6 +797,162 @@ public struct SyncedEventPayload: Codable, Sendable, Equatable, Identifiable {
         self.isAllDay = isAllDay
         self.isCompleted = isCompleted
         self.calendarName = calendarName
+    }
+}
+
+public struct CalendarListMetaPayload: Codable, Sendable, Equatable {
+    public let title: String
+    public let isWritable: Bool
+    public let sourceTitle: String
+    public let calendarType: String
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case isWritable = "is_writable"
+        case sourceTitle = "source_title"
+        case calendarType = "calendar_type"
+    }
+
+    public init(title: String, isWritable: Bool, sourceTitle: String = "", calendarType: String = "") {
+        self.title = title
+        self.isWritable = isWritable
+        self.sourceTitle = sourceTitle
+        self.calendarType = calendarType
+    }
+}
+
+public struct ReminderListMetaPayload: Codable, Sendable, Equatable {
+    public let title: String
+    public let incompleteCount: Int
+    public let completedCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case incompleteCount = "incomplete_count"
+        case completedCount = "completed_count"
+    }
+
+    public init(title: String, incompleteCount: Int = 0, completedCount: Int = 0) {
+        self.title = title
+        self.incompleteCount = incompleteCount
+        self.completedCount = completedCount
+    }
+}
+
+public struct CompletedReminderSamplePayload: Codable, Sendable, Equatable {
+    public let title: String
+    public let listName: String
+    public let completedAt: Date?
+    public let createdAt: Date?
+    public let notes: String
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case listName = "list_name"
+        case completedAt = "completed_at"
+        case createdAt = "created_at"
+        case notes
+    }
+
+    public init(title: String, listName: String, completedAt: Date? = nil, createdAt: Date? = nil, notes: String = "") {
+        self.title = title
+        self.listName = listName
+        self.completedAt = completedAt
+        self.createdAt = createdAt
+        self.notes = notes
+    }
+}
+
+public struct CalendarStructureMetaPayload: Codable, Sendable, Equatable {
+    public let deviceName: String
+    public let windowStart: String
+    public let windowEnd: String
+    public let totalEventsInWindow: Int
+    public let eventsWithAttendees: Int
+    public let calendarLists: [CalendarListMetaPayload]
+    public let reminderLists: [ReminderListMetaPayload]
+    public let completedReminders: [CompletedReminderSamplePayload]
+
+    enum CodingKeys: String, CodingKey {
+        case deviceName = "device_name"
+        case windowStart = "window_start"
+        case windowEnd = "window_end"
+        case totalEventsInWindow = "total_events_in_window"
+        case eventsWithAttendees = "events_with_attendees"
+        case calendarLists = "calendar_lists"
+        case reminderLists = "reminder_lists"
+        case completedReminders = "completed_reminders"
+    }
+
+    public init(
+        deviceName: String = "",
+        windowStart: String = "",
+        windowEnd: String = "",
+        totalEventsInWindow: Int = 0,
+        eventsWithAttendees: Int = 0,
+        calendarLists: [CalendarListMetaPayload] = [],
+        reminderLists: [ReminderListMetaPayload] = [],
+        completedReminders: [CompletedReminderSamplePayload] = []
+    ) {
+        self.deviceName = deviceName
+        self.windowStart = windowStart
+        self.windowEnd = windowEnd
+        self.totalEventsInWindow = totalEventsInWindow
+        self.eventsWithAttendees = eventsWithAttendees
+        self.calendarLists = calendarLists
+        self.reminderLists = reminderLists
+        self.completedReminders = completedReminders
+    }
+}
+
+public struct MemorySynthesisResponse: Codable, Sendable, Equatable {
+    public let updatedCount: Int
+    public let skippedCount: Int
+    public let generatedSlugs: [String]
+    public let memories: [MemoryItem]
+    public let synthesizedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case updatedCount = "updated_count"
+        case skippedCount = "skipped_count"
+        case generatedSlugs = "generated_slugs"
+        case memories
+        case synthesizedAt = "synthesized_at"
+    }
+}
+
+public struct MemorySynthesisSourceStatus: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { docSlug }
+    public let docSlug: String
+    public let title: String
+    public let hasData: Bool
+    public let exists: Bool
+    public let lastSynthesizedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case docSlug = "doc_slug"
+        case title
+        case hasData = "has_data"
+        case exists
+        case lastSynthesizedAt = "last_synthesized_at"
+    }
+}
+
+public struct MemorySynthesisStatus: Codable, Sendable, Equatable {
+    public let isRunning: Bool
+    public let lastRunAt: Date?
+    public let sources: [MemorySynthesisSourceStatus]
+
+    enum CodingKeys: String, CodingKey {
+        case isRunning = "is_running"
+        case lastRunAt = "last_run_at"
+        case sources
+    }
+
+    public init(isRunning: Bool = false, lastRunAt: Date? = nil, sources: [MemorySynthesisSourceStatus] = []) {
+        self.isRunning = isRunning
+        self.lastRunAt = lastRunAt
+        self.sources = sources
     }
 }
 
@@ -2066,6 +2380,7 @@ public enum ConnectedDeviceType: String, Codable, Sendable, Equatable {
 public enum DevicePermissionKey: String, Codable, Sendable, CaseIterable, Identifiable, Equatable {
     case location
     case appleHealth = "apple_health"
+    case photos
     case calendar
     case reminders
 
@@ -2075,9 +2390,218 @@ public enum DevicePermissionKey: String, Codable, Sendable, CaseIterable, Identi
         switch self {
         case .location: return "当前位置"
         case .appleHealth: return "Apple 健康"
+        case .photos: return "Photos"
         case .calendar: return "日历"
         case .reminders: return "提醒事项"
         }
+    }
+}
+
+// MARK: - Apple Photos (iPhone-only)
+
+public enum PhotosAuthorizationState: String, Sendable, Equatable {
+    case notDetermined
+    case authorized
+    case limited
+    case denied
+    case restricted
+    case unsupported
+
+    public var isConnected: Bool {
+        self == .authorized || self == .limited
+    }
+
+    public var toDeviceSystemAuthStatus: DeviceSystemAuthStatus {
+        switch self {
+        case .authorized, .limited:
+            return .authorized
+        case .denied:
+            return .denied
+        case .restricted:
+            return .restricted
+        case .notDetermined:
+            return .notDetermined
+        case .unsupported:
+            return .unsupported
+        }
+    }
+}
+
+public struct PhotoAlbumSummary: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var title: String
+    public var assetCount: Int
+    public var albumType: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case assetCount = "asset_count"
+        case albumType = "album_type"
+    }
+
+    public init(id: String = "", title: String, assetCount: Int = 0, albumType: String = "user") {
+        self.id = id.isEmpty ? title : id
+        self.title = title
+        self.assetCount = assetCount
+        self.albumType = albumType
+    }
+}
+
+public struct PhotosSyncDraft: Encodable, Sendable {
+    public var deviceID: String
+    public var deviceName: String
+    public var osVersion: String
+    public var authorizationScope: String
+    public var totalPhotos: Int
+    public var totalVideos: Int
+    public var favoritesCount: Int
+    public var screenshotsCount: Int
+    public var albums: [PhotoAlbumSummary]
+    public var earliestDate: Date?
+    public var latestDate: Date?
+    public var syncedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case deviceID = "device_id"
+        case deviceName = "device_name"
+        case osVersion = "os_version"
+        case authorizationScope = "authorization_scope"
+        case totalPhotos = "total_photos"
+        case totalVideos = "total_videos"
+        case favoritesCount = "favorites_count"
+        case screenshotsCount = "screenshots_count"
+        case albums
+        case earliestDate = "earliest_date"
+        case latestDate = "latest_date"
+        case syncedAt = "synced_at"
+    }
+
+    public init(
+        deviceID: String = "",
+        deviceName: String = "",
+        osVersion: String = "",
+        authorizationScope: String = "full",
+        totalPhotos: Int = 0,
+        totalVideos: Int = 0,
+        favoritesCount: Int = 0,
+        screenshotsCount: Int = 0,
+        albums: [PhotoAlbumSummary] = [],
+        earliestDate: Date? = nil,
+        latestDate: Date? = nil,
+        syncedAt: Date? = nil
+    ) {
+        self.deviceID = deviceID
+        self.deviceName = deviceName
+        self.osVersion = osVersion
+        self.authorizationScope = authorizationScope
+        self.totalPhotos = totalPhotos
+        self.totalVideos = totalVideos
+        self.favoritesCount = favoritesCount
+        self.screenshotsCount = screenshotsCount
+        self.albums = albums
+        self.earliestDate = earliestDate
+        self.latestDate = latestDate
+        self.syncedAt = syncedAt
+    }
+}
+
+public struct PhotosState: Codable, Sendable, Equatable {
+    public var isEnabled: Bool
+    public var hasData: Bool
+    public var authorizationScope: String
+    public var deviceID: String
+    public var deviceName: String
+    public var osVersion: String
+    public var totalPhotos: Int
+    public var totalVideos: Int
+    public var favoritesCount: Int
+    public var screenshotsCount: Int
+    public var albums: [PhotoAlbumSummary]
+    public var earliestDate: Date?
+    public var latestDate: Date?
+    public var syncedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case isEnabled = "is_enabled"
+        case hasData = "has_data"
+        case authorizationScope = "authorization_scope"
+        case deviceID = "device_id"
+        case deviceName = "device_name"
+        case osVersion = "os_version"
+        case totalPhotos = "total_photos"
+        case totalVideos = "total_videos"
+        case favoritesCount = "favorites_count"
+        case screenshotsCount = "screenshots_count"
+        case albums
+        case earliestDate = "earliest_date"
+        case latestDate = "latest_date"
+        case syncedAt = "synced_at"
+    }
+
+    public init(
+        isEnabled: Bool = false,
+        hasData: Bool = false,
+        authorizationScope: String = "none",
+        deviceID: String = "",
+        deviceName: String = "",
+        osVersion: String = "",
+        totalPhotos: Int = 0,
+        totalVideos: Int = 0,
+        favoritesCount: Int = 0,
+        screenshotsCount: Int = 0,
+        albums: [PhotoAlbumSummary] = [],
+        earliestDate: Date? = nil,
+        latestDate: Date? = nil,
+        syncedAt: Date? = nil
+    ) {
+        self.isEnabled = isEnabled
+        self.hasData = hasData
+        self.authorizationScope = authorizationScope
+        self.deviceID = deviceID
+        self.deviceName = deviceName
+        self.osVersion = osVersion
+        self.totalPhotos = totalPhotos
+        self.totalVideos = totalVideos
+        self.favoritesCount = favoritesCount
+        self.screenshotsCount = screenshotsCount
+        self.albums = albums
+        self.earliestDate = earliestDate
+        self.latestDate = latestDate
+        self.syncedAt = syncedAt
+    }
+}
+
+public enum LocalPhotoMediaType: String, Sendable, Equatable {
+    case image
+    case video
+}
+
+public struct LocalPhotoAssetSummary: Sendable, Identifiable, Equatable {
+    public let id: String
+    public let mediaType: LocalPhotoMediaType
+    public let creationDate: Date?
+    public let duration: TimeInterval
+    public let pixelWidth: Int
+    public let pixelHeight: Int
+    public let isFavorite: Bool
+
+    public init(
+        id: String,
+        mediaType: LocalPhotoMediaType,
+        creationDate: Date?,
+        duration: TimeInterval,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        isFavorite: Bool
+    ) {
+        self.id = id
+        self.mediaType = mediaType
+        self.creationDate = creationDate
+        self.duration = duration
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.isFavorite = isFavorite
     }
 }
 
@@ -2271,5 +2795,454 @@ public struct DeviceHeartbeatPayload: Encodable, Sendable {
         self.osName = profile.osName
         self.osVersion = profile.osVersion
         self.permissions = permissions
+    }
+}
+
+// MARK: - iCost Bookkeeping (Read-Only Sync)
+
+public struct ICostBookItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { pKey.isEmpty ? title : pKey }
+    public var pKey: String
+    public var title: String
+    public var currency: String
+    public var isArchived: Bool
+    public var recordCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case pKey = "p_key"
+        case title
+        case currency
+        case isArchived = "is_archived"
+        case recordCount = "record_count"
+    }
+
+    public init(
+        pKey: String = "",
+        title: String = "默认账本",
+        currency: String = "CNY",
+        isArchived: Bool = false,
+        recordCount: Int = 0
+    ) {
+        self.pKey = pKey
+        self.title = title
+        self.currency = currency
+        self.isArchived = isArchived
+        self.recordCount = recordCount
+    }
+}
+
+public struct ICostCategorySummary: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { categoryTitle }
+    public var categoryTitle: String
+    public var totalAmount: String
+    public var recordCount: Int
+    public var sharePct: Double
+
+    enum CodingKeys: String, CodingKey {
+        case categoryTitle = "category_title"
+        case totalAmount = "total_amount"
+        case recordCount = "record_count"
+        case sharePct = "share_pct"
+    }
+
+    public init(
+        categoryTitle: String,
+        totalAmount: String,
+        recordCount: Int = 0,
+        sharePct: Double = 0
+    ) {
+        self.categoryTitle = categoryTitle
+        self.totalAmount = totalAmount
+        self.recordCount = recordCount
+        self.sharePct = sharePct
+    }
+}
+
+public struct ICostRecordItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { pKey }
+    public var pKey: String
+    public var recordType: String
+    public var price: String
+    public var currency: String
+    public var categoryTitle: String
+    public var remark: String
+    public var accountName: String
+    public var bookTitle: String
+    public var tags: [String]
+    public var occurredAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case pKey = "p_key"
+        case recordType = "record_type"
+        case price
+        case currency
+        case categoryTitle = "category_title"
+        case remark
+        case accountName = "account_name"
+        case bookTitle = "book_title"
+        case tags
+        case occurredAt = "occurred_at"
+    }
+}
+
+public struct ICostState: Codable, Sendable, Equatable {
+    public var isEnabled: Bool
+    public var hasData: Bool
+    public var agentOnline: Bool
+    public var syncedAt: Date?
+    public var lastCheckedAt: Date?
+    public var deviceName: String
+    public var icostVersion: String
+    public var recordCount: Int
+    public var bookCount: Int
+    public var accountCount: Int
+    public var categoryCount: Int
+    public var dateRangeStart: String
+    public var dateRangeEnd: String
+    public var currentMonthLabel: String
+    public var currentMonthExpense: String
+    public var currentMonthIncome: String
+    public var lastMonthExpense: String
+    public var lastMonthIncome: String
+    public var netAssets: String
+    public var books: [ICostBookItem]
+    public var topCategoriesCurrentMonth: [ICostCategorySummary]
+    public var recentRecords: [ICostRecordItem]
+    public var syncToken: String
+
+    enum CodingKeys: String, CodingKey {
+        case isEnabled = "is_enabled"
+        case hasData = "has_data"
+        case agentOnline = "agent_online"
+        case syncedAt = "synced_at"
+        case lastCheckedAt = "last_checked_at"
+        case deviceName = "device_name"
+        case icostVersion = "icost_version"
+        case recordCount = "record_count"
+        case bookCount = "book_count"
+        case accountCount = "account_count"
+        case categoryCount = "category_count"
+        case dateRangeStart = "date_range_start"
+        case dateRangeEnd = "date_range_end"
+        case currentMonthLabel = "current_month_label"
+        case currentMonthExpense = "current_month_expense"
+        case currentMonthIncome = "current_month_income"
+        case lastMonthExpense = "last_month_expense"
+        case lastMonthIncome = "last_month_income"
+        case netAssets = "net_assets"
+        case books
+        case topCategoriesCurrentMonth = "top_categories_current_month"
+        case recentRecords = "recent_records"
+        case syncToken = "sync_token"
+    }
+
+    public init(
+        isEnabled: Bool = false,
+        hasData: Bool = false,
+        agentOnline: Bool = false,
+        syncedAt: Date? = nil,
+        lastCheckedAt: Date? = nil,
+        deviceName: String = "",
+        icostVersion: String = "",
+        recordCount: Int = 0,
+        bookCount: Int = 0,
+        accountCount: Int = 0,
+        categoryCount: Int = 0,
+        dateRangeStart: String = "",
+        dateRangeEnd: String = "",
+        currentMonthLabel: String = "",
+        currentMonthExpense: String = "0.00",
+        currentMonthIncome: String = "0.00",
+        lastMonthExpense: String = "0.00",
+        lastMonthIncome: String = "0.00",
+        netAssets: String = "0.00",
+        books: [ICostBookItem] = [],
+        topCategoriesCurrentMonth: [ICostCategorySummary] = [],
+        recentRecords: [ICostRecordItem] = [],
+        syncToken: String = ""
+    ) {
+        self.isEnabled = isEnabled
+        self.hasData = hasData
+        self.agentOnline = agentOnline
+        self.syncedAt = syncedAt
+        self.lastCheckedAt = lastCheckedAt
+        self.deviceName = deviceName
+        self.icostVersion = icostVersion
+        self.recordCount = recordCount
+        self.bookCount = bookCount
+        self.accountCount = accountCount
+        self.categoryCount = categoryCount
+        self.dateRangeStart = dateRangeStart
+        self.dateRangeEnd = dateRangeEnd
+        self.currentMonthLabel = currentMonthLabel
+        self.currentMonthExpense = currentMonthExpense
+        self.currentMonthIncome = currentMonthIncome
+        self.lastMonthExpense = lastMonthExpense
+        self.lastMonthIncome = lastMonthIncome
+        self.netAssets = netAssets
+        self.books = books
+        self.topCategoriesCurrentMonth = topCategoriesCurrentMonth
+        self.recentRecords = recentRecords
+        self.syncToken = syncToken
+    }
+}
+
+// MARK: - Skills Models
+
+public enum SkillSourceType: String, Codable, Sendable {
+    case official
+    case community
+    case custom
+
+    public var displayLabel: String {
+        switch self {
+        case .official: return "官方"
+        case .community: return "社区"
+        case .custom: return "自建"
+        }
+    }
+}
+
+public enum SkillCategory: String, Codable, Sendable, CaseIterable, Identifiable {
+    case document
+    case writing
+    case productivity
+    case research
+    case custom
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .document: return "文档处理"
+        case .writing: return "写作润色"
+        case .productivity: return "效率工作流"
+        case .research: return "信息研读"
+        case .custom: return "通用自建"
+        }
+    }
+}
+
+public struct SkillReferenceFile: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { name }
+    public let name: String
+    public let content: String
+
+    public init(name: String, content: String) {
+        self.name = name
+        self.content = content
+    }
+}
+
+public struct NomiSkill: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let slug: String
+    public let displayName: String
+    public let description: String
+    public let icon: String
+    public let category: SkillCategory
+    public let sourceType: SkillSourceType
+    public let sourceURL: String
+    public let author: String
+    public let version: String
+    public let instructionsMarkdown: String
+    public let references: [SkillReferenceFile]
+    public let tools: [String]
+    public let toolLabels: [String]
+    public let hasUnsupportedScripts: Bool
+    public let unsupportedScripts: [String]
+    public var isEnabled: Bool
+    public let usageCount: Int
+    public let lastUsedAt: Date?
+    public let createdAt: Date
+    public let updatedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case slug
+        case displayName = "display_name"
+        case description
+        case icon
+        case category
+        case sourceType = "source_type"
+        case sourceURL = "source_url"
+        case author
+        case version
+        case instructionsMarkdown = "instructions_md"
+        case references
+        case tools
+        case toolLabels = "tool_labels"
+        case hasUnsupportedScripts = "has_unsupported_scripts"
+        case unsupportedScripts = "unsupported_scripts"
+        case isEnabled = "is_enabled"
+        case usageCount = "usage_count"
+        case lastUsedAt = "last_used_at"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.slug = try c.decode(String.self, forKey: .slug)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? slug
+        self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        self.icon = try c.decodeIfPresent(String.self, forKey: .icon) ?? "wand.and.stars"
+        self.category = try c.decodeIfPresent(SkillCategory.self, forKey: .category) ?? .custom
+        self.sourceType = try c.decodeIfPresent(SkillSourceType.self, forKey: .sourceType) ?? .custom
+        self.sourceURL = try c.decodeIfPresent(String.self, forKey: .sourceURL) ?? ""
+        self.author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
+        self.version = try c.decodeIfPresent(String.self, forKey: .version) ?? "1.0.0"
+        self.instructionsMarkdown = try c.decodeIfPresent(String.self, forKey: .instructionsMarkdown) ?? ""
+        self.references = try c.decodeIfPresent([SkillReferenceFile].self, forKey: .references) ?? []
+        self.tools = try c.decodeIfPresent([String].self, forKey: .tools) ?? []
+        self.toolLabels = try c.decodeIfPresent([String].self, forKey: .toolLabels) ?? []
+        self.hasUnsupportedScripts = try c.decodeIfPresent(Bool.self, forKey: .hasUnsupportedScripts) ?? false
+        self.unsupportedScripts = try c.decodeIfPresent([String].self, forKey: .unsupportedScripts) ?? []
+        self.isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        self.usageCount = try c.decodeIfPresent(Int.self, forKey: .usageCount) ?? 0
+        self.lastUsedAt = try c.decodeIfPresent(Date.self, forKey: .lastUsedAt)
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+    }
+}
+
+public struct SkillDraft: Codable, Sendable, Equatable {
+    public var slug: String
+    public var displayName: String
+    public var description: String
+    public var icon: String
+    public var category: SkillCategory
+    public var instructionsMarkdown: String
+    public var tools: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case slug
+        case displayName = "display_name"
+        case description
+        case icon
+        case category
+        case instructionsMarkdown = "instructions_md"
+        case tools
+    }
+
+    public init(
+        slug: String,
+        displayName: String,
+        description: String,
+        icon: String = "wand.and.stars",
+        category: SkillCategory = .custom,
+        instructionsMarkdown: String,
+        tools: [String] = []
+    ) {
+        self.slug = slug
+        self.displayName = displayName
+        self.description = description
+        self.icon = icon
+        self.category = category
+        self.instructionsMarkdown = instructionsMarkdown
+        self.tools = tools
+    }
+}
+
+public struct SkillGenerateMessage: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let role: String
+    public let content: String
+
+    enum CodingKeys: String, CodingKey {
+        case role
+        case content
+    }
+
+    public init(id: String = UUID().uuidString, role: String, content: String) {
+        self.id = id
+        self.role = role
+        self.content = content
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = UUID().uuidString
+        self.role = try c.decode(String.self, forKey: .role)
+        self.content = try c.decode(String.self, forKey: .content)
+    }
+}
+
+public struct SkillGenerateResponse: Codable, Sendable, Equatable {
+    public let reply: String
+    public let draft: SkillDraft
+}
+
+public struct SkillImportPreview: Codable, Sendable, Equatable {
+    public var slug: String
+    public var displayName: String
+    public var description: String
+    public var icon: String
+    public var category: SkillCategory
+    public var instructionsMarkdown: String
+    public var references: [SkillReferenceFile]
+    public var tools: [String]
+    public var sourceType: SkillSourceType
+    public var sourceURL: String
+    public var author: String
+    public var version: String
+    public var hasUnsupportedScripts: Bool
+    public var unsupportedScripts: [String]
+    public var warnings: [String]
+    public var alreadyExists: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case slug
+        case displayName = "display_name"
+        case description
+        case icon
+        case category
+        case instructionsMarkdown = "instructions_md"
+        case references
+        case tools
+        case sourceType = "source_type"
+        case sourceURL = "source_url"
+        case author
+        case version
+        case hasUnsupportedScripts = "has_unsupported_scripts"
+        case unsupportedScripts = "unsupported_scripts"
+        case warnings
+        case alreadyExists = "already_exists"
+    }
+}
+
+public struct MarketplaceSkill: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { slug }
+    public let slug: String
+    public let displayName: String
+    public let description: String
+    public let icon: String
+    public let category: SkillCategory
+    public let author: String
+    public let version: String
+    public let tags: [String]
+    public let tools: [String]
+    public let toolLabels: [String]
+    public let sourceURL: String
+    public let instructionsPreview: String
+    public var installed: Bool
+    public var installedSkillID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case slug
+        case displayName = "display_name"
+        case description
+        case icon
+        case category
+        case author
+        case version
+        case tags
+        case tools
+        case toolLabels = "tool_labels"
+        case sourceURL = "source_url"
+        case instructionsPreview = "instructions_preview"
+        case installed
+        case installedSkillID = "installed_skill_id"
     }
 }

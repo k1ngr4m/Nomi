@@ -188,6 +188,8 @@ struct NomiCoreTests {
         #expect(NomiAppState.messageNeedsLocation("附近有什么好吃的咖啡馆？") == true)
         #expect(NomiAppState.messageNeedsLocation("今天天气怎么样，需要带伞吗") == true)
         #expect(NomiAppState.messageNeedsLocation("我现在去机场怎么走") == true)
+        #expect(NomiAppState.messageNeedsLocation("结合我现在的位置和今天的安排，帮我规划接下来两小时。") == true)
+        #expect(NomiAppState.messageNeedsLocation("晚上准备出门遛狗，帮我安排一下") == true)
         #expect(NomiAppState.messageNeedsLocation("帮我润色一下这段周报") == false)
     }
 
@@ -752,5 +754,131 @@ struct NomiCoreTests {
         )
         #expect(testRes.ok == true)
         #expect(testRes.toolCount == 3)
+    }
+
+    @Test("NomiJSON decodes NomiSkill, MarketplaceSkill, and StreamMessage with used_skills and artifacts")
+    func decodeSkillsAndArtifacts() throws {
+        let skillJSON = """
+        {
+          "id": "sk-1",
+          "slug": "pdf",
+          "display_name": "PDF 助手",
+          "description": "读取和生成 PDF 文件",
+          "icon": "doc.richtext",
+          "category": "document",
+          "source_type": "official",
+          "source_url": "",
+          "author": "Nomi Official",
+          "version": "1.0.0",
+          "instructions_md": "# PDF",
+          "references": [{"name": "guide.md", "content": "hello"}],
+          "tools": ["pdf_read", "pdf_create"],
+          "tool_labels": ["PDF 读取", "PDF 生成"],
+          "has_unsupported_scripts": false,
+          "unsupported_scripts": [],
+          "is_enabled": true,
+          "usage_count": 3,
+          "last_used_at": "2026-12-23T10:00:00Z",
+          "created_at": "2026-12-23T09:00:00Z",
+          "updated_at": "2026-12-23T10:00:00Z"
+        }
+        """
+        let skill = try NomiJSON.makeDecoder().decode(
+            NomiSkill.self,
+            from: #require(skillJSON.data(using: .utf8))
+        )
+        #expect(skill.slug == "pdf")
+        #expect(skill.sourceType == .official)
+        #expect(skill.sourceType.displayLabel == "官方")
+        #expect(skill.tools == ["pdf_read", "pdf_create"])
+        #expect(skill.references.count == 1)
+
+        let msgJSON = """
+        {
+          "id": "msg-skill-1",
+          "role": "assistant",
+          "content": "已为你生成报告 PDF。",
+          "metadata": {
+            "used_skills": [
+              {"slug": "pdf", "display_name": "PDF 助手", "description": "处理 PDF", "trigger_mode": "explicit"}
+            ],
+            "artifacts": [
+              {"id": "art-1", "skill_slug": "pdf", "filename": "report.pdf", "mime_type": "application/pdf", "size_bytes": 12048, "created_at": "2026-12-23T10:05:00Z"}
+            ]
+          },
+          "created_at": "2026-12-23T10:05:00.123Z"
+        }
+        """
+        let message = try NomiJSON.makeDecoder().decode(
+            StreamMessage.self,
+            from: #require(msgJSON.data(using: .utf8))
+        )
+        #expect(message.metadata.usedSkills?.first?.slug == "pdf")
+        #expect(message.metadata.usedSkills?.first?.triggerMode == "explicit")
+        #expect(message.metadata.artifacts?.first?.filename == "report.pdf")
+        #expect(message.metadata.artifacts?.first?.sizeBytes == 12048)
+    }
+
+    @Test("NomiJSON decodes PhotosState, photo search NomiClientAction, and enforces iPhone-only PhotoLibraryManager")
+    func testPhotosModelsAndPlatformGuard() throws {
+        let stateJSON = """
+        {
+          "is_enabled": true,
+          "has_data": true,
+          "authorization_scope": "limited",
+          "device_id": "iphone-1",
+          "device_name": "iPhone 16 Pro",
+          "os_version": "18.3",
+          "total_photos": 128,
+          "total_videos": 9,
+          "favorites_count": 14,
+          "screenshots_count": 21,
+          "albums": [
+            {"id": "alb-1", "title": "旅行", "asset_count": 40, "album_type": "user"}
+          ],
+          "earliest_date": "2024-05-01T00:00:00Z",
+          "latest_date": "2026-12-23T12:00:00Z",
+          "synced_at": "2026-12-23T12:05:00Z"
+        }
+        """
+        let state = try NomiJSON.makeDecoder().decode(
+            PhotosState.self,
+            from: #require(stateJSON.data(using: .utf8))
+        )
+        #expect(state.isEnabled == true)
+        #expect(state.hasData == true)
+        #expect(state.authorizationScope == "limited")
+        #expect(state.totalPhotos == 128)
+        #expect(state.albums.first?.title == "旅行")
+
+        let actionJSON = """
+        {
+          "action": "search_photos",
+          "title": "上周的旅行照片",
+          "start_at": "2026-12-16T00:00:00+08:00",
+          "end_at": "2026-12-23T23:59:59+08:00",
+          "album": "旅行",
+          "media_type": "image",
+          "favorites_only": true,
+          "screenshots_only": false,
+          "limit": 12
+        }
+        """
+        let action = try NomiJSON.makeDecoder().decode(
+            NomiClientAction.self,
+            from: #require(actionJSON.data(using: .utf8))
+        )
+        #expect(action.action == "search_photos")
+        #expect(action.album == "旅行")
+        #expect(action.mediaType == "image")
+        #expect(action.favoritesOnly == true)
+        #expect(action.limit == 12)
+
+        #expect(DevicePermissionKey.photos.rawValue == "photos")
+        let manager = PhotoLibraryManager()
+        #if os(macOS)
+        #expect(manager.isAvailable == false)
+        #expect(manager.currentAuthorizationState() == .unsupported)
+        #endif
     }
 }

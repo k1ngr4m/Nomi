@@ -567,16 +567,73 @@ struct MemoryNoteDetailView: View {
         state.memories.first(where: { $0.id == memoryID })
     }
 
+    private var isLivingDocument: Bool {
+        item?.memoryKind == .profile || item?.memoryKind == .sourceDoc
+    }
+
+    private var isRegeneratingThisDoc: Bool {
+        guard state.isSynthesizingMemories, let slug = item?.docSlug else { return false }
+        return state.synthesizingScope == slug || state.synthesizingScope == "all"
+    }
+
+    private func formattedMarkdownForReading(_ raw: String) -> String {
+        // Highlight provenance prefixes like "from Device:" / "observed across ...:" cleanly for scannability
+        let prefixes = [
+            "from Device:",
+            "from Health Data:",
+            "from iCost:",
+            "from Email:",
+            "from Work Tools:",
+            "from Chat:",
+        ]
+        var result = raw
+        for prefix in prefixes {
+            result = result.replacingOccurrences(of: "- \(prefix)", with: "- `\(prefix)`")
+        }
+        return result
+    }
+
     var body: some View {
         Group {
             if let item {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 16) {
                         if isEmbeddedInMacRightPane {
                             HStack(spacing: 10) {
                                 MacRightPaneBackButton()
 
+                                if let slug = item.docSlug, !slug.isEmpty {
+                                    Text(slug)
+                                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(NomiTheme.inkPrimary)
+                                        .lineLimit(1)
+                                }
+
                                 Spacer()
+
+                                if isLivingDocument, let slug = item.docSlug {
+                                    Button {
+                                        Task { await state.synthesizeMemories(scope: slug, force: true) }
+                                    } label: {
+                                        ZStack {
+                                            Circle()
+                                                .fill(NomiTheme.elevated)
+                                                .frame(width: 34, height: 34)
+                                                .overlay(Circle().stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7))
+                                                .shadow(color: Color.black.opacity(0.05), radius: 5, y: 2)
+                                            if isRegeneratingThisDoc {
+                                                ProgressView().controlSize(.small)
+                                            } else {
+                                                Image(systemName: "sparkles")
+                                                    .font(.system(size: 13.5, weight: .semibold))
+                                                    .foregroundStyle(NomiTheme.accent)
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(state.isSynthesizingMemories)
+                                    .help("基于最新数据重新生成此档案")
+                                }
 
                                 Button {
                                     showEditorSheet = true
@@ -593,10 +650,20 @@ struct MemoryNoteDetailView: View {
                                 .help("编辑记忆")
 
                                 Menu {
-                                    Button {
-                                        showMoveSheet = true
-                                    } label: {
-                                        Label("移动到其他文件夹", systemImage: "folder")
+                                    if isLivingDocument, let slug = item.docSlug {
+                                        Button {
+                                            Task { await state.synthesizeMemories(scope: slug, force: true) }
+                                        } label: {
+                                            Label("基于最新数据重新生成", systemImage: "sparkles")
+                                        }
+                                        .disabled(state.isSynthesizingMemories)
+                                    }
+                                    if !isLivingDocument {
+                                        Button {
+                                            showMoveSheet = true
+                                        } label: {
+                                            Label("移动到其他文件夹", systemImage: "folder")
+                                        }
                                     }
                                     Button {
                                         copyText(item.content)
@@ -625,43 +692,114 @@ struct MemoryNoteDetailView: View {
                                 #endif
                             }
                             .padding(.top, macRightPaneTopInset)
+                        } else if let slug = item.docSlug, !slug.isEmpty {
+                            // iOS Today-style slug header right above the floating document card
+                            HStack(spacing: 10) {
+                                Text(slug)
+                                    .font(.system(size: 19, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .lineLimit(1)
+
+                                Spacer()
+
+                                HStack(spacing: 14) {
+                                    Button {
+                                        showEditorSheet = true
+                                    } label: {
+                                        Image(systemName: "pencil")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(NomiTheme.inkPrimary)
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Menu {
+                                        Button {
+                                            Task { await state.synthesizeMemories(scope: slug, force: true) }
+                                        } label: {
+                                            Label("基于最新数据重新生成", systemImage: "sparkles")
+                                        }
+                                        .disabled(state.isSynthesizingMemories)
+
+                                        Button {
+                                            copyText(item.content)
+                                            state.toastMessage = "已复制记忆内容"
+                                        } label: {
+                                            Label("复制内容", systemImage: "doc.on.doc")
+                                        }
+
+                                        Divider()
+
+                                        Button(role: .destructive) {
+                                            showDeleteConfirm = true
+                                        } label: {
+                                            Label("删除档案", systemImage: "trash")
+                                        }
+                                    } label: {
+                                        Image(systemName: "ellipsis")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(NomiTheme.inkPrimary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(NomiTheme.elevated, in: Capsule())
+                                .overlay(Capsule().stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7))
+                                .shadow(color: Color.black.opacity(0.05), radius: 5, y: 2)
+                            }
+                            .padding(.horizontal, 4)
+                        }
+
+                        if isRegeneratingThisDoc {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("正在融合最新数据重新提炼档案...")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(NomiTheme.surface, in: Capsule())
                         }
 
                         VStack(alignment: .leading, spacing: 14) {
                             Text(item.displayTitle)
-                                .font(.title3.weight(.bold))
+                                .font(.title2.weight(.bold))
                                 .foregroundStyle(NomiTheme.inkPrimary)
                                 .fixedSize(horizontal: false, vertical: true)
 
                             HStack(spacing: 8) {
-                                Label(item.bucketDisplayName, systemImage: item.folderID != nil ? "folder.fill" : item.category.iconName)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(NomiTheme.accent)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(NomiTheme.accentSoft, in: Capsule())
-
-                                Text("更新于 \(item.updatedAt.formatted(date: .abbreviated, time: .shortened))")
-                                    .font(.caption)
-                                    .foregroundStyle(NomiTheme.inkSecondary)
+                                if isLivingDocument && !item.sourceTags.isEmpty {
+                                    ForEach(item.sourceTags.prefix(4), id: \.self) { tag in
+                                        Text(tag)
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(NomiTheme.accent)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(NomiTheme.accentSoft, in: Capsule())
+                                    }
+                                } else {
+                                    Label(item.bucketDisplayName, systemImage: item.folderID != nil ? "folder.fill" : item.category.iconName)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(NomiTheme.accent)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(NomiTheme.accentSoft, in: Capsule())
+                                }
 
                                 Spacer()
 
-                                HStack(spacing: 2) {
-                                    ForEach(1...5, id: \.self) { level in
-                                        Circle()
-                                            .fill(level <= item.importance ? NomiTheme.accent : NomiTheme.hairline)
-                                            .frame(width: 5, height: 5)
-                                    }
-                                }
+                                Text("更新于 \(MemoryDateFormatters.relativeOrShortDate(item.updatedAt))")
+                                    .font(.caption)
+                                    .foregroundStyle(NomiTheme.inkSecondary)
                             }
 
                             Divider()
                                 .overlay(NomiTheme.hairline.opacity(0.8))
 
-                            NomiMarkdownView(markdown: item.content)
+                            NomiMarkdownView(markdown: formattedMarkdownForReading(item.content))
                         }
-                        .padding(20)
+                        .padding(22)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             NomiTheme.elevated,
@@ -671,17 +809,18 @@ struct MemoryNoteDetailView: View {
                             RoundedRectangle(cornerRadius: 24, style: .continuous)
                                 .stroke(NomiTheme.hairline.opacity(0.8), lineWidth: 0.8)
                         )
+                        .shadow(color: Color.black.opacity(0.04), radius: 10, y: 4)
                     }
                     .padding(16)
                 }
                 .background(NomiTheme.canvas.ignoresSafeArea())
-                .navigationTitle(isEmbeddedInMacRightPane ? "" : item.displayTitle)
+                .navigationTitle((isEmbeddedInMacRightPane || item.docSlug != nil) ? "" : item.displayTitle)
                 .navigationBarBackButtonHidden(isEmbeddedInMacRightPane)
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
                 .toolbar {
-                    if !isEmbeddedInMacRightPane {
+                    if !isEmbeddedInMacRightPane && item.docSlug == nil {
                         ToolbarItemGroup(placement: .primaryAction) {
                             Button {
                                 showEditorSheet = true

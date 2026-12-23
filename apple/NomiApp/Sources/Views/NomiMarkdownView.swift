@@ -21,7 +21,9 @@ struct NomiMarkdownView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(macOS)
         .textSelection(.enabled)
+        #endif
     }
 
     @ViewBuilder

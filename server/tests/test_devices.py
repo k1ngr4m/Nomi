@@ -62,6 +62,7 @@ async def test_devices_heartbeat_online_offline_permissions_and_remote_controls(
             "permissions": [
                 {"key": "location", "system_status": "authorized", "last_uploaded_at": now_iso},
                 {"key": "apple_health", "system_status": "authorized", "last_uploaded_at": now_iso},
+                {"key": "photos", "system_status": "authorized", "last_uploaded_at": now_iso},
                 {"key": "calendar", "system_status": "denied"},
                 {"key": "reminders", "system_status": "not_determined"},
             ],
@@ -74,15 +75,17 @@ async def test_devices_heartbeat_online_offline_permissions_and_remote_controls(
     assert [p["key"] for p in iphone_dev["permissions"]] == [
         "location",
         "apple_health",
+        "photos",
         "calendar",
         "reminders",
     ]
     perm_map = {p["key"]: p for p in iphone_dev["permissions"]}
     assert perm_map["location"]["sharing_enabled"] is True
     assert perm_map["apple_health"]["sharing_enabled"] is True
+    assert perm_map["photos"]["sharing_enabled"] is True
     assert perm_map["calendar"]["sharing_enabled"] is False
 
-    # Heartbeat from Mac (only location, calendar, reminders — no apple_health)
+    # Heartbeat from Mac (only location, calendar, reminders — no apple_health or photos)
     hb_mac = await anon_client.post(
         "/api/devices/heartbeat",
         headers=mac_headers,
@@ -98,6 +101,7 @@ async def test_devices_heartbeat_online_offline_permissions_and_remote_controls(
                 {"key": "calendar", "system_status": "authorized"},
                 {"key": "reminders", "system_status": "authorized"},
                 {"key": "apple_health", "system_status": "unsupported"},
+                {"key": "photos", "system_status": "unsupported"},
             ],
         },
     )

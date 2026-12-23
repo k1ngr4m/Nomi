@@ -372,10 +372,7 @@ struct DeviceDetailView: View {
             .padding(16)
         }
         .background(NomiTheme.canvas)
-        .navigationTitle(device.detailTitle)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .integrationDetailHeader(title: device.detailTitle)
         .task {
             await state.refreshConnectedDevices(sendHeartbeatFirst: true)
         }
@@ -445,6 +442,7 @@ struct DeviceDetailView: View {
                 )
             )
             .labelsHidden()
+            .toggleStyle(.switch)
             .tint(NomiTheme.accent)
             .disabled(isUpdating)
         }
@@ -627,6 +625,18 @@ private struct PermissionIconBadge: View {
                     .offset(x: 3, y: -3)
             }
             .frame(width: 42, height: 42)
+
+        case .photos:
+            Image("LogoApplePhotos")
+                .resizable()
+                .interpolation(.high)
+                .scaledToFill()
+                .frame(width: 42, height: 42)
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(NomiTheme.hairline, lineWidth: 0.6)
+                )
 
         case .calendar:
             ZStack {

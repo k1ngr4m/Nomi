@@ -49,6 +49,7 @@ enum MacSettingsSection: String, CaseIterable, Identifiable {
     case providers
     case integrations
     case devices
+    case skills
     case preferences
     case appearance
     case notifications
@@ -64,6 +65,7 @@ enum MacSettingsSection: String, CaseIterable, Identifiable {
         case .providers: return "模型供应商"
         case .integrations: return "连接应用"
         case .devices: return "连接设备"
+        case .skills: return "技能"
         case .preferences: return "基础设置"
         case .appearance: return "外观"
         case .notifications: return "通知"
@@ -79,6 +81,7 @@ enum MacSettingsSection: String, CaseIterable, Identifiable {
         case .providers: return "cpu"
         case .integrations: return "square.grid.2x2"
         case .devices: return "laptopcomputer.and.iphone"
+        case .skills: return "wand.and.stars"
         case .preferences: return "slider.horizontal.3"
         case .appearance: return "circle.lefthalf.filled"
         case .notifications: return "bell"
@@ -97,7 +100,7 @@ private struct MacSettingsSidebarGroup: Identifiable {
     static let allGroups: [MacSettingsSidebarGroup] = [
         MacSettingsSidebarGroup(id: "top", title: nil, items: [.account]),
         MacSettingsSidebarGroup(id: "model", title: "模型", items: [.providers]),
-        MacSettingsSidebarGroup(id: "connectors", title: "连接器", items: [.integrations, .devices]),
+        MacSettingsSidebarGroup(id: "connectors", title: "连接器", items: [.integrations, .devices, .skills]),
         MacSettingsSidebarGroup(id: "general", title: "通用", items: [.preferences, .appearance, .notifications, .shortcuts, .startup]),
         MacSettingsSidebarGroup(id: "about", title: "关于", items: [.about]),
     ]
@@ -183,6 +186,10 @@ struct MacSettingsWindowView: View {
                 case .devices:
                     NavigationStack {
                         ConnectedDevicesView(state: state, isMacSettingsPane: true)
+                    }
+                case .skills:
+                    NavigationStack {
+                        SkillsHubView(state: state, isMacSettingsPane: true)
                     }
                 case .preferences:
                     MacPreferencesSettingsPane(state: state)

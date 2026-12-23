@@ -112,6 +112,22 @@ struct SettingsView: View {
                             }
                         }
                     }
+
+                    NavigationLink {
+                        SkillsHubView(state: state)
+                    } label: {
+                        HStack {
+                            Label("技能", systemImage: "wand.and.stars")
+                                .font(.subheadline)
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                            Spacer()
+                            if !state.skills.isEmpty {
+                                Text("\(state.enabledSkills.count) 个已启用")
+                                    .font(.caption)
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                            }
+                        }
+                    }
                 }
 
                 Section("系统设置") {

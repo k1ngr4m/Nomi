@@ -10,6 +10,9 @@ from app.schemas import (
     MemoryFolderOut,
     MemoryFolderUpdateRequest,
     MemoryItemOut,
+    MemorySynthesisRequest,
+    MemorySynthesisResponse,
+    MemorySynthesisStatusOut,
     MemoryUpdateRequest,
 )
 from app.services.memory_service import (
@@ -21,6 +24,10 @@ from app.services.memory_service import (
     list_memory_folders,
     update_memory,
     update_memory_folder,
+)
+from app.services.memory_synthesis_service import (
+    get_memory_synthesis_status,
+    synthesize_user_memories,
 )
 from app.services.settings_service import resolve_provider_spec
 
@@ -91,6 +98,31 @@ async def remove_memory_folder(
 # ============================================================================
 # Memory Items
 # ============================================================================
+
+
+@router.get("/synthesis-status", response_model=MemorySynthesisStatusOut)
+async def read_memory_synthesis_status(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MemorySynthesisStatusOut:
+    return await get_memory_synthesis_status(db, user_id=current_user.id)
+
+
+@router.post("/synthesize", response_model=MemorySynthesisResponse)
+async def trigger_memory_synthesis(
+    payload: MemorySynthesisRequest | None = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MemorySynthesisResponse:
+    req = payload or MemorySynthesisRequest()
+    provider = await resolve_provider_spec(db, user_id=current_user.id)
+    return await synthesize_user_memories(
+        db=db,
+        user_id=current_user.id,
+        scope=req.scope,
+        force=req.force,
+        provider=provider,
+    )
 
 
 @router.get("", response_model=list[MemoryItemOut])

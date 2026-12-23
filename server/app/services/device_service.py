@@ -19,7 +19,7 @@ from app.schemas import (
 DEVICE_ONLINE_TTL_SECONDS = 90
 SUPPORTED_DEVICE_TYPES = ("iphone", "mac")
 DEVICE_PERMISSION_KEYS: dict[str, tuple[str, ...]] = {
-    "iphone": ("location", "apple_health", "calendar", "reminders"),
+    "iphone": ("location", "apple_health", "photos", "calendar", "reminders"),
     "mac": ("location", "calendar", "reminders"),
 }
 VALID_SYSTEM_STATUSES = {

@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from zoneinfo import ZoneInfo
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import SyncedEvent
+from app.db.models import AppSetting, SyncedEvent
 from app.schemas import CalendarSyncRequest, CalendarSyncResponse, SyncedEventOut
+
+CALENDAR_META_SETTING_KEY = "calendar_structure_meta"
 
 
 def event_to_out(ev: SyncedEvent) -> SyncedEventOut:
@@ -82,13 +86,53 @@ async def sync_events(
                 delete(SyncedEvent).where(SyncedEvent.user_id == user_id)
             )
 
+    if payload.metadata is not None:
+        meta_dict = payload.metadata.model_dump(mode="json")
+        meta_dict["synced_at"] = now.isoformat()
+        meta_res = await db.execute(
+            select(AppSetting).where(
+                AppSetting.user_id == user_id,
+                AppSetting.key == CALENDAR_META_SETTING_KEY,
+            )
+        )
+        meta_row = meta_res.scalar_one_or_none()
+        encoded = json.dumps(meta_dict, ensure_ascii=False)
+        if meta_row is None:
+            db.add(AppSetting(user_id=user_id, key=CALENDAR_META_SETTING_KEY, value_json=encoded))
+        else:
+            meta_row.value_json = encoded
+
     await db.commit()
+
+    if payload.metadata is not None:
+        from app.services.memory_synthesis_service import schedule_background_source_synthesis
+
+        schedule_background_source_synthesis(user_id, "calendar-and-reminders")
 
     total_res = await db.execute(
         select(SyncedEvent).where(SyncedEvent.user_id == user_id)
     )
     total_active = len(total_res.scalars().all())
     return CalendarSyncResponse(synced_count=len(payload.events), total_active=total_active)
+
+
+async def get_calendar_structure_meta(
+    db: AsyncSession, user_id: str
+) -> dict[str, Any]:
+    res = await db.execute(
+        select(AppSetting).where(
+            AppSetting.user_id == user_id,
+            AppSetting.key == CALENDAR_META_SETTING_KEY,
+        )
+    )
+    row = res.scalar_one_or_none()
+    if row is None or not row.value_json:
+        return {}
+    try:
+        parsed = json.loads(row.value_json)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
 
 
 async def list_upcoming_events(

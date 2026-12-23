@@ -81,6 +81,12 @@ def memory_to_out(
     cat = item.category if item.category in VALID_CATEGORIES else "fact"
     folder_id = item.folder_id
     folder_name = folder_names.get(folder_id) if (folder_id and folder_names) else None
+    kind = item.memory_kind if item.memory_kind in ("profile", "source_doc", "note") else "note"
+    try:
+        parsed_tags = json.loads(item.source_tags_json or "[]")
+        source_tags = [str(t) for t in parsed_tags if t] if isinstance(parsed_tags, list) else []
+    except Exception:
+        source_tags = []
     return MemoryItemOut(
         id=item.id,
         category=cat,  # type: ignore[arg-type]
@@ -90,6 +96,10 @@ def memory_to_out(
         content=item.content,
         importance=item.importance,
         source_message_id=item.source_message_id,
+        memory_kind=kind,  # type: ignore[arg-type]
+        doc_slug=item.doc_slug,
+        source_tags=source_tags,
+        last_synthesized_at=item.last_synthesized_at,
         created_at=item.created_at,
         updated_at=item.updated_at,
     )
@@ -442,6 +452,32 @@ async def update_memory(
     return memory_to_out(item, folder_names)
 
 
+async def get_memory_by_slug(
+    db: AsyncSession, user_id: str, doc_slug: str
+) -> MemoryItem | None:
+    res = await db.execute(
+        select(MemoryItem)
+        .where(
+            MemoryItem.user_id == user_id,
+            MemoryItem.doc_slug == doc_slug,
+            MemoryItem.is_active.is_(True),
+        )
+        .order_by(MemoryItem.updated_at.desc())
+        .limit(1)
+    )
+    return res.scalar_one_or_none()
+
+
+async def get_profile_memory(
+    db: AsyncSession, user_id: str
+) -> MemoryItemOut | None:
+    item = await get_memory_by_slug(db, user_id=user_id, doc_slug="profile")
+    if item is None:
+        return None
+    folder_names = await _load_folder_name_map(db, user_id)
+    return memory_to_out(item, folder_names)
+
+
 async def upsert_system_memory(
     db: AsyncSession,
     user_id: str,
@@ -451,10 +487,15 @@ async def upsert_system_memory(
     content: str,
     importance: int = 4,
     force_recreate: bool = False,
+    memory_kind: str = "note",
+    doc_slug: str | None = None,
+    source_tags: list[str] | None = None,
+    data_fingerprint: str = "",
+    last_synthesized_at: datetime | None = None,
     provider: ProviderSpec | None = None,
     router: LLMRouter = llm_router,
 ) -> MemoryItemOut | None:
-    """Idempotently create or update an auto-synthesized memory keyed by source_message_id.
+    """Idempotently create or update an auto-synthesized memory keyed by source_message_id or doc_slug.
 
     If the user previously deleted this auto memory (is_active=False) and force_recreate is False,
     respects the user's deletion and skips recreating it.
@@ -464,17 +505,35 @@ async def upsert_system_memory(
         return None
     cleaned_title = derive_memory_title(title, cleaned_content)
     resolved_cat = category if category in VALID_CATEGORIES else "fact"
+    resolved_kind = memory_kind if memory_kind in ("profile", "source_doc", "note") else "note"
+    tags_encoded = json.dumps(source_tags or [], ensure_ascii=False)
+    now_utc = datetime.now(timezone.utc)
+    synth_at = last_synthesized_at or (now_utc if resolved_kind in ("profile", "source_doc") else None)
 
-    res = await db.execute(
-        select(MemoryItem)
-        .where(
-            MemoryItem.user_id == user_id,
-            MemoryItem.source_message_id == source_key,
+    existing: MemoryItem | None = None
+    if doc_slug:
+        slug_res = await db.execute(
+            select(MemoryItem)
+            .where(
+                MemoryItem.user_id == user_id,
+                MemoryItem.doc_slug == doc_slug,
+            )
+            .order_by(MemoryItem.updated_at.desc())
+            .limit(1)
         )
-        .order_by(MemoryItem.updated_at.desc())
-        .limit(1)
-    )
-    existing = res.scalar_one_or_none()
+        existing = slug_res.scalar_one_or_none()
+    if existing is None:
+        res = await db.execute(
+            select(MemoryItem)
+            .where(
+                MemoryItem.user_id == user_id,
+                MemoryItem.source_message_id == source_key,
+            )
+            .order_by(MemoryItem.updated_at.desc())
+            .limit(1)
+        )
+        existing = res.scalar_one_or_none()
+
     folder_names = await _load_folder_name_map(db, user_id)
 
     if existing is not None:
@@ -485,7 +544,16 @@ async def upsert_system_memory(
         existing.title = cleaned_title
         existing.content = cleaned_content
         existing.importance = max(1, min(5, importance))
-        existing.updated_at = datetime.now(timezone.utc)
+        existing.memory_kind = resolved_kind
+        if doc_slug:
+            existing.doc_slug = doc_slug
+        if source_tags is not None:
+            existing.source_tags_json = tags_encoded
+        if data_fingerprint:
+            existing.data_fingerprint = data_fingerprint
+        if synth_at is not None:
+            existing.last_synthesized_at = synth_at
+        existing.updated_at = now_utc
         if provider is not None:
             emb = await router.embed_text(provider, f"{cleaned_title}\n{cleaned_content}".strip())
             if emb:
@@ -509,6 +577,11 @@ async def upsert_system_memory(
         importance=max(1, min(5, importance)),
         embedding_json=json.dumps(embedding) if embedding else None,
         source_message_id=source_key,
+        memory_kind=resolved_kind,
+        doc_slug=doc_slug,
+        source_tags_json=tags_encoded,
+        data_fingerprint=data_fingerprint,
+        last_synthesized_at=synth_at,
         is_active=True,
     )
     db.add(item)
@@ -635,7 +708,38 @@ async def extract_memories_from_turn(
 
     folders = await list_memory_folders(db, user_id=user_id)
     folder_lookup = {f.name.strip().lower(): f.id for f in folders}
-    system_prompt = build_memory_extraction_prompt([f.name for f in folders])
+
+    # Retrieve similar + recent existing note memories so LLM can consolidate (UPDATE) even on unspaced CJK queries
+    similar = await search_memories(
+        db,
+        user_id=user_id,
+        query=user_text,
+        limit=8,
+        provider=None,
+        router=router,
+    )
+    existing_notes = [m for m in similar if m.memory_kind == "note"][:5]
+    if len(existing_notes) < 5:
+        seen_ids = {m.id for m in existing_notes}
+        recent_all = await list_memories(db, user_id=user_id, limit=25)
+        for m in recent_all:
+            if m.memory_kind == "note" and m.id not in seen_ids:
+                existing_notes.append(m)
+                seen_ids.add(m.id)
+                if len(existing_notes) >= 8:
+                    break
+    existing_by_id = {m.id: m for m in existing_notes}
+    existing_text = "\n".join(
+        f"- id={m.id} | [{CATEGORY_LABELS.get(m.category, m.category)}] 《{m.title}》: {m.content[:260]}"
+        for m in existing_notes
+    )
+
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    system_prompt = build_memory_extraction_prompt(
+        custom_folders=[f.name for f in folders],
+        existing_memories_text=existing_text,
+        today_str=today_str,
+    )
 
     messages = [
         {"role": "system", "content": system_prompt},
@@ -656,9 +760,12 @@ async def extract_memories_from_turn(
         logger.warning("Memory extraction skipped due to error: %s", exc)
         return []
 
-    created: list[MemoryItemOut] = []
+    saved: list[MemoryItemOut] = []
     for entry in parsed[:5]:
         if not isinstance(entry, dict):
+            continue
+        action = str(entry.get("action", "add") or "add").strip().lower()
+        if action == "skip":
             continue
         cat = str(entry.get("category", "fact")).strip().lower()
         if cat not in VALID_CATEGORIES:
@@ -673,6 +780,27 @@ async def extract_memories_from_turn(
             matched_folder_id = folder_lookup.get(raw_folder.strip().lower())
         importance = int(entry.get("importance", 3))
         importance = max(1, min(5, importance))
+
+        target_id = str(entry.get("target_id") or "").strip()
+        if action == "update" and target_id and target_id in existing_by_id:
+            updated = await update_memory(
+                db,
+                user_id=user_id,
+                memory_id=target_id,
+                patch=MemoryUpdateRequest(
+                    category=cat,  # type: ignore[arg-type]
+                    folder_id=matched_folder_id,
+                    title=title or None,
+                    content=content,
+                    importance=importance,
+                ),
+                provider=provider,
+                router=router,
+            )
+            if updated is not None:
+                saved.append(updated)
+                continue
+
         mem = await create_memory(
             db,
             user_id=user_id,
@@ -687,5 +815,5 @@ async def extract_memories_from_turn(
             provider=provider,
             router=router,
         )
-        created.append(mem)
-    return created
+        saved.append(mem)
+    return saved

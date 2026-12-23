@@ -2,6 +2,8 @@ import SwiftUI
 import CoreImage.CIFilterBuiltins
 import NomiCore
 #if canImport(UIKit)
+import Photos
+import PhotosUI
 import UIKit
 #elseif canImport(AppKit)
 import AppKit
@@ -21,6 +23,7 @@ struct MailIntegrationSpec: Identifiable, Hashable {
     let name: String
     let subtitle: String
     let iconName: String
+    let logoAsset: String
     let iconColors: [Color]
     let imapHost: String
     let imapPort: Int
@@ -35,6 +38,7 @@ struct MailIntegrationSpec: Identifiable, Hashable {
             name: "QQ 邮箱",
             subtitle: "查找邮件，梳理重点",
             iconName: "envelope.fill",
+            logoAsset: "LogoQQMail",
             iconColors: [Color(red: 0.98, green: 0.72, blue: 0.14), Color(red: 0.95, green: 0.45, blue: 0.15)],
             imapHost: "imap.qq.com",
             imapPort: 993,
@@ -52,6 +56,7 @@ struct MailIntegrationSpec: Identifiable, Hashable {
             name: "网易邮箱",
             subtitle: "查找邮件，梳理重点",
             iconName: "envelope.open.fill",
+            logoAsset: "LogoNeteaseMail",
             iconColors: [Color(red: 0.85, green: 0.18, blue: 0.18), Color(red: 0.68, green: 0.10, blue: 0.14)],
             imapHost: "imap.163.com",
             imapPort: 993,
@@ -69,6 +74,7 @@ struct MailIntegrationSpec: Identifiable, Hashable {
             name: "Gmail",
             subtitle: "查找邮件，梳理重点",
             iconName: "tray.full.fill",
+            logoAsset: "LogoGmail",
             iconColors: [Color(red: 0.92, green: 0.26, blue: 0.21), Color(red: 0.26, green: 0.52, blue: 0.96)],
             imapHost: "imap.gmail.com",
             imapPort: 993,
@@ -86,6 +92,7 @@ struct MailIntegrationSpec: Identifiable, Hashable {
             name: "iCloud 邮箱",
             subtitle: "查找邮件，梳理重点",
             iconName: "icloud.fill",
+            logoAsset: "LogoICloudMail",
             iconColors: [Color(red: 0.22, green: 0.58, blue: 0.98), Color(red: 0.12, green: 0.42, blue: 0.88)],
             imapHost: "imap.mail.me.com",
             imapPort: 993,
@@ -102,6 +109,7 @@ struct MailIntegrationSpec: Identifiable, Hashable {
             name: "Outlook",
             subtitle: "查找邮件，梳理重点",
             iconName: "paperplane.fill",
+            logoAsset: "LogoOutlook",
             iconColors: [Color(red: 0.05, green: 0.45, blue: 0.82), Color(red: 0.02, green: 0.62, blue: 0.86)],
             imapHost: "outlook.office365.com",
             imapPort: 993,
@@ -253,6 +261,7 @@ struct IntegrationsHubView: View {
                                         subtitle: spec.subtitle,
                                         iconName: spec.iconName,
                                         iconColors: spec.iconColors,
+                                        logoAsset: spec.logoAsset,
                                         isConnected: connected != nil
                                     )
                                 }
@@ -281,13 +290,26 @@ struct IntegrationsHubView: View {
                         || "mcdonalds".contains(q)
                         || "mccafe".contains(q)
                         || "mcp".contains(q)
+                    let showICost = q.isEmpty
+                        || "icost记账账单账本开销支出收入预算资产财务对账生活出行生活服务".contains(q)
+                        || "icost".contains(q)
+                        || "cost".contains(q)
 
-                    if showTencentMap || showWeather || showMcDonalds {
+                    if showTencentMap || showWeather || showMcDonalds || showICost {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("生活出行")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(NomiTheme.inkSecondary)
                                 .padding(.leading, 4)
+
+                            if showICost {
+                                NavigationLink {
+                                    ICostIntegrationDetailView(state: state)
+                                } label: {
+                                    icostIntegrationRow
+                                }
+                                .buttonStyle(.plain)
+                            }
 
                             if showMcDonalds {
                                 NavigationLink {
@@ -316,6 +338,7 @@ struct IntegrationsHubView: View {
                                         subtitle: weatherSubtitle,
                                         iconName: "cloud.sun.fill",
                                         iconColors: [Color(red: 0.14, green: 0.62, blue: 0.96), Color(red: 0.08, green: 0.42, blue: 0.86)],
+                                        logoAsset: "LogoQWeather",
                                         isConnected: state.qweatherConfig.isConfigured && state.qweatherConfig.isEnabled
                                     )
                                 }
@@ -331,8 +354,9 @@ struct IntegrationsHubView: View {
                     let showReminders = q.isEmpty || "提醒事项待办清单苹果系统".contains(q) || "apple".contains(q) || "reminder".contains(q) || "todo".contains(q)
                     let showLocation = q.isEmpty || "定位位置坐标地理天气出行".contains(q) || "location".contains(q) || "iphone".contains(q) || "gps".contains(q)
                     let showHealth = q.isEmpty || "苹果健康睡眠步数心率运动体能训练血氧体重健康数据".contains(q) || "apple".contains(q) || "health".contains(q)
+                    let showPhotos = q.isEmpty || "照片相册图片视频图库苹果系统".contains(q) || "apple".contains(q) || "photo".contains(q) || "photos".contains(q)
 
-                    if showCalendar || showReminders || showLocation || showHealth {
+                    if showCalendar || showReminders || showLocation || showHealth || showPhotos {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("系统原生")
                                 .font(.caption.weight(.semibold))
@@ -348,6 +372,7 @@ struct IntegrationsHubView: View {
                                         subtitle: calendarSubtitle,
                                         iconName: "calendar",
                                         iconColors: [NomiTheme.accent, Color(red: 0.85, green: 0.34, blue: 0.24)],
+                                        logoAsset: "LogoAppleCalendar",
                                         isConnected: state.calendarAuthStatus.isAuthorized && state.isLocalSharingEnabled(.calendar)
                                     )
                                 }
@@ -363,6 +388,7 @@ struct IntegrationsHubView: View {
                                         subtitle: remindersSubtitle,
                                         iconName: "checklist",
                                         iconColors: [Color(red: 0.20, green: 0.56, blue: 0.98), Color(red: 0.28, green: 0.38, blue: 0.90)],
+                                        logoAsset: "LogoAppleReminders",
                                         isConnected: state.remindersAuthStatus.isAuthorized && state.isLocalSharingEnabled(.reminders)
                                     )
                                 }
@@ -387,7 +413,24 @@ struct IntegrationsHubView: View {
                                         subtitle: appleHealthSubtitle,
                                         iconName: "heart.fill",
                                         iconColors: [Color(red: 1.0, green: 0.22, blue: 0.37), Color(red: 0.88, green: 0.10, blue: 0.30)],
+                                        logoAsset: "LogoAppleHealth",
                                         isConnected: state.appleHealth.isEnabled
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            if showPhotos {
+                                NavigationLink {
+                                    PhotosIntegrationDetailView(state: state)
+                                } label: {
+                                    integrationRowContent(
+                                        title: "Photos",
+                                        subtitle: photosSubtitle,
+                                        iconName: "photo.on.rectangle.angled",
+                                        iconColors: [Color(red: 0.98, green: 0.56, blue: 0.20), Color(red: 0.22, green: 0.58, blue: 0.98)],
+                                        logoAsset: "LogoApplePhotos",
+                                        isConnected: state.isPhotosAvailableInAccount
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -412,6 +455,7 @@ struct IntegrationsHubView: View {
         .modifier(ConditionalSearchableModifier(enabled: !isMacSettingsPane && !isEmbeddedInMacRightPane, text: $searchText))
         .task {
             await state.refreshEventKitAuthStatuses()
+            state.refreshPhotosAuthState()
         }
     }
 
@@ -425,6 +469,10 @@ struct IntegrationsHubView: View {
 
     private var appleHealthSubtitle: String {
         "查看运动睡眠，关注日常健康"
+    }
+
+    private var photosSubtitle: String {
+        "找到你想看的照片"
     }
 
     private var weatherSubtitle: String {
@@ -521,6 +569,44 @@ struct IntegrationsHubView: View {
 
     private var mcdonaldsSubtitle: String {
         "查积分和优惠券，点餐下单"
+    }
+
+    private var icostIntegrationRow: some View {
+        HStack(spacing: 14) {
+            icostBadge(size: 44, cornerRadius: 12)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("iCost")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text("查询历史账单，统计收支与资产")
+                    .font(.caption)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if state.icostState.hasData && state.icostState.isEnabled {
+                Image(systemName: "checkmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color.green)
+                    .frame(width: 32, height: 32)
+                    .background(Color.green.opacity(0.16), in: Circle())
+            } else {
+                Image(systemName: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                    .frame(width: 32, height: 32)
+                    .background(NomiTheme.hairline.opacity(0.6), in: Circle())
+            }
+        }
+        .padding(14)
+        .background(integrationCardFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(integrationCardBorder, lineWidth: 0.65)
+        )
     }
 
     private var mcdonaldsIntegrationRow: some View {
@@ -669,6 +755,7 @@ struct IntegrationsHubView: View {
         subtitle: String,
         iconName: String,
         iconColors: [Color],
+        logoAsset: String? = nil,
         isConnected: Bool,
         action: @escaping () -> Void
     ) -> some View {
@@ -678,6 +765,7 @@ struct IntegrationsHubView: View {
                 subtitle: subtitle,
                 iconName: iconName,
                 iconColors: iconColors,
+                logoAsset: logoAsset,
                 isConnected: isConnected
             )
         }
@@ -689,16 +777,21 @@ struct IntegrationsHubView: View {
         subtitle: String,
         iconName: String,
         iconColors: [Color],
+        logoAsset: String? = nil,
         isConnected: Bool
     ) -> some View {
         HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(LinearGradient(colors: iconColors, startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 44, height: 44)
-                Image(systemName: iconName)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(Color.white)
+            if let logoAsset {
+                officialLogoBadge(logoAsset, size: 44, cornerRadius: 12)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(LinearGradient(colors: iconColors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: iconName)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(Color.white)
+                }
             }
 
             VStack(alignment: .leading, spacing: 3) {
@@ -824,7 +917,7 @@ private struct MacIntegrationDetailHeaderModifier: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func integrationDetailHeader(title: String) -> some View {
         modifier(MacIntegrationDetailHeaderModifier(title: title))
     }
@@ -895,14 +988,7 @@ private struct MailIntegrationFlowSheet: View {
             Spacer(minLength: 8)
 
             VStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(LinearGradient(colors: spec.iconColors, startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 64, height: 64)
-                    Image(systemName: spec.iconName)
-                        .font(.system(size: 28, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                }
+                officialLogoBadge(spec.logoAsset, size: 64, cornerRadius: 16)
 
                 Text(spec.name)
                     .font(.title2.weight(.bold))
@@ -1606,18 +1692,7 @@ private struct QWeatherIntegrationFlowSheet: View {
             Spacer(minLength: 8)
 
             VStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(LinearGradient(
-                            colors: [Color(red: 0.14, green: 0.62, blue: 0.96), Color(red: 0.08, green: 0.42, blue: 0.86)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ))
-                        .frame(width: 64, height: 64)
-                    Image(systemName: "cloud.sun.fill")
-                        .font(.system(size: 28, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                }
+                officialLogoBadge("LogoQWeather", size: 64, cornerRadius: 16)
 
                 Text("和风天气")
                     .font(.title2.weight(.bold))
@@ -1951,18 +2026,7 @@ struct AppleHealthIntegrationFlowSheet: View {
             Spacer(minLength: 8)
 
             VStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(LinearGradient(
-                            colors: [Color(red: 1.0, green: 0.22, blue: 0.37), Color(red: 0.88, green: 0.10, blue: 0.30)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ))
-                        .frame(width: 64, height: 64)
-                    Image(systemName: "heart.fill")
-                        .font(.system(size: 28, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                }
+                officialLogoBadge("LogoAppleHealth", size: 64, cornerRadius: 16)
 
                 Text("Apple 健康")
                     .font(.title2.weight(.bold))
@@ -2256,38 +2320,7 @@ private struct TencentDocsGlyph: Shape {
 }
 
 private func tencentDocsBadge(size: CGFloat, cornerRadius: CGFloat) -> some View {
-    ZStack {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.16, green: 0.44, blue: 0.96),
-                        Color(red: 0.11, green: 0.32, blue: 0.88),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .overlay(alignment: .topTrailing) {
-                TencentDocsCornerFold()
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color(red: 0.20, green: 0.90, blue: 0.78),
-                                Color(red: 0.11, green: 0.74, blue: 0.72),
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-            }
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-
-        TencentDocsGlyph()
-            .fill(Color.white)
-            .padding(size * 0.13)
-    }
-    .frame(width: size, height: size)
+    officialLogoBadge("LogoTencentDocs", size: size, cornerRadius: cornerRadius)
 }
 
 private struct TencentDocsPromptCard: Identifiable {
@@ -2464,7 +2497,7 @@ private struct TencentDocsIntegrationDetailView: View {
                     state.openStreamWithDraft(draft)
                 }
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.fraction(0.66), .large])
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showManageSheet) {
@@ -2995,70 +3028,7 @@ private struct TencentMapCompassBottomLeft: Shape {
 }
 
 private func tencentMapBadge(size: CGFloat, cornerRadius: CGFloat) -> some View {
-    ZStack {
-        // Light map tile backdrop with subtle grid lines
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.96, green: 0.98, blue: 1.0),
-                        Color(red: 0.89, green: 0.94, blue: 1.0),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-
-        // Subtle road grid overlay
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            Path { p in
-                p.move(to: CGPoint(x: 0, y: h * 0.34))
-                p.addLine(to: CGPoint(x: w, y: h * 0.34))
-                p.move(to: CGPoint(x: 0, y: h * 0.72))
-                p.addLine(to: CGPoint(x: w, y: h * 0.72))
-                p.move(to: CGPoint(x: w * 0.32, y: 0))
-                p.addLine(to: CGPoint(x: w * 0.32, y: h))
-                p.move(to: CGPoint(x: w * 0.72, y: 0))
-                p.addLine(to: CGPoint(x: w * 0.72, y: h))
-            }
-            .stroke(Color.white.opacity(0.85), lineWidth: max(1.5, size * 0.065))
-        }
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-
-        // Compass needle (bottom-left blue + top-right coral red)
-        TencentMapCompassBottomLeft()
-            .fill(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.08, green: 0.58, blue: 1.0),
-                        Color(red: 0.04, green: 0.43, blue: 0.96),
-                    ],
-                    startPoint: .topTrailing,
-                    endPoint: .bottomLeading
-                )
-            )
-            .shadow(color: Color(red: 0.04, green: 0.43, blue: 0.96).opacity(0.22), radius: 2, x: 0, y: 1)
-
-        TencentMapCompassTopRight()
-            .fill(
-                LinearGradient(
-                    colors: [
-                        Color(red: 1.0, green: 0.27, blue: 0.14),
-                        Color(red: 0.98, green: 0.16, blue: 0.08),
-                    ],
-                    startPoint: .topTrailing,
-                    endPoint: .bottomLeading
-                )
-            )
-            .shadow(color: Color(red: 0.98, green: 0.18, blue: 0.10).opacity(0.24), radius: 2, x: 0, y: 1)
-    }
-    .frame(width: size, height: size)
-    .overlay(
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .stroke(Color.black.opacity(0.06), lineWidth: 0.6)
-    )
+    officialLogoBadge("LogoTencentMap", size: size, cornerRadius: cornerRadius)
 }
 
 private struct TencentMapPromptCard: Identifiable {
@@ -3940,13 +3910,7 @@ private struct MailIntegrationDetailView: View {
             VStack(alignment: .leading, spacing: 20) {
                 // Hero Card
                 VStack(spacing: 14) {
-                    integrationGradientBadge(
-                        iconName: spec.iconName,
-                        colors: spec.iconColors,
-                        size: 64,
-                        cornerRadius: 16,
-                        iconSize: 28
-                    )
+                    officialLogoBadge(spec.logoAsset, size: 64, cornerRadius: 16)
 
                     VStack(spacing: 6) {
                         Text(spec.name)
@@ -4041,13 +4005,7 @@ private struct MailIntegrationDetailView: View {
                             appName: spec.name,
                             card: card,
                             badge: {
-                                integrationGradientBadge(
-                                    iconName: spec.iconName,
-                                    colors: spec.iconColors,
-                                    size: 22,
-                                    cornerRadius: 6,
-                                    iconSize: 11
-                                )
+                                officialLogoBadge(spec.logoAsset, size: 22, cornerRadius: 6)
                             }
                         ) {
                             if isConnectedAndEnabled {
@@ -4145,13 +4103,7 @@ private struct QWeatherIntegrationDetailView: View {
             VStack(alignment: .leading, spacing: 20) {
                 // Hero Card
                 VStack(spacing: 14) {
-                    integrationGradientBadge(
-                        iconName: "cloud.sun.fill",
-                        colors: iconColors,
-                        size: 64,
-                        cornerRadius: 16,
-                        iconSize: 28
-                    )
+                    officialLogoBadge("LogoQWeather", size: 64, cornerRadius: 16)
 
                     VStack(spacing: 6) {
                         Text("和风天气")
@@ -4268,13 +4220,7 @@ private struct QWeatherIntegrationDetailView: View {
                             appName: "和风天气",
                             card: card,
                             badge: {
-                                integrationGradientBadge(
-                                    iconName: "cloud.sun.fill",
-                                    colors: iconColors,
-                                    size: 22,
-                                    cornerRadius: 6,
-                                    iconSize: 11
-                                )
+                                officialLogoBadge("LogoQWeather", size: 22, cornerRadius: 6)
                             }
                         ) {
                             if config.isConfigured && config.isEnabled {
@@ -4386,13 +4332,7 @@ private struct CalendarIntegrationDetailView: View {
             VStack(alignment: .leading, spacing: 20) {
                 // Hero Card
                 VStack(spacing: 14) {
-                    integrationGradientBadge(
-                        iconName: "calendar",
-                        colors: iconColors,
-                        size: 64,
-                        cornerRadius: 16,
-                        iconSize: 28
-                    )
+                    officialLogoBadge("LogoAppleCalendar", size: 64, cornerRadius: 16)
 
                     VStack(spacing: 6) {
                         Text("Apple 日历")
@@ -4557,13 +4497,7 @@ private struct CalendarIntegrationDetailView: View {
                             appName: "Apple 日历",
                             card: card,
                             badge: {
-                                integrationGradientBadge(
-                                    iconName: "calendar",
-                                    colors: iconColors,
-                                    size: 22,
-                                    cornerRadius: 6,
-                                    iconSize: 11
-                                )
+                                officialLogoBadge("LogoAppleCalendar", size: 22, cornerRadius: 6)
                             }
                         ) {
                             if isConnected {
@@ -4679,13 +4613,7 @@ private struct RemindersIntegrationDetailView: View {
             VStack(alignment: .leading, spacing: 20) {
                 // Hero Card
                 VStack(spacing: 14) {
-                    integrationGradientBadge(
-                        iconName: "checklist",
-                        colors: iconColors,
-                        size: 64,
-                        cornerRadius: 16,
-                        iconSize: 28
-                    )
+                    officialLogoBadge("LogoAppleReminders", size: 64, cornerRadius: 16)
 
                     VStack(spacing: 6) {
                         Text("提醒事项")
@@ -4850,13 +4778,7 @@ private struct RemindersIntegrationDetailView: View {
                             appName: "提醒事项",
                             card: card,
                             badge: {
-                                integrationGradientBadge(
-                                    iconName: "checklist",
-                                    colors: iconColors,
-                                    size: 22,
-                                    cornerRadius: 6,
-                                    iconSize: 11
-                                )
+                                officialLogoBadge("LogoAppleReminders", size: 22, cornerRadius: 6)
                             }
                         ) {
                             if isConnected {
@@ -4979,13 +4901,7 @@ struct AppleHealthIntegrationDetailView: View {
             VStack(alignment: .leading, spacing: 20) {
                 // Hero Card
                 VStack(spacing: 14) {
-                    integrationGradientBadge(
-                        iconName: "heart.fill",
-                        colors: iconColors,
-                        size: 64,
-                        cornerRadius: 16,
-                        iconSize: 28
-                    )
+                    officialLogoBadge("LogoAppleHealth", size: 64, cornerRadius: 16)
 
                     VStack(spacing: 6) {
                         Text("Apple 健康")
@@ -5108,13 +5024,7 @@ struct AppleHealthIntegrationDetailView: View {
                             appName: "Apple 健康",
                             card: card,
                             badge: {
-                                integrationGradientBadge(
-                                    iconName: "heart.fill",
-                                    colors: iconColors,
-                                    size: 22,
-                                    cornerRadius: 6,
-                                    iconSize: 11
-                                )
+                                officialLogoBadge("LogoAppleHealth", size: 22, cornerRadius: 6)
                             }
                         ) {
                             if health.isEnabled {
@@ -5147,57 +5057,533 @@ struct AppleHealthIntegrationDetailView: View {
     }
 }
 
+// MARK: - Apple Photos (iPhone-only) Integration Detail & Consent Flow
+
+struct PhotosIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @State private var showConsentSheet: Bool = false
+    @State private var pendingDraftAfterConnect: String?
+
+    private var isConnectedOnThisIPhone: Bool {
+        state.isPhotosConnectedOnCurrentDevice
+    }
+
+    private var connectedIPhoneDevices: [ConnectedDevice] {
+        state.connectedDevices.filter { dev in
+            dev.deviceType == .iphone
+                && (dev.permission(for: .photos)?.sharingEnabled == true
+                    || (state.photosState.isEnabled && !state.photosState.deviceID.isEmpty && dev.deviceID == state.photosState.deviceID))
+        }
+    }
+
+    private var currentIPhoneLabel: String {
+        #if canImport(UIKit)
+        return "\(UIDevice.current.name) (iOS \(UIDevice.current.systemVersion))"
+        #else
+        if !state.photosState.deviceName.isEmpty {
+            if !state.photosState.osVersion.isEmpty {
+                return "\(state.photosState.deviceName) (iOS \(state.photosState.osVersion))"
+            }
+            return state.photosState.deviceName
+        }
+        return "iPhone"
+        #endif
+    }
+
+    private static let promptCards: [IntegrationPromptCard] = [
+        IntegrationPromptCard(
+            id: "photos-recent",
+            title: "查找最近拍的照片",
+            description: "按时间范围筛选近期拍摄的照片与视频，直接预览或发给 Nomi 进一步识别分析。",
+            draftPrompt: "帮我找一下最近一周在 iPhone 上拍的照片。"
+        ),
+        IntegrationPromptCard(
+            id: "photos-album",
+            title: "按相册快速找图",
+            description: "指定某个相册名称或截屏记录，快速列出对应照片与视频。",
+            draftPrompt: "看看我已授权的相册列表，帮我找一下最近收藏的照片。"
+        ),
+        IntegrationPromptCard(
+            id: "photos-video",
+            title: "筛选录制的视频",
+            description: "按日期和媒体类型查找拍摄过的视频片段，方便回顾精彩瞬间。",
+            draftPrompt: "帮我找一下最近一个月拍的视频。"
+        ),
+        IntegrationPromptCard(
+            id: "photos-save",
+            title: "把图片保存至相册",
+            description: "在对话中随时让 Nomi 把图片或生成的视觉内容一键保存到 iPhone 系统相册。",
+            draftPrompt: "如何让你帮我把对话里的图片保存到 iPhone 相册？"
+        ),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Hero Card
+                VStack(spacing: 14) {
+                    officialLogoBadge("LogoApplePhotos", size: 64, cornerRadius: 16)
+
+                    VStack(spacing: 6) {
+                        Text("Photos")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text("找到你想看的照片")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+
+                    #if os(iOS)
+                    if isConnectedOnThisIPhone {
+                        if let summaryLine = syncedCountLine {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 7, height: 7)
+                                Text(summaryLine)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        Button {
+                            state.openStreamWithDraft("我已经连接了 Photos，教教我如何用它找照片或保存图片？")
+                        } label: {
+                            Text("试试看")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                                .padding(.horizontal, 26)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 2)
+                    } else {
+                        Button {
+                            pendingDraftAfterConnect = nil
+                            showConsentSheet = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                if state.isSyncingPhotos {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(NomiTheme.canvas)
+                                }
+                                Text("连接")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(NomiTheme.canvas)
+                            .padding(.horizontal, 30)
+                            .padding(.vertical, 10)
+                            .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(state.isSyncingPhotos)
+                        .padding(.top, 4)
+                    }
+                    #else
+                    // macOS: strictly cannot initiate Photos connection
+                    HStack(spacing: 6) {
+                        Image(systemName: "iphone")
+                            .font(.caption.weight(.semibold))
+                        Text("仅支持在 iPhone 上连接")
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(NomiTheme.hairline.opacity(0.6), in: Capsule())
+                    .padding(.top, 2)
+                    #endif
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                // Available Devices Section
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Photos 可用于以下设备")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    #if os(iOS)
+                    photosDeviceCard(
+                        title: currentIPhoneLabel,
+                        isCurrent: true,
+                        isOnline: state.isConnected,
+                        statusText: iPhoneDeviceStatusText
+                    )
+                    #else
+                    if !connectedIPhoneDevices.isEmpty {
+                        VStack(spacing: 10) {
+                            ForEach(connectedIPhoneDevices) { dev in
+                                photosDeviceCard(
+                                    title: dev.listTitle,
+                                    isCurrent: false,
+                                    isOnline: dev.isOnline,
+                                    statusText: dev.isOnline ? "在线" : "离线"
+                                )
+                            }
+                        }
+                    } else if state.photosState.isEnabled && state.photosState.hasData {
+                        photosDeviceCard(
+                            title: currentIPhoneLabel,
+                            isCurrent: false,
+                            isOnline: true,
+                            statusText: syncedCountLine ?? "已在 iPhone 连接"
+                        )
+                    } else {
+                        HStack(spacing: 14) {
+                            Image(systemName: "iphone")
+                                .font(.title3)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .frame(width: 28, height: 28)
+
+                            Text("尚未在 iPhone 连接 Photos")
+                                .font(.subheadline)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+
+                            Spacer()
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 16)
+                        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                        )
+                    }
+                    #endif
+                }
+
+                #if os(iOS)
+                // Limited library picker entry when user chose "选择照片"
+                if state.photosAuthState == .limited {
+                    Button {
+                        presentLimitedPhotoLibraryPicker()
+                    } label: {
+                        HStack {
+                            Text("管理已选照片")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 16)
+                        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Open System Settings Card
+                Button {
+                    openSystemPhotosSettings()
+                } label: {
+                    HStack {
+                        Text("打开系统设置")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 16)
+                    .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                    )
+                }
+                .buttonStyle(.plain)
+
+                if state.photosAuthState == .denied || state.photosAuthState == .restricted {
+                    Text("系统照片权限当前已关闭，请点击上方「打开系统设置」允许 Nomi 访问照片。")
+                        .font(.caption)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.horizontal, 6)
+                }
+                #endif
+
+                // "为你推荐" Prompt Cards Section
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("为你推荐")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(Self.promptCards) { card in
+                        integrationRecommendedCard(
+                            appName: "Photos",
+                            card: card,
+                            badge: {
+                                officialLogoBadge("LogoApplePhotos", size: 22, cornerRadius: 6)
+                            }
+                        ) {
+                            #if os(iOS)
+                            if isConnectedOnThisIPhone {
+                                state.openStreamWithDraft(card.draftPrompt)
+                            } else {
+                                pendingDraftAfterConnect = card.draftPrompt
+                                showConsentSheet = true
+                            }
+                            #else
+                            if state.isPhotosAvailableInAccount {
+                                state.openStreamWithDraft(card.draftPrompt)
+                            } else {
+                                state.showToast("请先在 iPhone 端连接 Photos")
+                            }
+                            #endif
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        .integrationDetailHeader(title: "Photos")
+        .task {
+            await state.refreshPhotosSummary()
+            await state.refreshConnectedDevices(sendHeartbeatFirst: false)
+        }
+        #if os(iOS)
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                state.refreshPhotosAuthState()
+                if state.photosAuthState.isConnected && state.isLocalSharingEnabled(.photos) {
+                    Task { await state.syncPhotosSummary(silent: true) }
+                }
+            }
+        }
+        .sheet(isPresented: $showConsentSheet) {
+            PhotosConsentSheet {
+                showConsentSheet = false
+                Task {
+                    let ok = await state.connectAndSyncPhotos()
+                    if ok, let draft = pendingDraftAfterConnect {
+                        pendingDraftAfterConnect = nil
+                        state.openStreamWithDraft(draft)
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        #endif
+    }
+
+    private var syncedCountLine: String? {
+        guard state.photosState.hasData else {
+            return state.photosAuthState == .limited ? "部分照片访问" : nil
+        }
+        var bits: [String] = []
+        if state.photosAuthState == .limited || state.photosState.authorizationScope == "limited" {
+            bits.append("已选照片")
+        }
+        bits.append("\(state.photosState.totalPhotos) 张照片")
+        if state.photosState.totalVideos > 0 {
+            bits.append("\(state.photosState.totalVideos) 个视频")
+        }
+        return bits.joined(separator: " · ")
+    }
+
+    private var iPhoneDeviceStatusText: String {
+        guard state.isConnected else { return "离线" }
+        if state.photosAuthState == .limited {
+            return "在线 · 部分照片访问"
+        }
+        return "在线"
+    }
+
+    private func photosDeviceCard(
+        title: String,
+        isCurrent: Bool,
+        isOnline: Bool,
+        statusText: String
+    ) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: "iphone")
+                .font(.title3)
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .frame(width: 28, height: 28)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                        .lineLimit(1)
+
+                    if isCurrent {
+                        Text("本机")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(NomiTheme.hairline.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(isOnline ? Color.green : Color.gray.opacity(0.45))
+                        .frame(width: 6, height: 6)
+                    Text(statusText)
+                        .font(.caption)
+                        .foregroundStyle(isOnline ? Color.green : NomiTheme.inkSecondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+        )
+    }
+
+    #if os(iOS)
+    private func openSystemPhotosSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            openURL(url)
+        }
+    }
+
+    private func presentLimitedPhotoLibraryPicker() {
+        guard let scene = UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+              let rootVC = scene.windows.first(where: \.isKeyWindow)?.rootViewController
+        else { return }
+        var topVC = rootVC
+        while let presented = topVC.presentedViewController {
+            topVC = presented
+        }
+        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: topVC) { _ in
+            Task { @MainActor in
+                await state.syncPhotosSummary(silent: true)
+            }
+        }
+    }
+    #endif
+}
+
+#if os(iOS)
+private struct PhotosConsentSheet: View {
+    let onContinue: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                VStack(spacing: 12) {
+                    officialLogoBadge("LogoApplePhotos", size: 56, cornerRadius: 14)
+
+                    Text("Photos")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+
+                    Text("找到你想看的照片")
+                        .font(.subheadline)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                }
+                .padding(.top, 24)
+
+                VStack(alignment: .leading, spacing: 18) {
+                    photosConsentRow(
+                        icon: "sparkles",
+                        title: "让 Nomi 更好地帮你",
+                        desc: "你可以选定 Nomi 可以访问的照片，且 Nomi 仅会在你的指示下进行访问和操作。连接照片后，Nomi 可以根据你的指示按日期、相册和媒体类型查找授权的照片与视频，也可以帮你把图片保存至相册。"
+                    )
+                    photosConsentRow(
+                        icon: "lock",
+                        title: "数据由你掌控",
+                        desc: "原始照片仅保留在你的 iPhone 本地，不会私自上传，仅同步轻量的相册与数量摘要到你自己的 Nomi 服务器。你可以随时在「设置」中断开连接。"
+                    )
+                    photosConsentRow(
+                        icon: "eye",
+                        title: "需要保持关注",
+                        desc: "AI 可能会出错，请核实重要信息和操作。"
+                    )
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 4)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 16)
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 0) {
+                Button {
+                    onContinue()
+                } label: {
+                    Text("继续")
+                        .font(.headline)
+                        .foregroundStyle(NomiTheme.canvas)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .background(NomiTheme.inkPrimary, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 24)
+                .padding(.top, 10)
+                .padding(.bottom, 16)
+            }
+            .background(NomiTheme.canvas)
+        }
+        .background(NomiTheme.canvas)
+        .overlay(alignment: .topTrailing) {
+            IntegrationSheetCloseButton { dismiss() }
+                .padding(.top, 16)
+                .padding(.trailing, 16)
+        }
+    }
+
+    private func photosConsentRow(icon: String, title: String, desc: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.body.weight(.medium))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .frame(width: 24, height: 24)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(desc)
+                    .font(.footnote)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineSpacing(3)
+            }
+        }
+    }
+}
+#endif
+
 // MARK: - WeCom (企业微信) Integration Detail & QR Connect Flow
 
 private func wecomBadge(size: CGFloat, cornerRadius: CGFloat) -> some View {
-    ZStack {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(Color.white)
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(Color.black.opacity(0.08), lineWidth: 0.8)
-            )
-
-        Canvas { ctx, canvasSize in
-            let w = canvasSize.width
-            let h = canvasSize.height
-            let bubbleRect = CGRect(x: w * 0.16, y: h * 0.18, width: w * 0.62, height: h * 0.56)
-            let bubblePath = Path(ellipseIn: bubbleRect)
-            ctx.stroke(
-                bubblePath,
-                with: .color(Color(red: 0.10, green: 0.52, blue: 0.96)),
-                style: StrokeStyle(lineWidth: max(2.2, w * 0.085), lineCap: .round)
-            )
-
-            // Speech bubble tail on bottom-left
-            var tail = Path()
-            tail.move(to: CGPoint(x: w * 0.25, y: h * 0.65))
-            tail.addLine(to: CGPoint(x: w * 0.18, y: h * 0.78))
-            tail.addLine(to: CGPoint(x: w * 0.34, y: h * 0.72))
-            ctx.fill(tail, with: .color(Color(red: 0.10, green: 0.52, blue: 0.96)))
-
-            // Colorful connected nodes on bottom-right inspired by WeCom icon
-            let center = CGPoint(x: w * 0.66, y: h * 0.66)
-            let nodes: [(CGPoint, Color, CGFloat)] = [
-                (CGPoint(x: w * 0.78, y: h * 0.56), Color(red: 0.20, green: 0.78, blue: 0.35), w * 0.075),
-                (CGPoint(x: w * 0.81, y: h * 0.72), Color(red: 0.98, green: 0.72, blue: 0.12), w * 0.070),
-                (CGPoint(x: w * 0.67, y: h * 0.82), Color(red: 0.96, green: 0.45, blue: 0.15), w * 0.070),
-                (center, Color(red: 0.10, green: 0.52, blue: 0.96), w * 0.095),
-            ]
-            for (pt, _, _) in nodes.prefix(3) {
-                var link = Path()
-                link.move(to: center)
-                link.addLine(to: pt)
-                ctx.stroke(link, with: .color(Color(red: 0.10, green: 0.52, blue: 0.96).opacity(0.65)), lineWidth: max(1.2, w * 0.04))
-            }
-            for (pt, color, r) in nodes {
-                let dot = CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)
-                ctx.fill(Path(ellipseIn: dot), with: .color(color))
-            }
-        }
-        .padding(size * 0.08)
-    }
-    .frame(width: size, height: size)
+    officialLogoBadge("LogoWeCom", size: size, cornerRadius: cornerRadius)
 }
 
 private struct WeComPromptCard: Identifiable {
@@ -6083,32 +6469,7 @@ private struct GoldenArchesShape: Shape {
 }
 
 private func mcdonaldsBadge(size: CGFloat, cornerRadius: CGFloat) -> some View {
-    ZStack {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.88, green: 0.11, blue: 0.09),
-                        Color(red: 0.78, green: 0.07, blue: 0.08)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-
-        GoldenArchesShape()
-            .stroke(
-                Color(red: 1.0, green: 0.78, blue: 0.05),
-                style: StrokeStyle(
-                    lineWidth: max(2.2, size * 0.115),
-                    lineCap: .round,
-                    lineJoin: .round
-                )
-            )
-            .frame(width: size * 0.74, height: size * 0.62)
-    }
-    .frame(width: size, height: size)
-    .shadow(color: Color(red: 0.85, green: 0.12, blue: 0.10).opacity(0.22), radius: 4, y: 2)
+    officialLogoBadge("LogoMcDonalds", size: size, cornerRadius: cornerRadius)
 }
 
 private struct McDonaldsIntegrationDetailView: View {
@@ -6246,7 +6607,7 @@ private struct McDonaldsIntegrationDetailView: View {
                     state.openStreamWithDraft(draft)
                 }
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.fraction(0.66), .large])
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showManageSheet) {
@@ -6749,5 +7110,800 @@ private struct McDonaldsManageSheet: View {
         let result = await state.testMcDonaldsConnection()
         testFeedback = result.message
         testIsError = !result.ok
+    }
+}
+
+// MARK: - iCost Bookkeeping Integration (Read-Only Sync)
+
+private func officialLogoBadge(_ assetName: String, size: CGFloat, cornerRadius: CGFloat) -> some View {
+    Image(assetName)
+        .resizable()
+        .interpolation(.high)
+        .scaledToFill()
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .stroke(Color.black.opacity(0.08), lineWidth: 0.6)
+        )
+        .shadow(color: Color.black.opacity(0.08), radius: 3, y: 1.5)
+}
+
+private func icostBadge(size: CGFloat, cornerRadius: CGFloat) -> some View {
+    officialLogoBadge("ICostLogo", size: size, cornerRadius: cornerRadius)
+}
+
+private struct ICostIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    @State private var showConnectFlow: Bool = false
+    @State private var showIOSConnectAlert: Bool = false
+    @State private var showManageSheet: Bool = false
+    @State private var pendingDraftAfterConnect: String?
+
+    private var icost: ICostState {
+        state.icostState
+    }
+
+    private var hasConfiguredOrData: Bool {
+        icost.isEnabled || icost.hasData
+    }
+
+    private var connectedBadgeText: String {
+        icost.isEnabled ? "已连接" : "已暂停"
+    }
+
+    private static let promptCards: [IntegrationPromptCard] = [
+        IntegrationPromptCard(
+            id: "icost-month-summary",
+            title: "汇总本月开销与分类排行",
+            description: "统计本月总支出、总收入与结余，并按消费分类列出金额与占比排行。",
+            draftPrompt: "帮我查一下我这个月 iCost 一共花了多少钱，按分类列出排行和占比。"
+        ),
+        IntegrationPromptCard(
+            id: "icost-month-compare",
+            title: "对比本月与上月消费变化",
+            description: "横向对比近两个月的收支结构，找出开销增减最明显的分类和主要账单。",
+            draftPrompt: "对比一下我本月和上月的 iCost 收支情况，指出变化最大的分类和几笔主要消费。"
+        ),
+        IntegrationPromptCard(
+            id: "icost-assets",
+            title: "查看净资产与账户余额",
+            description: "汇总当前各储蓄卡、信用账户及钱包余额，快速盘点最新净资产。",
+            draftPrompt: "帮我查一下我 iCost 里目前的净资产和主要账户余额。"
+        ),
+        IntegrationPromptCard(
+            id: "icost-large-expenses",
+            title: "检索近期大额消费明细",
+            description: "快速找出近 30 天内单笔金额最高的支出记录，方便每周对账复盘。",
+            draftPrompt: "帮我查一下我最近 30 天 iCost 里金额最大的几笔支出明细。"
+        ),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Hero Card
+                VStack(spacing: 14) {
+                    icostBadge(size: 64, cornerRadius: 16)
+
+                    VStack(spacing: 6) {
+                        Text("iCost")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text("只读同步 Mac 账单，对话随时查账与统计")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+
+                    if hasConfiguredOrData {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(icost.isEnabled ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(connectedBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .lineLimit(1)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                showManageSheet = true
+                            } label: {
+                                Text("管理连接")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            if icost.isEnabled {
+                                Button {
+                                    Task { await state.requestICostSync() }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if state.isSyncingICost {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                                .tint(NomiTheme.canvas)
+                                        }
+                                        Text(
+                                            state.isSyncingICost
+                                                ? "同步中..."
+                                                : ((state.isICostLocalSyncSupported || icost.agentOnline) ? "立即同步" : "刷新状态")
+                                        )
+                                        .font(.subheadline.weight(.semibold))
+                                    }
+                                    .foregroundStyle(NomiTheme.canvas)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.inkPrimary, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(state.isSyncingICost)
+                            } else {
+                                Button {
+                                    Task { await state.setICostEnabled(true) }
+                                } label: {
+                                    Text("重新开启")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(NomiTheme.canvas)
+                                        .padding(.horizontal, 20)
+                                        .padding(.vertical, 10)
+                                        .background(NomiTheme.inkPrimary, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.top, 2)
+                    } else {
+                        Button {
+                            pendingDraftAfterConnect = nil
+                            triggerConnectAction()
+                        } label: {
+                            Text("连接")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NomiTheme.canvas)
+                                .padding(.horizontal, 30)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                // "为你推荐" Prompt Cards Section
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("为你推荐")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(Self.promptCards) { card in
+                        integrationRecommendedCard(
+                            appName: "iCost",
+                            card: card,
+                            badge: {
+                                icostBadge(size: 22, cornerRadius: 6)
+                            }
+                        ) {
+                            if icost.isEnabled && icost.hasData {
+                                state.openStreamWithDraft(card.draftPrompt)
+                            } else if hasConfiguredOrData {
+                                showManageSheet = true
+                            } else {
+                                pendingDraftAfterConnect = card.draftPrompt
+                                triggerConnectAction()
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        .integrationDetailHeader(title: "iCost")
+        .task {
+            await state.refreshICostSummary()
+        }
+        .alert("请前往 macOS 端连接 iCost", isPresented: $showIOSConnectAlert) {
+            Button("我知道了", role: .cancel) {}
+        } message: {
+            Text("由于 iCost 账单需要从 Mac 本地只读同步，请在登录同一账号的 macOS 端 Nomi 中打开「应用与集成 → iCost」点击连接。连接完成后，iPhone 端即可随时在对话中查账与统计。")
+        }
+        .sheet(isPresented: $showConnectFlow) {
+            ICostConnectFlowSheet(state: state) {
+                if let draft = pendingDraftAfterConnect {
+                    pendingDraftAfterConnect = nil
+                    state.openStreamWithDraft(draft)
+                }
+            }
+            .presentationDetents([.fraction(0.66), .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showManageSheet) {
+            ICostManageSheet(state: state) {
+                showManageSheet = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    triggerConnectAction()
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func triggerConnectAction() {
+        if state.isICostLocalSyncSupported {
+            showConnectFlow = true
+        } else {
+            showIOSConnectAlert = true
+        }
+    }
+}
+
+private struct ICostConnectFlowSheet: View {
+    @Bindable var state: NomiAppState
+    var onConnected: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var errorMessage: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                VStack(spacing: 10) {
+                    icostBadge(size: 56, cornerRadius: 14)
+
+                    Text("iCost")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+
+                    Text("自动连接本机 iCost 账本并开启只读同步")
+                        .font(.subheadline)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                }
+                .padding(.top, 28)
+
+                VStack(alignment: .leading, spacing: 16) {
+                    consentRow(
+                        icon: "sparkles",
+                        title: "仅在对话需要时查账与统计",
+                        desc: "接入后，你可以随时在 iPhone 或 Mac 对话中查询历史账单、分类排行、月度对比与净资产，不打扰每日简报。"
+                    )
+                    consentRow(
+                        icon: "lock.shield",
+                        title: "严格只读，绝不改动原库",
+                        desc: "同步时仅复制 iCost 本地数据库副本做只读解析，不修改或锁定原文件。数据仅保存在你的 Nomi 服务端，随时可暂停或清空。"
+                    )
+                    consentRow(
+                        icon: "bolt",
+                        title: "一键自动配置，支持实时唤醒",
+                        desc: "点击下方按钮后，Nomi 将自动完成首次全量同步并在本机开启轻量后台服务；Mac 在线时对话查账会自动唤醒校验新账单。"
+                    )
+                }
+                .padding(.horizontal, 6)
+
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundStyle(NomiTheme.accent)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(NomiTheme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 20)
+        }
+        .background(NomiTheme.canvas)
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 8) {
+                if state.isConnectingICost && !state.icostConnectProgress.isEmpty {
+                    Text(state.icostConnectProgress)
+                        .font(.caption)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                }
+
+                Button {
+                    Task {
+                        errorMessage = nil
+                        if let err = await state.connectICostAutomatically() {
+                            errorMessage = err
+                        } else {
+                            dismiss()
+                            onConnected?()
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if state.isConnectingICost {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(NomiTheme.canvas)
+                        }
+                        Text(state.isConnectingICost ? "正在自动连接..." : "自动连接并同步")
+                            .font(.headline)
+                    }
+                    .foregroundStyle(NomiTheme.canvas)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(state.isConnectingICost)
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 10)
+            .padding(.bottom, 16)
+            .background(NomiTheme.canvas)
+        }
+        .overlay(alignment: .topTrailing) {
+            if !state.isConnectingICost {
+                IntegrationSheetCloseButton { dismiss() }
+                    .padding(.top, 16)
+                    .padding(.trailing, 16)
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 520)
+        #endif
+    }
+
+    private func consentRow(icon: String, title: String, desc: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.body.weight(.medium))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .frame(width: 24, height: 24)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(desc)
+                    .font(.footnote)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct ICostManageSheet: View {
+    @Bindable var state: NomiAppState
+    var onReconnect: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showClearConfirm: Bool = false
+
+    private var icost: ICostState {
+        state.icostState
+    }
+
+    private func formattedCurrency(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = Double(trimmed) else {
+            return "¥\(trimmed)"
+        }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = 2
+        formatter.maximumFractionDigits = 2
+        let absFormatted = formatter.string(from: NSNumber(value: abs(value))) ?? trimmed
+        return value < 0 ? "-¥\(absFormatted)" : "¥\(absFormatted)"
+    }
+
+    private func formattedCount(_ count: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        return formatter.string(from: NSNumber(value: count)) ?? "\(count)"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Custom Product Header
+            HStack(spacing: 12) {
+                icostBadge(size: 38, cornerRadius: 10)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("iCost 连接管理")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(icost.agentOnline ? Color.green : Color.secondary.opacity(0.75))
+                            .frame(width: 6, height: 6)
+                        Text(icost.agentOnline ? "Mac 在线 · 支持对话实时唤醒" : "Mac 离线 · 使用云端缓存")
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+                }
+
+                Spacer()
+
+                IntegrationSheetCloseButton { dismiss() }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
+
+            Divider()
+                .overlay(NomiTheme.hairline.opacity(0.6))
+
+            ScrollView {
+                VStack(spacing: 14) {
+                    connectionControlCard
+
+                    if icost.hasData {
+                        monthlyOverviewCard
+
+                        if !icost.topCategoriesCurrentMonth.isEmpty {
+                            categoryRankingCard
+                        }
+                    }
+
+                    if !state.isICostLocalSyncSupported {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "info.circle")
+                                .font(.subheadline)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .padding(.top, 1)
+                            Text("iCost 账单由登录同一账号的 macOS 端 Nomi 自动只读同步。如 Mac 在线，对话查账时会自动唤醒校验最新账单。")
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .lineSpacing(3)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(NomiTheme.hairline.opacity(0.6), lineWidth: 0.6)
+                        )
+                    }
+
+                    if icost.hasData {
+                        Button {
+                            showClearConfirm = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "trash")
+                                    .font(.subheadline.weight(.medium))
+                                Text(state.isICostLocalSyncSupported ? "断开连接并清空云端账单" : "清空云端已同步账单")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(Color.red)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                            .background(Color.red.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(Color.red.opacity(0.22), lineWidth: 0.6)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 2)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+            }
+        }
+        .background(NomiTheme.canvas)
+        .confirmationDialog(
+            "确定清空云端已同步的 iCost 账单吗？",
+            isPresented: $showClearConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("清空数据", role: .destructive) {
+                Task {
+                    await state.clearICostData()
+                    dismiss()
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(
+                state.isICostLocalSyncSupported
+                    ? "这将停止本机后台同步服务并删除 Nomi 云端的只读副本，不会影响你 iCost 中的原始账单。"
+                    : "这只会删除 Nomi 服务端保存的只读副本，不会影响你 Mac 或 iPhone 上的原始 iCost 数据。"
+            )
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, idealWidth: 480, minHeight: 580, idealHeight: 640)
+        #endif
+    }
+
+    // MARK: - Card 1: Connection & Sync Control
+
+    private var connectionControlCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("在对话中启用 iCost 读取")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                    Text("仅在对话查账或统计时读取，不写入每日简报")
+                        .font(.caption)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                }
+
+                Spacer()
+
+                Toggle(
+                    "",
+                    isOn: Binding(
+                        get: { icost.isEnabled },
+                        set: { newVal in
+                            Task { await state.setICostEnabled(newVal) }
+                        }
+                    )
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .tint(NomiTheme.accent)
+            }
+
+            if icost.syncedAt != nil || !icost.deviceName.isEmpty || icost.hasData {
+                Divider()
+                    .overlay(NomiTheme.hairline.opacity(0.6))
+
+                VStack(spacing: 8) {
+                    if let syncedAt = icost.syncedAt {
+                        metaInfoRow(
+                            icon: "clock",
+                            label: "上次同步",
+                            value: syncedAt.formatted(date: .abbreviated, time: .shortened)
+                        )
+                    }
+                    if !icost.deviceName.isEmpty {
+                        metaInfoRow(
+                            icon: "laptopcomputer",
+                            label: "同步来源",
+                            value: icost.icostVersion.isEmpty ? icost.deviceName : "\(icost.deviceName) · iCost \(icost.icostVersion)"
+                        )
+                    }
+                    if icost.hasData {
+                        let rangePart = (!icost.dateRangeStart.isEmpty && !icost.dateRangeEnd.isEmpty)
+                            ? "（\(icost.dateRangeStart) ~ \(icost.dateRangeEnd)）"
+                            : ""
+                        metaInfoRow(
+                            icon: "tray.full",
+                            label: "账单规模",
+                            value: "\(formattedCount(icost.recordCount)) 笔\(rangePart)"
+                        )
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    Task { await state.requestICostSync() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if state.isSyncingICost {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(NomiTheme.canvas)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.caption.weight(.semibold))
+                        }
+                        Text(
+                            state.isSyncingICost
+                                ? "同步中..."
+                                : ((state.isICostLocalSyncSupported || icost.agentOnline) ? "立即同步账单" : "刷新云端状态")
+                        )
+                        .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(NomiTheme.canvas)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(state.isSyncingICost)
+
+                if state.isICostLocalSyncSupported {
+                    Button {
+                        onReconnect()
+                    } label: {
+                        Text("重新配置后台")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(NomiTheme.hairline.opacity(0.65), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.top, 2)
+        }
+        .padding(16)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+        )
+    }
+
+    private func metaInfoRow(icon: String, label: String, value: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.caption)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .frame(width: 14)
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(NomiTheme.inkSecondary)
+            Spacer()
+            Text(value)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    // MARK: - Card 2: Monthly Financial Overview
+
+    private var monthlyOverviewCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(icost.currentMonthLabel.isEmpty ? "财务概览" : "\(icost.currentMonthLabel)概览")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Spacer()
+                Text("\(icost.bookCount) 个账本 · \(icost.accountCount) 个账户")
+                    .font(.caption)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+            }
+
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                spacing: 10
+            ) {
+                metricTile(
+                    title: "本月支出",
+                    value: formattedCurrency(icost.currentMonthExpense),
+                    accentColor: Color(red: 0.96, green: 0.66, blue: 0.16)
+                )
+                metricTile(
+                    title: "本月收入",
+                    value: formattedCurrency(icost.currentMonthIncome),
+                    accentColor: Color(red: 0.22, green: 0.72, blue: 0.48)
+                )
+                metricTile(
+                    title: "上月支出",
+                    value: formattedCurrency(icost.lastMonthExpense),
+                    accentColor: NomiTheme.inkSecondary
+                )
+                metricTile(
+                    title: "净资产",
+                    value: formattedCurrency(icost.netAssets),
+                    accentColor: NomiTheme.inkPrimary
+                )
+            }
+        }
+        .padding(16)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+        )
+    }
+
+    private func metricTile(title: String, value: String, accentColor: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(accentColor)
+                    .frame(width: 6, height: 6)
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+            }
+            Text(value)
+                .font(.system(.title3, design: .rounded).weight(.bold).monospacedDigit())
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(NomiTheme.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.5), lineWidth: 0.5)
+        )
+    }
+
+    // MARK: - Card 3: Top Spending Categories
+
+    private var categoryRankingCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("本月支出排行")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Spacer()
+                Text("Top \(min(5, icost.topCategoriesCurrentMonth.count))")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(NomiTheme.inkSecondary)
+            }
+
+            VStack(spacing: 12) {
+                ForEach(Array(icost.topCategoriesCurrentMonth.prefix(5).enumerated()), id: \.element.id) { idx, cat in
+                    VStack(spacing: 6) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("\(idx + 1)")
+                                .font(.caption2.weight(.bold).monospacedDigit())
+                                .foregroundStyle(idx == 0 ? Color(red: 0.96, green: 0.66, blue: 0.16) : NomiTheme.inkSecondary)
+                                .frame(width: 16, alignment: .leading)
+
+                            Text(cat.categoryTitle)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                                .lineLimit(1)
+
+                            Spacer()
+
+                            Text(formattedCurrency(cat.totalAmount))
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(NomiTheme.inkPrimary)
+
+                            Text(String(format: "%.1f%%", cat.sharePct))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .frame(width: 44, alignment: .trailing)
+                        }
+
+                        GeometryReader { geo in
+                            let ratio = max(0.03, min(1.0, cat.sharePct / 100.0))
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(NomiTheme.hairline.opacity(0.45))
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [
+                                                Color(red: 0.98, green: 0.75, blue: 0.24),
+                                                Color(red: 0.95, green: 0.56, blue: 0.18),
+                                            ],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        )
+                                    )
+                                    .frame(width: geo.size.width * ratio)
+                            }
+                        }
+                        .frame(height: 5)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+        )
     }
 }

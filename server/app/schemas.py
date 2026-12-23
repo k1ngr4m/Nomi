@@ -33,12 +33,19 @@ class StreamSendRequest(BaseModel):
     attachments: list[StreamAttachmentIn] = Field(default_factory=list, max_length=5)
     provider_id: str | None = None
     client_timezone: str | None = None
+    explicit_skill_slugs: list[str] = Field(default_factory=list, max_length=2)
+    reply_to_message_id: str | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
     def _validate_content_or_attachments(self) -> "StreamSendRequest":
         if not self.content.strip() and not self.attachments:
             raise ValueError("content or attachments must be provided")
         return self
+
+
+class StreamMessageDeleteResponse(BaseModel):
+    deleted: bool = True
+    id: str
 
 
 MemoryCategoryLiteral = Literal[
@@ -72,6 +79,9 @@ class MemoryFolderUpdateRequest(BaseModel):
     icon: str | None = Field(default=None, max_length=40)
 
 
+MemoryKindLiteral = Literal["profile", "source_doc", "note"]
+
+
 class MemoryItemOut(BaseModel):
     id: str
     category: MemoryCategoryLiteral
@@ -81,8 +91,39 @@ class MemoryItemOut(BaseModel):
     content: str
     importance: int = Field(ge=1, le=5)
     source_message_id: str | None = None
+    memory_kind: MemoryKindLiteral = "note"
+    doc_slug: str | None = None
+    source_tags: list[str] = Field(default_factory=list)
+    last_synthesized_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class MemorySynthesisRequest(BaseModel):
+    scope: str = Field(default="all", max_length=80)  # "all" | "profile" | "<doc_slug>"
+    force: bool = True
+
+
+class MemorySynthesisSourceStatus(BaseModel):
+    doc_slug: str
+    title: str
+    has_data: bool = False
+    exists: bool = False
+    last_synthesized_at: datetime | None = None
+
+
+class MemorySynthesisStatusOut(BaseModel):
+    is_running: bool = False
+    last_run_at: datetime | None = None
+    sources: list[MemorySynthesisSourceStatus] = Field(default_factory=list)
+
+
+class MemorySynthesisResponse(BaseModel):
+    updated_count: int = 0
+    skipped_count: int = 0
+    generated_slugs: list[str] = Field(default_factory=list)
+    memories: list[MemoryItemOut] = Field(default_factory=list)
+    synthesized_at: datetime
 
 
 class MemoryCreateRequest(BaseModel):
@@ -173,9 +214,42 @@ class SyncedEventOut(SyncedEventIn):
     synced_at: datetime
 
 
+class CalendarListMetaIn(BaseModel):
+    title: str = Field(default="", max_length=120)
+    is_writable: bool = True
+    source_title: str = Field(default="", max_length=120)
+    calendar_type: str = Field(default="", max_length=40)
+
+
+class ReminderListMetaIn(BaseModel):
+    title: str = Field(default="", max_length=120)
+    incomplete_count: int = 0
+    completed_count: int = 0
+
+
+class CompletedReminderSampleIn(BaseModel):
+    title: str = Field(default="", max_length=256)
+    list_name: str = Field(default="", max_length=120)
+    completed_at: datetime | None = None
+    created_at: datetime | None = None
+    notes: str = Field(default="", max_length=300)
+
+
+class CalendarStructureMetaIn(BaseModel):
+    device_name: str = Field(default="", max_length=120)
+    window_start: str = Field(default="", max_length=32)
+    window_end: str = Field(default="", max_length=32)
+    total_events_in_window: int = 0
+    events_with_attendees: int = 0
+    calendar_lists: list[CalendarListMetaIn] = Field(default_factory=list)
+    reminder_lists: list[ReminderListMetaIn] = Field(default_factory=list)
+    completed_reminders: list[CompletedReminderSampleIn] = Field(default_factory=list)
+
+
 class CalendarSyncRequest(BaseModel):
     events: list[SyncedEventIn] = Field(default_factory=list)
     replace_missing: bool = False
+    metadata: CalendarStructureMetaIn | None = None
 
 
 class CalendarSyncResponse(BaseModel):
@@ -725,7 +799,50 @@ class AppleHealthWeeklyReportOut(BaseModel):
     generated_at: datetime
 
 
-DevicePermissionKey = Literal["location", "apple_health", "calendar", "reminders"]
+class PhotoAlbumSummary(BaseModel):
+    id: str = ""
+    title: str
+    asset_count: int = 0
+    album_type: str = "user"
+
+
+class PhotosSyncRequest(BaseModel):
+    device_id: str = Field(default="", max_length=80)
+    device_name: str = Field(default="", max_length=120)
+    os_version: str = Field(default="", max_length=32)
+    authorization_scope: Literal["full", "limited"] = "full"
+    total_photos: int = Field(default=0, ge=0)
+    total_videos: int = Field(default=0, ge=0)
+    favorites_count: int = Field(default=0, ge=0)
+    screenshots_count: int = Field(default=0, ge=0)
+    albums: list[PhotoAlbumSummary] = Field(default_factory=list)
+    earliest_date: datetime | None = None
+    latest_date: datetime | None = None
+    synced_at: datetime | None = None
+
+
+class PhotosConfigIn(BaseModel):
+    is_enabled: bool
+
+
+class PhotosStateOut(BaseModel):
+    is_enabled: bool = False
+    has_data: bool = False
+    authorization_scope: Literal["none", "full", "limited"] = "none"
+    device_id: str = ""
+    device_name: str = ""
+    os_version: str = ""
+    total_photos: int = 0
+    total_videos: int = 0
+    favorites_count: int = 0
+    screenshots_count: int = 0
+    albums: list[PhotoAlbumSummary] = Field(default_factory=list)
+    earliest_date: datetime | None = None
+    latest_date: datetime | None = None
+    synced_at: datetime | None = None
+
+
+DevicePermissionKey = Literal["location", "apple_health", "photos", "calendar", "reminders"]
 DeviceSystemAuthStatus = Literal[
     "authorized", "denied", "not_determined", "restricted", "unsupported"
 ]
@@ -780,3 +897,291 @@ class DeviceOut(BaseModel):
     permissions: list[DevicePermissionOut] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
+
+
+class ICostBookItem(BaseModel):
+    p_key: str = ""
+    title: str = "默认账本"
+    currency: str = "CNY"
+    is_archived: bool = False
+    record_count: int = 0
+
+
+class ICostAccountItem(BaseModel):
+    p_key: str = ""
+    account_name: str = ""
+    classify_name: str = ""
+    price: str = "0"
+    currency: str = "CNY"
+    is_hidden: bool = False
+    is_archived: bool = False
+    is_no_count: bool = False
+    record_count: int = 0
+
+
+class ICostCategoryItem(BaseModel):
+    p_key: str = ""
+    title: str = ""
+    record_type: str = "expense"
+    parent_title: str = ""
+    book_id: str = ""
+
+
+class ICostBudgetItem(BaseModel):
+    p_key: str = ""
+    title: str = ""
+    amount: str = "0"
+    period: str = "month"
+    book_pkey: str = ""
+    category_pkey: str = ""
+
+
+class ICostRecordIn(BaseModel):
+    p_key: str = Field(..., min_length=1, max_length=128)
+    record_type: str = Field(default="expense", max_length=24)
+    price: str = Field(default="0", max_length=40)
+    currency: str = Field(default="CNY", max_length=16)
+    category_pkey: str = Field(default="", max_length=128)
+    category_title: str = Field(default="", max_length=120)
+    parent_category_title: str = Field(default="", max_length=120)
+    remark: str = ""
+    account_id: str = Field(default="", max_length=128)
+    account_name: str = Field(default="", max_length=120)
+    from_account_name: str = Field(default="", max_length=120)
+    to_account_name: str = Field(default="", max_length=120)
+    book_pkey: str = Field(default="", max_length=128)
+    book_title: str = Field(default="默认账本", max_length=120)
+    tags: list[str] = Field(default_factory=list)
+    timestamp_ms: int = 0
+    claim_status: int = 0
+    no_count: bool = False
+    no_budget: bool = False
+    discount_price: str = Field(default="0", max_length=40)
+    refund_price: str = Field(default="0", max_length=40)
+    fee_price: str = Field(default="0", max_length=40)
+
+
+class ICostRecordOut(BaseModel):
+    p_key: str
+    record_type: str
+    price: str
+    currency: str = "CNY"
+    category_title: str = ""
+    remark: str = ""
+    account_name: str = ""
+    book_title: str = "默认账本"
+    tags: list[str] = Field(default_factory=list)
+    occurred_at: datetime
+
+
+class ICostCategorySummary(BaseModel):
+    category_title: str
+    total_amount: str
+    record_count: int = 0
+    share_pct: float = 0.0
+
+
+class ICostConfigIn(BaseModel):
+    is_enabled: bool
+
+
+class ICostSyncRequest(BaseModel):
+    device_name: str = Field(default="", max_length=120)
+    icost_version: str = Field(default="", max_length=64)
+    db_mtime_ms: int = 0
+    db_size_bytes: int = 0
+    timezone: str = Field(default="Asia/Shanghai", max_length=64)
+    synced_at: datetime | None = None
+    books: list[ICostBookItem] = Field(default_factory=list)
+    accounts: list[ICostAccountItem] = Field(default_factory=list)
+    categories: list[ICostCategoryItem] = Field(default_factory=list)
+    budgets: list[ICostBudgetItem] = Field(default_factory=list)
+    records: list[ICostRecordIn] = Field(default_factory=list)
+
+
+class ICostSyncNoopRequest(BaseModel):
+    device_name: str = Field(default="", max_length=120)
+    icost_version: str = Field(default="", max_length=64)
+    db_mtime_ms: int = 0
+    db_size_bytes: int = 0
+
+
+class ICostSyncSignalOut(BaseModel):
+    sync_requested: bool = False
+    reason: str = ""
+    requested_at: datetime | None = None
+    server_time: datetime
+
+
+class ICostStateOut(BaseModel):
+    is_enabled: bool = False
+    has_data: bool = False
+    agent_online: bool = False
+    synced_at: datetime | None = None
+    last_checked_at: datetime | None = None
+    device_name: str = ""
+    icost_version: str = ""
+    record_count: int = 0
+    book_count: int = 0
+    account_count: int = 0
+    category_count: int = 0
+    date_range_start: str = ""
+    date_range_end: str = ""
+    current_month_label: str = ""
+    current_month_expense: str = "0.00"
+    current_month_income: str = "0.00"
+    last_month_expense: str = "0.00"
+    last_month_income: str = "0.00"
+    net_assets: str = "0.00"
+    books: list[ICostBookItem] = Field(default_factory=list)
+    top_categories_current_month: list[ICostCategorySummary] = Field(default_factory=list)
+    recent_records: list[ICostRecordOut] = Field(default_factory=list)
+    sync_token: str = ""
+
+
+# ---------------------------------------------------------------------------
+# Skills & Generated Artifacts
+# ---------------------------------------------------------------------------
+
+SkillSourceLiteral = Literal["official", "community", "custom"]
+SkillCategoryLiteral = Literal["document", "writing", "productivity", "research", "custom"]
+SkillTriggerModeLiteral = Literal["auto", "explicit"]
+
+
+class SkillReferenceFile(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    content: str = Field(default="", max_length=32000)
+
+
+class UsedSkillSummary(BaseModel):
+    slug: str
+    display_name: str
+    description: str = ""
+    trigger_mode: SkillTriggerModeLiteral = "auto"
+
+
+class GeneratedArtifactOut(BaseModel):
+    id: str
+    skill_slug: str = ""
+    filename: str
+    mime_type: str
+    size_bytes: int = 0
+    created_at: datetime
+
+
+class UserSkillOut(BaseModel):
+    id: str
+    slug: str
+    display_name: str
+    description: str = ""
+    icon: str = "wand.and.stars"
+    category: SkillCategoryLiteral = "custom"
+    source_type: SkillSourceLiteral = "custom"
+    source_url: str = ""
+    author: str = ""
+    version: str = "1.0.0"
+    instructions_md: str = ""
+    references: list[SkillReferenceFile] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+    tool_labels: list[str] = Field(default_factory=list)
+    has_unsupported_scripts: bool = False
+    unsupported_scripts: list[str] = Field(default_factory=list)
+    is_enabled: bool = True
+    usage_count: int = 0
+    last_used_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SkillCreateRequest(BaseModel):
+    slug: str = Field(..., min_length=1, max_length=64)
+    display_name: str = Field(..., min_length=1, max_length=100)
+    description: str = Field(..., min_length=1, max_length=2000)
+    icon: str = Field(default="wand.and.stars", max_length=48)
+    category: SkillCategoryLiteral = "custom"
+    instructions_md: str = Field(..., min_length=1, max_length=32000)
+    references: list[SkillReferenceFile] = Field(default_factory=list, max_length=10)
+    tools: list[str] = Field(default_factory=list, max_length=8)
+    is_enabled: bool = True
+
+
+class SkillUpdateRequest(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, min_length=1, max_length=2000)
+    icon: str | None = Field(default=None, max_length=48)
+    category: SkillCategoryLiteral | None = None
+    instructions_md: str | None = Field(default=None, min_length=1, max_length=32000)
+    references: list[SkillReferenceFile] | None = Field(default=None, max_length=10)
+    tools: list[str] | None = Field(default=None, max_length=8)
+    is_enabled: bool | None = None
+
+
+class SkillGenerateMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=8000)
+
+
+class SkillDraft(BaseModel):
+    slug: str
+    display_name: str
+    description: str
+    icon: str = "wand.and.stars"
+    category: SkillCategoryLiteral = "custom"
+    instructions_md: str
+    tools: list[str] = Field(default_factory=list)
+
+
+class SkillGenerateRequest(BaseModel):
+    messages: list[SkillGenerateMessage] = Field(..., min_length=1, max_length=20)
+    existing_skill_id: str | None = None
+    provider_id: str | None = None
+
+
+class SkillGenerateResponse(BaseModel):
+    reply: str
+    draft: SkillDraft
+
+
+class SkillImportPreview(BaseModel):
+    slug: str
+    display_name: str
+    description: str
+    icon: str = "wand.and.stars"
+    category: SkillCategoryLiteral = "custom"
+    instructions_md: str
+    references: list[SkillReferenceFile] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+    source_type: SkillSourceLiteral = "custom"
+    source_url: str = ""
+    author: str = ""
+    version: str = "1.0.0"
+    has_unsupported_scripts: bool = False
+    unsupported_scripts: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    already_exists: bool = False
+
+
+class SkillImportUrlRequest(BaseModel):
+    url: str = Field(..., min_length=3, max_length=1000)
+
+
+class SkillImportConfirmRequest(BaseModel):
+    preview: SkillImportPreview
+    overwrite: bool = False
+
+
+class MarketplaceSkillOut(BaseModel):
+    slug: str
+    display_name: str
+    description: str
+    icon: str = "wand.and.stars"
+    category: SkillCategoryLiteral = "custom"
+    author: str = "Nomi Community"
+    version: str = "1.0.0"
+    tags: list[str] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+    tool_labels: list[str] = Field(default_factory=list)
+    source_url: str = ""
+    instructions_preview: str = ""
+    installed: bool = False
+    installed_skill_id: str | None = None

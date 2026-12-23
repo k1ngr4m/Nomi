@@ -387,3 +387,67 @@ async def test_briefing_integrates_weather_and_v7_fallback(
     assert "今日天气" in summary
     assert "小雨" in summary
     assert any(p.startswith("/v7/weather/now") for p in qw_calls)
+
+
+@pytest.mark.asyncio
+async def test_stream_injects_lightweight_weather_for_planning_turns(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    weather_service.clear_qweather_cache()
+    qw_calls: list[str] = []
+    captured_prompts: list[str] = []
+    planner_called = False
+
+    monkeypatch.setattr(weather_service, "_qw_fetch_json", _make_mock_qw_fetcher(qw_calls))
+
+    await client.post(
+        "/api/settings/providers",
+        json={
+            "name": "MockLLM",
+            "provider_type": "openai_compatible",
+            "base_url": "https://mock.local/v1",
+            "api_key": "sk-mock-key",
+            "chat_model": "gpt-4o-mini",
+            "is_default": True,
+        },
+    )
+    await client.put(
+        "/api/weather/config",
+        json={
+            "is_enabled": True,
+            "api_host": "demo.re.qweatherapi.com",
+            "api_key": "qw-key-123456789",
+            "default_city": "上海",
+        },
+    )
+
+    async def fake_stream_chat(
+        self, provider: ProviderSpec | None, messages: list[dict], temperature: float = 0.6
+    ) -> AsyncGenerator[str, None]:
+        captured_prompts.append(str(messages[0]["content"]))
+        yield "结合当前多云 12.5°C 和未来降水预报，接下来两小时建议先吃饭再散步。"
+
+    async def fake_complete_chat(
+        self, provider: ProviderSpec | None, messages: list[dict], temperature: float = 0.3
+    ) -> str:
+        nonlocal planner_called
+        prompt_text = str(messages[0]["content"])
+        if "判断用户的最新消息是否需要查询真实天气数据" in prompt_text:
+            planner_called = True
+        return "[]"
+
+    monkeypatch.setattr(type(llm_router), "stream_chat", fake_stream_chat)
+    monkeypatch.setattr(type(llm_router), "complete_chat", fake_complete_chat)
+
+    res = await client.post(
+        "/api/stream/send",
+        json={"content": "结合我现在的位置和今天的安排，帮我规划接下来两小时。"},
+    )
+    assert res.status_code == 200
+    assert planner_called is False
+    assert len(qw_calls) > 0
+    sys_prompt = captured_prompts[-1]
+    assert "实时天气与气象数据（和风天气）" in sys_prompt
+    assert "12.5°C" in sys_prompt
+    assert "35 分钟后开始下小雨" in sys_prompt
+    assert "大风蓝色预警" in sys_prompt
