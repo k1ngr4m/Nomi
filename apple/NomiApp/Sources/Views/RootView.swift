@@ -134,10 +134,10 @@ struct RootView: View {
                                 .foregroundStyle(NomiTheme.inkSecondary)
                         } else {
                             ForEach(state.memories.prefix(5)) { mem in
-                                Text("· \(mem.content)")
+                                Text("· \(mem.displayTitle)")
                                     .font(.caption)
                                     .foregroundStyle(NomiTheme.inkPrimary)
-                                    .lineLimit(2)
+                                    .lineLimit(1)
                             }
                         }
                     }

@@ -5,16 +5,44 @@ import logging
 import math
 import re
 from datetime import datetime, timezone
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import MemoryItem
-from app.llm.prompts import MEMORY_EXTRACTION_PROMPT
+from app.db.models import MemoryFolder, MemoryItem
+from app.llm.prompts import build_memory_extraction_prompt
 from app.llm.router import LLMRouter, ProviderSpec, llm_router
-from app.schemas import MemoryCreateRequest, MemoryItemOut, MemoryUpdateRequest
+from app.schemas import (
+    MemoryCreateRequest,
+    MemoryFolderCreateRequest,
+    MemoryFolderOut,
+    MemoryFolderUpdateRequest,
+    MemoryItemOut,
+    MemoryUpdateRequest,
+)
 
 logger = logging.getLogger(__name__)
-VALID_CATEGORIES = {"preference", "fact", "person", "project"}
+
+VALID_CATEGORIES = {
+    "work",
+    "life",
+    "preference",
+    "interest",
+    "health",
+    "person",
+    "project",
+    "fact",
+}
+
+CATEGORY_LABELS = {
+    "work": "工作",
+    "life": "生活",
+    "preference": "偏好",
+    "interest": "兴趣",
+    "health": "健康",
+    "person": "人物",
+    "project": "项目",
+    "fact": "事实",
+}
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -28,16 +56,50 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
     return dot / (norm_a * norm_b)
 
 
-def memory_to_out(item: MemoryItem) -> MemoryItemOut:
+def derive_memory_title(title: str | None, content: str) -> str:
+    cleaned_title = (title or "").strip()
+    if cleaned_title:
+        return cleaned_title[:160]
+    for raw_line in content.splitlines():
+        line = re.sub(r"^[#>*\-\s\d.]+", "", raw_line).strip()
+        if not line:
+            continue
+        # Cut at first sentence-ending punctuation if short enough
+        for sep in ("。", "！", "？", "\n"):
+            idx = line.find(sep)
+            if 4 <= idx <= 28:
+                return line[:idx]
+        if len(line) <= 28:
+            return line
+        return line[:28].rstrip() + "…"
+    return "未命名记忆"
+
+
+def memory_to_out(
+    item: MemoryItem, folder_names: dict[str, str] | None = None
+) -> MemoryItemOut:
+    cat = item.category if item.category in VALID_CATEGORIES else "fact"
+    folder_id = item.folder_id
+    folder_name = folder_names.get(folder_id) if (folder_id and folder_names) else None
     return MemoryItemOut(
         id=item.id,
-        category=item.category if item.category in VALID_CATEGORIES else "fact",  # type: ignore[arg-type]
+        category=cat,  # type: ignore[arg-type]
+        folder_id=folder_id,
+        folder_name=folder_name,
+        title=derive_memory_title(item.title, item.content),
         content=item.content,
         importance=item.importance,
         source_message_id=item.source_message_id,
         created_at=item.created_at,
         updated_at=item.updated_at,
     )
+
+
+async def _load_folder_name_map(db: AsyncSession, user_id: str) -> dict[str, str]:
+    res = await db.execute(
+        select(MemoryFolder.id, MemoryFolder.name).where(MemoryFolder.user_id == user_id)
+    )
+    return {row[0]: row[1] for row in res.fetchall()}
 
 
 async def _sync_fts_insert(db: AsyncSession, item: MemoryItem) -> None:
@@ -48,13 +110,201 @@ async def _sync_fts_insert(db: AsyncSession, item: MemoryItem) -> None:
         {"mid": item.id},
     )
     if item.is_active:
+        searchable_text = f"{item.title}\n{item.content}".strip() if item.title else item.content
         await db.execute(
             text(
                 "INSERT INTO memory_items_fts (memory_id, category, content) "
                 "VALUES (:mid, :cat, :content)"
             ),
-            {"mid": item.id, "cat": item.category, "content": item.content},
+            {"mid": item.id, "cat": item.category, "content": searchable_text},
         )
+
+
+# ============================================================================
+# Custom Memory Folders CRUD
+# ============================================================================
+
+
+async def list_memory_folders(
+    db: AsyncSession, user_id: str
+) -> list[MemoryFolderOut]:
+    folders_res = await db.execute(
+        select(MemoryFolder)
+        .where(MemoryFolder.user_id == user_id)
+        .order_by(MemoryFolder.created_at.asc())
+    )
+    folders = list(folders_res.scalars().all())
+    if not folders:
+        return []
+
+    counts_res = await db.execute(
+        select(MemoryItem.folder_id, func.count(MemoryItem.id))
+        .where(
+            MemoryItem.user_id == user_id,
+            MemoryItem.is_active.is_(True),
+            MemoryItem.folder_id.is_not(None),
+        )
+        .group_by(MemoryItem.folder_id)
+    )
+    count_map = {row[0]: int(row[1]) for row in counts_res.fetchall() if row[0]}
+
+    return [
+        MemoryFolderOut(
+            id=f.id,
+            name=f.name,
+            icon=f.icon or "folder",
+            item_count=count_map.get(f.id, 0),
+            created_at=f.created_at,
+            updated_at=f.updated_at,
+        )
+        for f in folders
+    ]
+
+
+async def create_memory_folder(
+    db: AsyncSession, user_id: str, payload: MemoryFolderCreateRequest
+) -> MemoryFolderOut:
+    name = payload.name.strip()
+    if not name:
+        raise ValueError("文件夹名称不能为空")
+
+    dup_res = await db.execute(
+        select(MemoryFolder).where(
+            MemoryFolder.user_id == user_id,
+            func.lower(MemoryFolder.name) == name.lower(),
+        )
+    )
+    if dup_res.scalar_one_or_none() is not None:
+        raise FileExistsError(f"已存在名为「{name}」的文件夹")
+
+    folder = MemoryFolder(
+        user_id=user_id,
+        name=name,
+        icon=(payload.icon or "folder").strip()[:40] or "folder",
+    )
+    db.add(folder)
+    await db.commit()
+    await db.refresh(folder)
+    return MemoryFolderOut(
+        id=folder.id,
+        name=folder.name,
+        icon=folder.icon,
+        item_count=0,
+        created_at=folder.created_at,
+        updated_at=folder.updated_at,
+    )
+
+
+async def update_memory_folder(
+    db: AsyncSession,
+    user_id: str,
+    folder_id: str,
+    patch: MemoryFolderUpdateRequest,
+) -> MemoryFolderOut | None:
+    res = await db.execute(
+        select(MemoryFolder).where(
+            MemoryFolder.id == folder_id,
+            MemoryFolder.user_id == user_id,
+        )
+    )
+    folder = res.scalar_one_or_none()
+    if folder is None:
+        return None
+
+    if patch.name is not None:
+        new_name = patch.name.strip()
+        if not new_name:
+            raise ValueError("文件夹名称不能为空")
+        dup_res = await db.execute(
+            select(MemoryFolder).where(
+                MemoryFolder.user_id == user_id,
+                MemoryFolder.id != folder_id,
+                func.lower(MemoryFolder.name) == new_name.lower(),
+            )
+        )
+        if dup_res.scalar_one_or_none() is not None:
+            raise FileExistsError(f"已存在名为「{new_name}」的文件夹")
+        folder.name = new_name
+
+    if patch.icon is not None:
+        cleaned_icon = patch.icon.strip()[:40]
+        if cleaned_icon:
+            folder.icon = cleaned_icon
+
+    folder.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(folder)
+
+    cnt_res = await db.execute(
+        select(func.count(MemoryItem.id)).where(
+            MemoryItem.user_id == user_id,
+            MemoryItem.folder_id == folder.id,
+            MemoryItem.is_active.is_(True),
+        )
+    )
+    item_count = int(cnt_res.scalar() or 0)
+    return MemoryFolderOut(
+        id=folder.id,
+        name=folder.name,
+        icon=folder.icon,
+        item_count=item_count,
+        created_at=folder.created_at,
+        updated_at=folder.updated_at,
+    )
+
+
+async def delete_memory_folder(
+    db: AsyncSession, user_id: str, folder_id: str
+) -> bool:
+    """Delete a custom folder and safely move its memories back to the default 'fact' category."""
+    res = await db.execute(
+        select(MemoryFolder).where(
+            MemoryFolder.id == folder_id,
+            MemoryFolder.user_id == user_id,
+        )
+    )
+    folder = res.scalar_one_or_none()
+    if folder is None:
+        return False
+
+    mem_res = await db.execute(
+        select(MemoryItem).where(
+            MemoryItem.user_id == user_id,
+            MemoryItem.folder_id == folder_id,
+        )
+    )
+    now = datetime.now(timezone.utc)
+    for item in mem_res.scalars().all():
+        item.folder_id = None
+        if item.category not in VALID_CATEGORIES:
+            item.category = "fact"
+        item.updated_at = now
+
+    await db.delete(folder)
+    await db.commit()
+    return True
+
+
+# ============================================================================
+# Memory Items CRUD & Search
+# ============================================================================
+
+
+async def _validate_folder_id(
+    db: AsyncSession, user_id: str, folder_id: str | None
+) -> str | None:
+    if not folder_id:
+        return None
+    res = await db.execute(
+        select(MemoryFolder.id).where(
+            MemoryFolder.id == folder_id,
+            MemoryFolder.user_id == user_id,
+        )
+    )
+    found = res.scalar_one_or_none()
+    if found is None:
+        raise ValueError("指定的文件夹不存在")
+    return found
 
 
 async def create_memory(
@@ -65,27 +315,40 @@ async def create_memory(
     provider: ProviderSpec | None = None,
     router: LLMRouter = llm_router,
 ) -> MemoryItemOut:
+    cleaned_content = payload.content.strip()
+    resolved_folder_id = await _validate_folder_id(db, user_id, payload.folder_id)
+    cleaned_title = derive_memory_title(payload.title, cleaned_content)
+
     # Avoid exact duplicates within the same user
     existing_res = await db.execute(
         select(MemoryItem).where(
             MemoryItem.user_id == user_id,
             MemoryItem.is_active.is_(True),
-            MemoryItem.content == payload.content.strip(),
+            MemoryItem.content == cleaned_content,
         )
     )
     existing = existing_res.scalar_one_or_none()
+    folder_names = await _load_folder_name_map(db, user_id)
     if existing is not None:
         existing.importance = max(existing.importance, payload.importance)
+        if payload.title.strip():
+            existing.title = payload.title.strip()[:160]
+        if resolved_folder_id is not None:
+            existing.folder_id = resolved_folder_id
         existing.updated_at = datetime.now(timezone.utc)
+        await _sync_fts_insert(db, existing)
         await db.commit()
         await db.refresh(existing)
-        return memory_to_out(existing)
+        return memory_to_out(existing, folder_names)
 
-    embedding = await router.embed_text(provider, payload.content)
+    embed_input = f"{cleaned_title}\n{cleaned_content}".strip()
+    embedding = await router.embed_text(provider, embed_input)
     item = MemoryItem(
         user_id=user_id,
-        category=payload.category,
-        content=payload.content.strip(),
+        category=payload.category if payload.category in VALID_CATEGORIES else "fact",
+        folder_id=resolved_folder_id,
+        title=cleaned_title,
+        content=cleaned_content,
         importance=payload.importance,
         embedding_json=json.dumps(embedding) if embedding else None,
         source_message_id=source_message_id,
@@ -96,32 +359,46 @@ async def create_memory(
     await _sync_fts_insert(db, item)
     await db.commit()
     await db.refresh(item)
-    return memory_to_out(item)
+    return memory_to_out(item, folder_names)
 
 
 async def list_memories(
     db: AsyncSession,
     user_id: str,
     category: str | None = None,
+    folder_id: str | None = None,
     query: str | None = None,
-    limit: int = 50,
+    limit: int = 200,
 ) -> list[MemoryItemOut]:
     if query and query.strip():
-        return await search_memories(db, user_id=user_id, query=query.strip(), limit=limit)
+        results = await search_memories(db, user_id=user_id, query=query.strip(), limit=limit)
+        if folder_id:
+            results = [m for m in results if m.folder_id == folder_id]
+        elif category and category in VALID_CATEGORIES:
+            results = [m for m in results if m.folder_id is None and m.category == category]
+        return results
 
     stmt = select(MemoryItem).where(
         MemoryItem.user_id == user_id,
         MemoryItem.is_active.is_(True),
     )
-    if category and category in VALID_CATEGORIES:
+    if folder_id:
+        stmt = stmt.where(MemoryItem.folder_id == folder_id)
+    elif category and category in VALID_CATEGORIES:
         stmt = stmt.where(MemoryItem.category == category)
-    stmt = stmt.order_by(MemoryItem.importance.desc(), MemoryItem.updated_at.desc()).limit(limit)
+    stmt = stmt.order_by(MemoryItem.updated_at.desc(), MemoryItem.importance.desc()).limit(limit)
     res = await db.execute(stmt)
-    return [memory_to_out(m) for m in res.scalars().all()]
+    folder_names = await _load_folder_name_map(db, user_id)
+    return [memory_to_out(m, folder_names) for m in res.scalars().all()]
 
 
 async def update_memory(
-    db: AsyncSession, user_id: str, memory_id: str, patch: MemoryUpdateRequest
+    db: AsyncSession,
+    user_id: str,
+    memory_id: str,
+    patch: MemoryUpdateRequest,
+    provider: ProviderSpec | None = None,
+    router: LLMRouter = llm_router,
 ) -> MemoryItemOut | None:
     res = await db.execute(
         select(MemoryItem).where(
@@ -133,17 +410,113 @@ async def update_memory(
     item = res.scalar_one_or_none()
     if item is None:
         return None
-    if patch.category is not None:
+
+    content_changed = False
+    if patch.category is not None and patch.category in VALID_CATEGORIES:
         item.category = patch.category
+    if patch.clear_folder:
+        item.folder_id = None
+    elif patch.folder_id is not None:
+        item.folder_id = await _validate_folder_id(db, user_id, patch.folder_id)
     if patch.content is not None:
         item.content = patch.content.strip()
+        content_changed = True
+    if patch.title is not None:
+        item.title = derive_memory_title(patch.title, item.content)
+        content_changed = True
+    elif content_changed and not item.title:
+        item.title = derive_memory_title("", item.content)
     if patch.importance is not None:
         item.importance = patch.importance
+
+    if content_changed and provider is not None:
+        embedding = await router.embed_text(provider, f"{item.title}\n{item.content}".strip())
+        if embedding:
+            item.embedding_json = json.dumps(embedding)
+
     item.updated_at = datetime.now(timezone.utc)
     await _sync_fts_insert(db, item)
     await db.commit()
     await db.refresh(item)
-    return memory_to_out(item)
+    folder_names = await _load_folder_name_map(db, user_id)
+    return memory_to_out(item, folder_names)
+
+
+async def upsert_system_memory(
+    db: AsyncSession,
+    user_id: str,
+    source_key: str,
+    category: str,
+    title: str,
+    content: str,
+    importance: int = 4,
+    force_recreate: bool = False,
+    provider: ProviderSpec | None = None,
+    router: LLMRouter = llm_router,
+) -> MemoryItemOut | None:
+    """Idempotently create or update an auto-synthesized memory keyed by source_message_id.
+
+    If the user previously deleted this auto memory (is_active=False) and force_recreate is False,
+    respects the user's deletion and skips recreating it.
+    """
+    cleaned_content = content.strip()
+    if not cleaned_content:
+        return None
+    cleaned_title = derive_memory_title(title, cleaned_content)
+    resolved_cat = category if category in VALID_CATEGORIES else "fact"
+
+    res = await db.execute(
+        select(MemoryItem)
+        .where(
+            MemoryItem.user_id == user_id,
+            MemoryItem.source_message_id == source_key,
+        )
+        .order_by(MemoryItem.updated_at.desc())
+        .limit(1)
+    )
+    existing = res.scalar_one_or_none()
+    folder_names = await _load_folder_name_map(db, user_id)
+
+    if existing is not None:
+        if not existing.is_active and not force_recreate:
+            return None
+        existing.is_active = True
+        existing.category = resolved_cat
+        existing.title = cleaned_title
+        existing.content = cleaned_content
+        existing.importance = max(1, min(5, importance))
+        existing.updated_at = datetime.now(timezone.utc)
+        if provider is not None:
+            emb = await router.embed_text(provider, f"{cleaned_title}\n{cleaned_content}".strip())
+            if emb:
+                existing.embedding_json = json.dumps(emb)
+        await _sync_fts_insert(db, existing)
+        await db.commit()
+        await db.refresh(existing)
+        return memory_to_out(existing, folder_names)
+
+    embedding = (
+        await router.embed_text(provider, f"{cleaned_title}\n{cleaned_content}".strip())
+        if provider is not None
+        else None
+    )
+    item = MemoryItem(
+        user_id=user_id,
+        category=resolved_cat,
+        folder_id=None,
+        title=cleaned_title,
+        content=cleaned_content,
+        importance=max(1, min(5, importance)),
+        embedding_json=json.dumps(embedding) if embedding else None,
+        source_message_id=source_key,
+        is_active=True,
+    )
+    db.add(item)
+    await db.flush()
+    await _sync_fts_insert(db, item)
+    await db.commit()
+    await db.refresh(item)
+    return memory_to_out(item, folder_names)
 
 
 async def delete_memory(db: AsyncSession, user_id: str, memory_id: str) -> bool:
@@ -188,7 +561,7 @@ async def search_memories(
             fts_res = await db.execute(
                 text(
                     "SELECT memory_id FROM memory_items_fts "
-                    "WHERE memory_items_fts MATCH :expr LIMIT 30"
+                    "WHERE memory_items_fts MATCH :expr LIMIT 40"
                 ),
                 {"expr": fts_expr},
             )
@@ -198,42 +571,54 @@ async def search_memories(
 
     query_embedding = await router.embed_text(provider, query) if provider else None
     q_lower = query.lower()
+    folder_names = await _load_folder_name_map(db, user_id)
 
     scored: list[tuple[float, MemoryItem]] = []
     for item in all_items:
+        title_lower = (item.title or "").lower()
+        content_lower = item.content.lower()
+        folder_lower = (folder_names.get(item.folder_id or "") or "").lower()
         score = item.importance * 0.15
+        matched = False
         if item.id in fts_ids:
             score += 1.5
-        if any(tok.lower() in item.content.lower() for tok in clean_tokens):
-            score += 1.0
-        elif q_lower in item.content.lower():
-            score += 1.0
+            matched = True
+        if any(
+            tok.lower() in title_lower or tok.lower() in content_lower or tok.lower() in folder_lower
+            for tok in clean_tokens
+        ):
+            score += 1.2
+            matched = True
+        elif q_lower in title_lower or q_lower in content_lower or q_lower in folder_lower:
+            score += 1.2
+            matched = True
 
         if query_embedding and item.embedding_json:
             try:
                 emb = json.loads(item.embedding_json)
-                score += _cosine_similarity(query_embedding, emb) * 2.0
+                sim = _cosine_similarity(query_embedding, emb)
+                score += sim * 2.0
+                if sim > 0.35:
+                    matched = True
             except Exception:
                 pass
-        scored.append((score, item))
+        if matched or query_embedding is not None:
+            scored.append((score, item))
 
+    # If user explicitly searched with keywords and nothing matched lexically (no embeddings), return []
     scored.sort(key=lambda pair: (pair[0], pair[1].updated_at), reverse=True)
-    return [memory_to_out(item) for _, item in scored[:limit]]
+    return [memory_to_out(item, folder_names) for _, item in scored[:limit]]
 
 
 def format_memories_for_prompt(memories: list[MemoryItemOut]) -> str:
     if not memories:
         return ""
-    labels = {
-        "preference": "偏好",
-        "fact": "事实",
-        "person": "人物",
-        "project": "项目",
-    }
-    return "\n".join(
-        f"- [{labels.get(m.category, m.category)} | 重要度{m.importance}] {m.content}"
-        for m in memories
-    )
+    lines: list[str] = []
+    for m in memories:
+        bucket = m.folder_name or CATEGORY_LABELS.get(m.category, m.category)
+        title_prefix = f"《{m.title}》" if m.title and m.title not in m.content[: len(m.title) + 4] else ""
+        lines.append(f"- [{bucket} | 重要度{m.importance}] {title_prefix}{m.content}")
+    return "\n".join(lines)
 
 
 async def extract_memories_from_turn(
@@ -248,8 +633,12 @@ async def extract_memories_from_turn(
     if provider is None or not provider.api_key.strip():
         return []
 
+    folders = await list_memory_folders(db, user_id=user_id)
+    folder_lookup = {f.name.strip().lower(): f.id for f in folders}
+    system_prompt = build_memory_extraction_prompt([f.name for f in folders])
+
     messages = [
-        {"role": "system", "content": MEMORY_EXTRACTION_PROMPT},
+        {"role": "system", "content": system_prompt},
         {
             "role": "user",
             "content": f"用户：{user_text}\n助理：{assistant_text}",
@@ -271,18 +660,29 @@ async def extract_memories_from_turn(
     for entry in parsed[:5]:
         if not isinstance(entry, dict):
             continue
-        cat = str(entry.get("category", "fact"))
+        cat = str(entry.get("category", "fact")).strip().lower()
         if cat not in VALID_CATEGORIES:
             cat = "fact"
         content = str(entry.get("content", "")).strip()
         if not content:
             continue
+        title = str(entry.get("title", "") or "").strip()[:160]
+        raw_folder = entry.get("folder")
+        matched_folder_id: str | None = None
+        if isinstance(raw_folder, str) and raw_folder.strip():
+            matched_folder_id = folder_lookup.get(raw_folder.strip().lower())
         importance = int(entry.get("importance", 3))
         importance = max(1, min(5, importance))
         mem = await create_memory(
             db,
             user_id=user_id,
-            payload=MemoryCreateRequest(category=cat, content=content, importance=importance),  # type: ignore[arg-type]
+            payload=MemoryCreateRequest(
+                category=cat,  # type: ignore[arg-type]
+                folder_id=matched_folder_id,
+                title=title,
+                content=content,
+                importance=importance,
+            ),
             source_message_id=source_message_id,
             provider=provider,
             router=router,

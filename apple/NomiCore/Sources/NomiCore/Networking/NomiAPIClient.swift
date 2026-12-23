@@ -412,28 +412,124 @@ public actor NomiAPIClient {
         return try await send(req)
     }
 
-    // MARK: - Memories
+    // MARK: - Memories & Folders
 
-    public func fetchMemories(query: String? = nil) async throws -> [MemoryItem] {
-        var path = "/api/memories"
+    public func fetchMemoryFolders() async throws -> [MemoryFolder] {
+        let req = try makeRequest(path: "/api/memories/folders")
+        return try await send(req)
+    }
+
+    public func createMemoryFolder(name: String, icon: String = "folder") async throws -> MemoryFolder {
+        struct Body: Encodable {
+            let name: String
+            let icon: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(name: name, icon: icon))
+        let req = try makeRequest(path: "/api/memories/folders", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func updateMemoryFolder(id: String, name: String? = nil, icon: String? = nil) async throws -> MemoryFolder {
+        struct Body: Encodable {
+            let name: String?
+            let icon: String?
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(name: name, icon: icon))
+        let req = try makeRequest(path: "/api/memories/folders/\(id)", method: "PATCH", body: data)
+        return try await send(req)
+    }
+
+    public func deleteMemoryFolder(id: String) async throws {
+        let req = try makeRequest(path: "/api/memories/folders/\(id)", method: "DELETE")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 { throw NomiAPIError.unauthorized }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+    }
+
+    public func fetchMemories(
+        query: String? = nil,
+        category: MemoryCategory? = nil,
+        folderID: String? = nil,
+        limit: Int = 200
+    ) async throws -> [MemoryItem] {
+        var params: [String] = ["limit=\(limit)"]
         if let query, !query.trimmingCharacters(in: .whitespaces).isEmpty,
            let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            path += "?q=\(encoded)"
+            params.append("q=\(encoded)")
         }
+        if let category {
+            params.append("category=\(category.rawValue)")
+        }
+        if let folderID, !folderID.isEmpty,
+           let encoded = folderID.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            params.append("folder_id=\(encoded)")
+        }
+        let path = "/api/memories?" + params.joined(separator: "&")
         let req = try makeRequest(path: path)
         return try await send(req)
     }
 
-    public func createMemory(category: MemoryCategory, content: String, importance: Int = 3) async throws -> MemoryItem {
+    public func createMemory(
+        title: String = "",
+        category: MemoryCategory,
+        folderID: String? = nil,
+        content: String,
+        importance: Int = 3
+    ) async throws -> MemoryItem {
         struct Body: Encodable {
+            let title: String
             let category: String
+            let folder_id: String?
             let content: String
             let importance: Int
         }
         let data = try NomiJSON.makeEncoder().encode(
-            Body(category: category.rawValue, content: content, importance: importance)
+            Body(
+                title: title,
+                category: category.rawValue,
+                folder_id: folderID,
+                content: content,
+                importance: importance
+            )
         )
         let req = try makeRequest(path: "/api/memories", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func updateMemory(
+        id: String,
+        title: String? = nil,
+        category: MemoryCategory? = nil,
+        folderID: String? = nil,
+        clearFolder: Bool = false,
+        content: String? = nil,
+        importance: Int? = nil
+    ) async throws -> MemoryItem {
+        struct Body: Encodable {
+            let title: String?
+            let category: String?
+            let folder_id: String?
+            let clear_folder: Bool
+            let content: String?
+            let importance: Int?
+        }
+        let data = try NomiJSON.makeEncoder().encode(
+            Body(
+                title: title,
+                category: category?.rawValue,
+                folder_id: folderID,
+                clear_folder: clearFolder,
+                content: content,
+                importance: importance
+            )
+        )
+        let req = try makeRequest(path: "/api/memories/\(id)", method: "PATCH", body: data)
         return try await send(req)
     }
 
@@ -755,6 +851,40 @@ public actor NomiAPIClient {
         }
         let data = try NomiJSON.makeEncoder().encode(Body(is_enabled: isEnabled))
         let req = try makeRequest(path: "/api/apple-health/config", method: "PUT", body: data)
+        return try await send(req)
+    }
+
+    public func fetchAppleHealthWeeklyReport() async throws -> AppleHealthWeeklyReport? {
+        let req = try makeRequest(path: "/api/apple-health/weekly-report")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 { throw NomiAPIError.unauthorized }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+        let trimmed = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed == "null" || trimmed.isEmpty {
+            return nil
+        }
+        return try NomiJSON.makeDecoder().decode(AppleHealthWeeklyReport.self, from: data)
+    }
+
+    public func generateAppleHealthWeeklyReport(force: Bool = true) async throws -> AppleHealthWeeklyReport {
+        let req = try makeRequest(
+            path: "/api/apple-health/weekly-report/generate?force=\(force ? "true" : "false")",
+            method: "POST"
+        )
+        return try await send(req)
+    }
+
+    public func summarizeAppleHealthRecords(useAI: Bool = true, force: Bool = true) async throws -> [MemoryItem] {
+        let req = try makeRequest(
+            path: "/api/apple-health/summarize-records?use_ai=\(useAI ? "true" : "false")&force=\(force ? "true" : "false")",
+            method: "POST"
+        )
         return try await send(req)
     }
 

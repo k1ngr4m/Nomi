@@ -41,9 +41,43 @@ class StreamSendRequest(BaseModel):
         return self
 
 
+MemoryCategoryLiteral = Literal[
+    "work",
+    "life",
+    "preference",
+    "interest",
+    "health",
+    "person",
+    "project",
+    "fact",
+]
+
+
+class MemoryFolderOut(BaseModel):
+    id: str
+    name: str
+    icon: str = "folder"
+    item_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class MemoryFolderCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    icon: str = Field(default="folder", max_length=40)
+
+
+class MemoryFolderUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    icon: str | None = Field(default=None, max_length=40)
+
+
 class MemoryItemOut(BaseModel):
     id: str
-    category: Literal["preference", "fact", "person", "project"]
+    category: MemoryCategoryLiteral
+    folder_id: str | None = None
+    folder_name: str | None = None
+    title: str = ""
     content: str
     importance: int = Field(ge=1, le=5)
     source_message_id: str | None = None
@@ -52,14 +86,19 @@ class MemoryItemOut(BaseModel):
 
 
 class MemoryCreateRequest(BaseModel):
-    category: Literal["preference", "fact", "person", "project"] = "fact"
-    content: str = Field(..., min_length=1, max_length=2000)
+    category: MemoryCategoryLiteral = "fact"
+    folder_id: str | None = None
+    title: str = Field(default="", max_length=160)
+    content: str = Field(..., min_length=1, max_length=20000)
     importance: int = Field(default=3, ge=1, le=5)
 
 
 class MemoryUpdateRequest(BaseModel):
-    category: Literal["preference", "fact", "person", "project"] | None = None
-    content: str | None = Field(default=None, min_length=1, max_length=2000)
+    category: MemoryCategoryLiteral | None = None
+    folder_id: str | None = None
+    clear_folder: bool = False
+    title: str | None = Field(default=None, max_length=160)
+    content: str | None = Field(default=None, min_length=1, max_length=20000)
     importance: int | None = Field(default=None, ge=1, le=5)
 
 
@@ -529,6 +568,18 @@ class AppleHealthStateOut(BaseModel):
     daily_summaries: list[AppleHealthDailySummary] = Field(default_factory=list)
     latest_metrics: list[AppleHealthMetricItem] = Field(default_factory=list)
     recent_workouts: list[AppleHealthWorkout] = Field(default_factory=list)
+
+
+class AppleHealthWeeklyReportOut(BaseModel):
+    week_key: str
+    start_date: str
+    end_date: str
+    title: str
+    preview: str
+    summary_markdown: str
+    highlights: list[str] = Field(default_factory=list)
+    is_ai_generated: bool = False
+    generated_at: datetime
 
 
 DevicePermissionKey = Literal["location", "apple_health", "calendar", "reminders"]

@@ -6,103 +6,123 @@ struct MemoryDrawerView: View {
     var isEmbedded: Bool = false
     @Environment(\.dismiss) private var dismiss
 
-    @State private var selectedCategory: MemoryCategory? = nil
-    @State private var newMemoryContent: String = ""
-    @State private var newMemoryCategory: MemoryCategory = .preference
+    @State private var searchText: String = ""
+    @State private var showNewMemorySheet: Bool = false
+    @State private var showNewFolderSheet: Bool = false
+    @State private var folderToRename: MemoryFolder?
+    @State private var folderToDelete: MemoryFolder?
+
+    private let gridColumns: [GridItem] = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12),
+    ]
+
+    /// Preset categories that currently have at least one unfoldered memory item.
+    private var visiblePresetCategories: [(category: MemoryCategory, count: Int)] {
+        MemoryCategory.allCases.compactMap { cat in
+            let count = state.memories.filter { $0.folderID == nil && $0.category == cat }.count
+            return count > 0 ? (cat, count) : nil
+        }
+    }
+
+    private var healthMemoriesCount: Int {
+        state.memories.filter { $0.category == .health }.count
+    }
+
+    private var searchResults: [MemoryItem] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return [] }
+        return state.memories
+            .filter { item in
+                item.displayTitle.lowercased().contains(q)
+                    || item.content.lowercased().contains(q)
+                    || item.bucketDisplayName.lowercased().contains(q)
+            }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    private var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                // Quick add bar
-                HStack(spacing: 8) {
-                    Picker("分类", selection: $newMemoryCategory) {
-                        ForEach(MemoryCategory.allCases) { cat in
-                            Text(cat.displayName).tag(cat)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    // Header row: "记忆" + "全部" + top-right circular add menu button
+                    headerSection
+
+                    // Search pill bar
+                    searchBar
+
+                    if isSearching {
+                        searchResultsSection
+                    } else {
+                        // Top Health Hero Card (always shown, linked to Apple Health + Health Records)
+                        NavigationLink {
+                            HealthMemoryDetailView(state: state)
+                        } label: {
+                            healthHeroCard
                         }
-                    }
-                    .labelsHidden()
-                    .frame(width: 78)
+                        .buttonStyle(.plain)
 
-                    TextField("手动添加一条长期记忆...", text: $newMemoryContent)
-                        .textFieldStyle(.roundedBorder)
-
-                    Button("记住") {
-                        let text = newMemoryContent
-                        newMemoryContent = ""
-                        Task { await state.addMemory(category: newMemoryCategory, content: text) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(NomiTheme.accent)
-                    .disabled(newMemoryContent.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-                .padding()
-
-                // Category filter pills
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        filterPill(title: "全部", isSelected: selectedCategory == nil) {
-                            selectedCategory = nil
-                        }
-                        ForEach(MemoryCategory.allCases) { cat in
-                            filterPill(title: cat.displayName, isSelected: selectedCategory == cat) {
-                                selectedCategory = cat
-                            }
-                        }
-                    }
-                    .padding(.horizontal)
-                    .padding(.bottom, 10)
-                }
-
-                Divider().overlay(NomiTheme.hairline)
-
-                if filteredMemories.isEmpty {
-                    ContentUnavailableView(
-                        "暂无记忆",
-                        systemImage: "brain",
-                        description: Text("随着持续对话，Nomi 会自动记住你的习惯、项目与偏好。")
-                    )
-                } else {
-                    List {
-                        ForEach(filteredMemories) { item in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(item.category.displayName)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(NomiTheme.accent)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 2)
-                                        .background(NomiTheme.accentSoft, in: Capsule())
-
-                                    Spacer()
-
-                                    Text(item.updatedAt.formatted(date: .abbreviated, time: .omitted))
-                                        .font(.caption2)
-                                        .foregroundStyle(NomiTheme.inkSecondary)
+                        // Two-column Folder Grid (custom folders + non-empty preset categories)
+                        if state.memoryFolders.isEmpty && visiblePresetCategories.isEmpty {
+                            emptyFoldersHintCard
+                        } else {
+                            LazyVGrid(columns: gridColumns, spacing: 12) {
+                                ForEach(state.memoryFolders) { folder in
+                                    let count = state.memories.filter { $0.folderID == folder.id }.count
+                                    NavigationLink {
+                                        MemoryFolderDetailView(state: state, bucket: .customFolder(folder.id))
+                                    } label: {
+                                        folderCard(
+                                            title: folder.name,
+                                            count: count,
+                                            isCustom: true,
+                                            category: nil
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button {
+                                            folderToRename = folder
+                                        } label: {
+                                            Label("重命名文件夹", systemImage: "pencil")
+                                        }
+                                        Button(role: .destructive) {
+                                            folderToDelete = folder
+                                        } label: {
+                                            Label("删除文件夹", systemImage: "trash")
+                                        }
+                                    }
                                 }
 
-                                Text(item.content)
-                                    .font(.subheadline)
-                                    .foregroundStyle(NomiTheme.inkPrimary)
-                            }
-                            .padding(.vertical, 4)
-                            .swipeActions {
-                                Button(role: .destructive) {
-                                    Task { await state.deleteMemory(item) }
-                                } label: {
-                                    Label("忘记", systemImage: "trash")
+                                ForEach(visiblePresetCategories, id: \.category) { entry in
+                                    NavigationLink {
+                                        MemoryFolderDetailView(state: state, bucket: .preset(entry.category))
+                                    } label: {
+                                        folderCard(
+                                            title: entry.category.displayName,
+                                            count: entry.count,
+                                            isCustom: false,
+                                            category: entry.category
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
                     }
-                    .listStyle(.plain)
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 28)
             }
-            .background(NomiTheme.canvas)
-            .navigationTitle("长期记忆 (\(state.memories.count))")
-            .searchable(text: $state.memorySearchQuery, prompt: "搜索记忆...")
-            .onSubmit(of: .search) {
-                Task { await state.reloadMemories() }
-            }
+            .background(NomiTheme.canvas.ignoresSafeArea())
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 if !isEmbedded {
                     ToolbarItem(placement: .confirmationAction) {
@@ -110,26 +130,465 @@ struct MemoryDrawerView: View {
                     }
                 }
             }
+            .refreshable {
+                await state.reloadMemories()
+                await state.refreshAppleHealthSummary()
+            }
+            .task {
+                if state.memoryFolders.isEmpty {
+                    await state.reloadMemoryFolders()
+                }
+                await state.refreshAppleHealthSummary()
+                await state.ensureAutoHealthRecordsIfNeeded()
+            }
+            .sheet(isPresented: $showNewMemorySheet) {
+                MemoryEditorSheet(state: state)
+            }
+            .sheet(isPresented: $showNewFolderSheet) {
+                MemoryFolderEditorSheet(state: state)
+            }
+            .sheet(item: $folderToRename) { folder in
+                MemoryFolderEditorSheet(state: state, editingFolder: folder)
+            }
+            .confirmationDialog(
+                "确认删除文件夹「\(folderToDelete?.name ?? "")」？",
+                isPresented: Binding(
+                    get: { folderToDelete != nil },
+                    set: { if !$0 { folderToDelete = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("删除文件夹", role: .destructive) {
+                    if let target = folderToDelete {
+                        folderToDelete = nil
+                        Task { _ = await state.deleteMemoryFolder(target) }
+                    }
+                }
+                Button("取消", role: .cancel) {
+                    folderToDelete = nil
+                }
+            } message: {
+                Text("删除后，文件夹内的记忆会保留并自动移回默认分类，不会丢失。")
+            }
         }
         #if os(macOS)
-        .frame(minWidth: 420, minHeight: 480)
+        .frame(minWidth: 680, minHeight: 620)
         #endif
     }
 
-    private var filteredMemories: [MemoryItem] {
-        guard let selectedCategory else { return state.memories }
-        return state.memories.filter { $0.category == selectedCategory }
+    // MARK: - Header ("记忆" + "全部" + Circular Add Button)
+
+    private var headerSection: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("记忆")
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                NavigationLink {
+                    MemoryFolderDetailView(state: state, bucket: .all)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("全部")
+                            .font(.subheadline.weight(.medium))
+                        Text("(\(state.memories.count))")
+                            .font(.caption.monospacedDigit())
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Spacer()
+
+            Menu {
+                Button {
+                    showNewMemorySheet = true
+                } label: {
+                    Label("新建记忆", systemImage: "square.and.pencil")
+                }
+                Button {
+                    showNewFolderSheet = true
+                } label: {
+                    Label("新建文件夹", systemImage: "folder.badge.plus")
+                }
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(NomiTheme.elevated)
+                        .frame(width: 44, height: 44)
+                        .overlay(
+                            Circle()
+                                .stroke(NomiTheme.hairline, lineWidth: 0.9)
+                        )
+                        .shadow(color: Color.black.opacity(0.05), radius: 6, y: 2)
+
+                    ZStack(alignment: .bottomTrailing) {
+                        Image(systemName: "book")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(NomiTheme.accent)
+                            .background(Circle().fill(NomiTheme.elevated).padding(-1))
+                            .offset(x: 4, y: 3)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("新建记忆或文件夹")
+        }
     }
 
-    private func filterPill(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(isSelected ? NomiTheme.accent : NomiTheme.surface, in: Capsule())
-                .foregroundStyle(isSelected ? Color.white : NomiTheme.inkPrimary)
+    // MARK: - Search Bar
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+            TextField("搜索记忆标题、正文或文件夹...", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkPrimary)
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(NomiTheme.inkSecondary.opacity(0.75))
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7)
+        )
+    }
+
+    // MARK: - Search Results
+
+    private var searchResultsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("搜索结果 (\(searchResults.count))")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .padding(.leading, 4)
+
+            if searchResults.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.title2)
+                        .foregroundStyle(NomiTheme.inkSecondary.opacity(0.5))
+                    Text("没有找到与「\(searchText)」相关的记忆")
+                        .font(.subheadline)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
+            } else {
+                LazyVGrid(columns: gridColumns, spacing: 12) {
+                    ForEach(searchResults) { item in
+                        NavigationLink {
+                            MemoryNoteDetailView(state: state, memoryID: item.id)
+                        } label: {
+                            MemoryNoteCardView(
+                                item: item,
+                                showBucketBadge: true,
+                                datePrefix: "更新于"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Top Health Hero Card (Matches Reference Layout)
+
+    private var healthHeroCard: some View {
+        let health = state.appleHealth
+        let dataCount = HealthMetricFormatter.totalDataItemsCount(health: health)
+        let latestSleep = health.today?.sleepHours
+            ?? health.dailySummaries.compactMap(\.sleepHours).first
+        let latestHR = health.today?.restingHeartRate
+            ?? health.today?.heartRateAvg
+            ?? health.dailySummaries.compactMap { $0.restingHeartRate ?? $0.heartRateAvg }.first
+        let latestHRV = health.today?.hrvMs
+            ?? health.dailySummaries.compactMap(\.hrvMs).first
+        let latestSteps = health.today?.steps
+            ?? health.dailySummaries.compactMap(\.steps).first
+
+        return HStack(spacing: 12) {
+            // Left summary column
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack {
+                    Circle()
+                        .fill(Color(red: 0.96, green: 0.36, blue: 0.42))
+                        .frame(width: 30, height: 30)
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                }
+
+                Text("健康")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                Spacer(minLength: 2)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    if health.hasData || healthMemoriesCount > 0 {
+                        Text("\(dataCount) 条数据, \(healthMemoriesCount) 条记录")
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    } else {
+                        Text("连接 Apple 健康")
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.accent)
+                            .lineLimit(1)
+                    }
+
+                    if let syncedAt = health.syncedAt {
+                        Text("更新于 \(MemoryDateFormatters.hourMinute(syncedAt))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(NomiTheme.inkSecondary.opacity(0.85))
+                    } else {
+                        Text("点击同步睡眠与体征")
+                            .font(.caption2)
+                            .foregroundStyle(NomiTheme.inkSecondary.opacity(0.85))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            // Right 2x2 metric mini-grid
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    miniHealthTile(
+                        icon: "moon.fill",
+                        iconColor: Color(red: 0.12, green: 0.60, blue: 0.94)
+                    ) {
+                        if let parts = HealthMetricFormatter.sleepParts(hours: latestSleep) {
+                            HStack(alignment: .firstTextBaseline, spacing: 1) {
+                                Text("\(parts.hours)")
+                                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                Text("小时")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                                Text("\(parts.minutes)")
+                                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                Text("分")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                            }
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        } else {
+                            miniEmptyValue("睡眠")
+                        }
+                    }
+
+                    miniHealthTile(
+                        icon: "heart.fill",
+                        iconColor: Color(red: 0.96, green: 0.52, blue: 0.16)
+                    ) {
+                        if let hr = latestHR {
+                            miniNumberUnit("\(Int(hr.rounded()))", unit: "次/分")
+                        } else {
+                            miniEmptyValue("心率")
+                        }
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    miniHealthTile(
+                        icon: "heart.fill",
+                        iconColor: Color(red: 0.92, green: 0.72, blue: 0.12)
+                    ) {
+                        if let hrv = latestHRV {
+                            miniNumberUnit("\(Int(hrv.rounded()))", unit: "毫秒")
+                        } else {
+                            miniEmptyValue("HRV")
+                        }
+                    }
+
+                    miniHealthTile(
+                        icon: "figure.walk",
+                        iconColor: Color(red: 0.24, green: 0.72, blue: 0.42)
+                    ) {
+                        if let steps = latestSteps {
+                            miniNumberUnit(HealthMetricFormatter.formattedSteps(steps), unit: "步")
+                        } else {
+                            miniEmptyValue("步数")
+                        }
+                    }
+                }
+            }
+            .frame(width: 178)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 146)
+        .background(
+            NomiTheme.elevated,
+            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.85), lineWidth: 0.85)
+        )
+    }
+
+    private func miniHealthTile<Content: View>(
+        icon: String,
+        iconColor: Color,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(iconColor)
+            content()
+        }
+        .frame(maxWidth: .infinity, minHeight: 54)
+        .padding(.horizontal, 6)
+        .background(
+            NomiTheme.surface,
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.5), lineWidth: 0.5)
+        )
+    }
+
+    private func miniNumberUnit(_ number: String, unit: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 2) {
+            Text(number)
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(unit)
+                .font(.system(size: 10))
+                .foregroundStyle(NomiTheme.inkSecondary)
+        }
+    }
+
+    private func miniEmptyValue(_ label: String) -> some View {
+        Text("--")
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(NomiTheme.inkSecondary.opacity(0.7))
+            .accessibilityLabel(label)
+    }
+
+    // MARK: - Two-Column Folder Card
+
+    private func folderCard(
+        title: String,
+        count: Int,
+        isCustom: Bool,
+        category: MemoryCategory?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            folderIconView(isCustom: isCustom, category: category)
+
+            Spacer(minLength: 4)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                    .lineLimit(1)
+
+                Text("\(count) 项")
+                    .font(.caption)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
+        .background(
+            NomiTheme.elevated,
+            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.85), lineWidth: 0.85)
+        )
+    }
+
+    private func folderIconView(isCustom: Bool, category: MemoryCategory?) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(NomiTheme.accentSoft)
+                .frame(width: 38, height: 34)
+            Image(systemName: isCustom ? "folder.fill" : (category?.iconName ?? "folder.fill"))
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(NomiTheme.accent)
+        }
+    }
+
+    private var emptyFoldersHintCard: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "folder.badge.plus")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(NomiTheme.accent.opacity(0.85))
+            Text("还没有记忆文件夹")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(NomiTheme.inkPrimary)
+            Text("对话中产生的习惯、项目与生活记录会自动按分类生成文件夹，你也可以点击右上角手动新建记忆或自定义文件夹。")
+                .font(.caption)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+
+            HStack(spacing: 10) {
+                Button {
+                    showNewMemorySheet = true
+                } label: {
+                    Text("新建记忆")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(NomiTheme.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showNewFolderSheet = true
+                } label: {
+                    Text("新建文件夹")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(NomiTheme.surface, in: Capsule())
+                        .overlay(Capsule().stroke(NomiTheme.hairline, lineWidth: 0.7))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(24)
+        .background(NomiTheme.elevated, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.8), lineWidth: 0.8)
+        )
     }
 }

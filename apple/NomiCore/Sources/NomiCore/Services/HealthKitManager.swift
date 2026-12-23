@@ -124,6 +124,10 @@ public actor HealthKitManager {
         let sugarG = await fetchDailySum(.dietarySugar, unit: .gram(), start: startDate, end: now)
         let fiberG = await fetchDailySum(.dietaryFiber, unit: .gram(), start: startDate, end: now)
         let sodiumMg = await fetchDailySum(.dietarySodium, unit: .gramUnit(with: .milli), start: startDate, end: now)
+        let vitCMg = await fetchDailySum(.dietaryVitaminC, unit: .gramUnit(with: .milli), start: startDate, end: now)
+        let vitDMcg = await fetchDailySum(.dietaryVitaminD, unit: .gramUnit(with: .micro), start: startDate, end: now)
+        let calciumMg = await fetchDailySum(.dietaryCalcium, unit: .gramUnit(with: .milli), start: startDate, end: now)
+        let ironMg = await fetchDailySum(.dietaryIron, unit: .gramUnit(with: .milli), start: startDate, end: now)
         let daylightMin = await fetchDailySum(.timeInDaylight, unit: .minute(), start: startDate, end: now)
 
         // 2. Discrete daily stats
@@ -145,8 +149,16 @@ public actor HealthKitManager {
         let envDb = await fetchDailyDiscreteAvg(.environmentalAudioExposure, unit: dbUnit, start: startDate, end: now)
         let vo2Unit = HKUnit.literUnit(with: .milli).unitDivided(by: HKUnit.gramUnit(with: .kilo).unitMultiplied(by: .minute()))
         let vo2Max = await fetchDailyDiscreteAvg(.vo2Max, unit: vo2Unit, start: startDate, end: now)
-        let walkSpeedMs = await fetchDailyDiscreteAvg(.walkingSpeed, unit: HKUnit.meter().unitDivided(by: .second()), start: startDate, end: now)
+        let speedUnit = HKUnit.meter().unitDivided(by: .second())
+        let walkSpeedMs = await fetchDailyDiscreteAvg(.walkingSpeed, unit: speedUnit, start: startDate, end: now)
         let stepLenCm = await fetchDailyDiscreteAvg(.walkingStepLength, unit: .meterUnit(with: .centi), start: startDate, end: now)
+        let walkAsym = await fetchDailyDiscreteAvg(.walkingAsymmetryPercentage, unit: .percent(), start: startDate, end: now)
+        let doubleSupport = await fetchDailyDiscreteAvg(.walkingDoubleSupportPercentage, unit: .percent(), start: startDate, end: now)
+        let runSpeedMs = await fetchDailyDiscreteAvg(.runningSpeed, unit: speedUnit, start: startDate, end: now)
+        let runPowerW = await fetchDailyDiscreteAvg(.runningPower, unit: .watt(), start: startDate, end: now)
+        let runStrideM = await fetchDailyDiscreteAvg(.runningStrideLength, unit: .meter(), start: startDate, end: now)
+        let cycleSpeedMs = await fetchDailyDiscreteAvg(.cyclingSpeed, unit: speedUnit, start: startDate, end: now)
+        let cyclePowerW = await fetchDailyDiscreteAvg(.cyclingPower, unit: .watt(), start: startDate, end: now)
 
         // 3. Sleep, Mindful, Stand Hours, Activity Rings
         let sleepByDay = await fetchDailySleep(start: cal.date(byAdding: .day, value: -1, to: startDate) ?? startDate, end: now)
@@ -213,8 +225,19 @@ public actor HealthKitManager {
             if let v = sugarG[key], v > 0 { extras["糖分"] = "\(Self.round1(v)) g" }
             if let v = fiberG[key], v > 0 { extras["膳食纤维"] = "\(Self.round1(v)) g" }
             if let v = sodiumMg[key], v > 0 { extras["钠"] = "\(Int(v.rounded())) mg" }
+            if let v = vitCMg[key], v > 0 { extras["维生素 C"] = "\(Self.round1(v)) mg" }
+            if let v = vitDMcg[key], v > 0 { extras["维生素 D"] = "\(Self.round1(v)) μg" }
+            if let v = calciumMg[key], v > 0 { extras["钙"] = "\(Int(v.rounded())) mg" }
+            if let v = ironMg[key], v > 0 { extras["铁"] = "\(Self.round1(v)) mg" }
             if let v = walkSpeedMs[key], v > 0 { extras["步行速度"] = "\(Self.round1(v * 3.6)) km/h" }
             if let v = stepLenCm[key], v > 0 { extras["步长"] = "\(Int(v.rounded())) cm" }
+            if let v = walkAsym[key], v >= 0 { extras["步行不对称性"] = "\(Self.round1(v * 100.0)) %" }
+            if let v = doubleSupport[key], v > 0 { extras["双支撑时间"] = "\(Self.round1(v * 100.0)) %" }
+            if let v = runSpeedMs[key], v > 0 { extras["跑步速度"] = "\(Self.round1(v * 3.6)) km/h" }
+            if let v = runPowerW[key], v > 0 { extras["跑步功率"] = "\(Int(v.rounded())) W" }
+            if let v = runStrideM[key], v > 0 { extras["跑步步幅"] = "\(Self.round2(v)) m" }
+            if let v = cycleSpeedMs[key], v > 0 { extras["骑行速度"] = "\(Self.round1(v * 3.6)) km/h" }
+            if let v = cyclePowerW[key], v > 0 { extras["骑行功率"] = "\(Int(v.rounded())) W" }
             d.extraMetrics = extras
 
             dayMap[key] = d
@@ -286,6 +309,9 @@ public actor HealthKitManager {
         }
         if let s = await fetchLatestQuantity(.heartRateRecoveryOneMinute, unit: bpmUnit, since: latestStart) {
             latestMetrics.append(AppleHealthMetricItem(key: "hr_recovery", label: "1分钟心率恢复", category: "vitals", valueText: "\(Int(s.value.rounded())) bpm", recordedAt: s.date))
+        }
+        if let s = await fetchLatestQuantity(.sixMinuteWalkTestDistance, unit: .meter(), since: latestStart) {
+            latestMetrics.append(AppleHealthMetricItem(key: "six_min_walk", label: "6分钟步行测试距离", category: "activity", valueText: "\(Int(s.value.rounded())) 米", recordedAt: s.date))
         }
 
         // 5. Recent workouts
@@ -800,15 +826,36 @@ public actor HealthKitManager {
             || d.standHours != nil
             || d.standMinutes != nil
             || d.distanceKm != nil
+            || d.cyclingKm != nil
+            || d.swimmingKm != nil
+            || d.flightsClimbed != nil
             || d.sleepHours != nil
             || d.sleepInBedHours != nil
+            || d.sleepDeepHours != nil
+            || d.sleepCoreHours != nil
+            || d.sleepRemHours != nil
+            || d.sleepAwakeHours != nil
+            || d.mindfulMinutes != nil
             || d.heartRateAvg != nil
             || d.restingHeartRate != nil
+            || d.walkingHeartRateAvg != nil
             || d.hrvMs != nil
             || d.spo2Pct != nil
+            || d.respiratoryRate != nil
+            || d.bodyTempC != nil
+            || d.wristTempC != nil
+            || d.bloodPressureSystolic != nil
+            || d.bloodGlucoseMmol != nil
             || d.waterMl != nil
             || d.dietaryEnergyKcal != nil
-            || d.mindfulMinutes != nil
+            || d.proteinG != nil
+            || d.carbsG != nil
+            || d.fatG != nil
+            || d.caffeineMg != nil
+            || d.daylightMinutes != nil
+            || d.headphoneAudioDb != nil
+            || d.envAudioDb != nil
+            || d.vo2Max != nil
             || !d.extraMetrics.isEmpty
     }
 

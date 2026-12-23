@@ -1611,7 +1611,7 @@ private struct QWeatherIntegrationFlowSheet: View {
     }
 }
 
-private struct AppleHealthIntegrationFlowSheet: View {
+struct AppleHealthIntegrationFlowSheet: View {
     @Bindable var state: NomiAppState
     @Environment(\.dismiss) private var dismiss
 
@@ -4659,7 +4659,7 @@ private struct RemindersIntegrationDetailView: View {
 
 // MARK: - Apple Health Integration Detail View
 
-private struct AppleHealthIntegrationDetailView: View {
+struct AppleHealthIntegrationDetailView: View {
     @Bindable var state: NomiAppState
     @State private var showManageSheet: Bool = false
     @State private var pendingDraftAfterConnect: String?

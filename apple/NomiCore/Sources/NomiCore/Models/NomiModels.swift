@@ -181,41 +181,163 @@ public struct StreamMessage: Codable, Sendable, Identifiable, Equatable {
     }
 }
 
-public enum MemoryCategory: String, Codable, Sendable, CaseIterable, Identifiable {
+public enum MemoryCategory: String, Codable, Sendable, CaseIterable, Identifiable, Hashable {
+    case work
+    case life
     case preference
-    case fact
+    case interest
+    case health
     case person
     case project
+    case fact
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
+        case .work: return "工作"
+        case .life: return "生活"
         case .preference: return "偏好"
-        case .fact: return "事实"
+        case .interest: return "兴趣"
+        case .health: return "健康"
         case .person: return "人物"
         case .project: return "项目"
+        case .fact: return "事实"
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .work: return "briefcase.fill"
+        case .life: return "house.fill"
+        case .preference: return "slider.horizontal.3"
+        case .interest: return "sparkles"
+        case .health: return "heart.fill"
+        case .person: return "person.2.fill"
+        case .project: return "folder.fill"
+        case .fact: return "doc.text.fill"
         }
     }
 }
 
-public struct MemoryItem: Codable, Sendable, Identifiable, Equatable {
+public struct MemoryFolder: Codable, Sendable, Identifiable, Equatable, Hashable {
+    public let id: String
+    public var name: String
+    public var icon: String
+    public var itemCount: Int
+    public let createdAt: Date
+    public var updatedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case icon
+        case itemCount = "item_count"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+
+    public init(
+        id: String,
+        name: String,
+        icon: String = "folder",
+        itemCount: Int = 0,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.icon = icon
+        self.itemCount = itemCount
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct MemoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
     public let id: String
     public var category: MemoryCategory
+    public var folderID: String?
+    public var folderName: String?
+    public var title: String
     public var content: String
     public var importance: Int
     public let sourceMessageID: String?
     public let createdAt: Date
-    public let updatedAt: Date
+    public var updatedAt: Date
 
     enum CodingKeys: String, CodingKey {
         case id
         case category
+        case folderID = "folder_id"
+        case folderName = "folder_name"
+        case title
         case content
         case importance
         case sourceMessageID = "source_message_id"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
+    }
+
+    public init(
+        id: String,
+        category: MemoryCategory,
+        folderID: String? = nil,
+        folderName: String? = nil,
+        title: String = "",
+        content: String,
+        importance: Int = 3,
+        sourceMessageID: String? = nil,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.category = category
+        self.folderID = folderID
+        self.folderName = folderName
+        self.title = title
+        self.content = content
+        self.importance = importance
+        self.sourceMessageID = sourceMessageID
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        let rawCategory = try container.decodeIfPresent(String.self, forKey: .category) ?? "fact"
+        self.category = MemoryCategory(rawValue: rawCategory) ?? .fact
+        self.folderID = try container.decodeIfPresent(String.self, forKey: .folderID)
+        self.folderName = try container.decodeIfPresent(String.self, forKey: .folderName)
+        self.title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.content = try container.decode(String.self, forKey: .content)
+        self.importance = try container.decodeIfPresent(Int.self, forKey: .importance) ?? 3
+        self.sourceMessageID = try container.decodeIfPresent(String.self, forKey: .sourceMessageID)
+        self.createdAt = try container.decode(Date.self, forKey: .createdAt)
+        self.updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+    }
+
+    public var displayTitle: String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        let firstLine = content
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#>*-\t ")) }
+            .first(where: { !$0.isEmpty }) ?? content
+        if firstLine.count <= 28 {
+            return firstLine.isEmpty ? "未命名记忆" : firstLine
+        }
+        return String(firstLine.prefix(28)) + "…"
+    }
+
+    public var bucketDisplayName: String {
+        if let folderName, !folderName.isEmpty {
+            return folderName
+        }
+        return category.displayName
     }
 }
 
@@ -1375,6 +1497,53 @@ public struct AppleHealthState: Codable, Sendable, Equatable {
         self.dailySummaries = dailySummaries
         self.latestMetrics = latestMetrics
         self.recentWorkouts = recentWorkouts
+    }
+}
+
+public struct AppleHealthWeeklyReport: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { weekKey }
+    public var weekKey: String
+    public var startDate: String
+    public var endDate: String
+    public var title: String
+    public var preview: String
+    public var summaryMarkdown: String
+    public var highlights: [String]
+    public var isAIGenerated: Bool
+    public var generatedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case weekKey = "week_key"
+        case startDate = "start_date"
+        case endDate = "end_date"
+        case title
+        case preview
+        case summaryMarkdown = "summary_markdown"
+        case highlights
+        case isAIGenerated = "is_ai_generated"
+        case generatedAt = "generated_at"
+    }
+
+    public init(
+        weekKey: String,
+        startDate: String,
+        endDate: String,
+        title: String,
+        preview: String,
+        summaryMarkdown: String,
+        highlights: [String] = [],
+        isAIGenerated: Bool = false,
+        generatedAt: Date = Date()
+    ) {
+        self.weekKey = weekKey
+        self.startDate = startDate
+        self.endDate = endDate
+        self.title = title
+        self.preview = preview
+        self.summaryMarkdown = summaryMarkdown
+        self.highlights = highlights
+        self.isAIGenerated = isAIGenerated
+        self.generatedAt = generatedAt
     }
 }
 

@@ -558,4 +558,63 @@ struct NomiCoreTests {
         let mathSample = MarkdownInlineParser.parseInline("2 ** 3 ** 4")
         #expect(String(mathSample.characters) == "2 ** 3 ** 4")
     }
+
+    @Test("NomiJSON decodes MemoryFolder, MemoryItem with title/folder, and AppleHealthWeeklyReport")
+    func testMemoryFoldersAndHealthWeeklyReportCoding() throws {
+        let folderJSON = """
+        {
+          "id": "folder-1",
+          "name": "关于电池",
+          "icon": "folder",
+          "item_count": 2,
+          "created_at": "2026-12-22T08:00:00Z",
+          "updated_at": "2026-12-22T08:00:00Z"
+        }
+        """
+        let folder = try NomiJSON.makeDecoder().decode(MemoryFolder.self, from: #require(folderJSON.data(using: .utf8)))
+        #expect(folder.name == "关于电池")
+        #expect(folder.itemCount == 2)
+
+        let memoryJSON = """
+        {
+          "id": "mem-10",
+          "category": "health",
+          "folder_id": "folder-1",
+          "folder_name": "关于电池",
+          "title": "睡眠基线",
+          "content": "## 睡眠基线\\n\\n每晚 7 小时 30 分钟",
+          "importance": 5,
+          "source_message_id": null,
+          "created_at": "2026-12-22T08:00:00Z",
+          "updated_at": "2026-12-22T09:00:00Z"
+        }
+        """
+        let mem = try NomiJSON.makeDecoder().decode(MemoryItem.self, from: #require(memoryJSON.data(using: .utf8)))
+        #expect(mem.category == .health)
+        #expect(mem.folderID == "folder-1")
+        #expect(mem.folderName == "关于电池")
+        #expect(mem.displayTitle == "睡眠基线")
+        #expect(mem.bucketDisplayName == "关于电池")
+
+        let reportJSON = """
+        {
+          "week_key": "2026-10-12..2026-10-18",
+          "start_date": "2026-10-12",
+          "end_date": "2026-10-18",
+          "title": "健康周报 · 2026-10-12 ~ 10-18",
+          "preview": "上周平均每晚 7 小时 57 分，比前一周多 42 分钟",
+          "summary_markdown": "## 概览\\n睡眠表现优秀",
+          "highlights": ["睡眠增加 42 分钟"],
+          "is_ai_generated": true,
+          "generated_at": "2026-10-19T00:00:00Z"
+        }
+        """
+        let report = try NomiJSON.makeDecoder().decode(
+            AppleHealthWeeklyReport.self,
+            from: #require(reportJSON.data(using: .utf8))
+        )
+        #expect(report.weekKey == "2026-10-12..2026-10-18")
+        #expect(report.isAIGenerated == true)
+        #expect(report.highlights.count == 1)
+    }
 }

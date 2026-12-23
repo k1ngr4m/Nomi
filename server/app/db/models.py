@@ -88,6 +88,22 @@ class StreamMessage(Base):
     )
 
 
+class MemoryFolder(Base):
+    __tablename__ = "memory_folders"
+    __table_args__ = (
+        UniqueConstraint("user_id", "name", name="uq_memory_folders_user_name"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    icon: Mapped[str] = mapped_column(String(40), default="folder")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class MemoryItem(Base):
     __tablename__ = "memory_items"
 
@@ -95,7 +111,9 @@ class MemoryItem(Base):
     user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     category: Mapped[str] = mapped_column(
         String(32), index=True, default="fact"
-    )  # preference, fact, person, project
+    )  # work, life, preference, interest, health, person, project, fact
+    folder_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(160), default="")
     content: Mapped[str] = mapped_column(Text)
     importance: Mapped[int] = mapped_column(Integer, default=3)  # 1..5
     embedding_json: Mapped[str | None] = mapped_column(Text, nullable=True)

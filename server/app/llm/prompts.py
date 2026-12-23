@@ -74,17 +74,90 @@ def build_stream_system_prompt(
 MEMORY_EXTRACTION_PROMPT = """你是一个个人记忆提取器。请分析下面这一轮用户与助理的对话，提取值得长期记住的个人信息。
 
 只提取明确、稳定、有长期价值的信息，忽略一次性寒暄或临时问题。
-每条记忆分类必须是以下四选一：
-- preference: 个人习惯、沟通偏好、作息偏好
-- fact: 长期事实、身份、常驻地、常用工具
+每条记忆分类必须是以下八选一：
+- work: 工作职责、职业、职场事项、团队协作
+- life: 日常生活、居住、消费、出行与生活安排
+- preference: 个人习惯、沟通偏好、作息与审美偏好
+- interest: 兴趣爱好、关注领域、学习方向、娱乐喜好
+- health: 健康状况、睡眠习惯、运动健身、饮食或身体特征
 - person: 提到的人物及其与用户的关系/背景
 - project: 正在推进的项目、目标、计划
+- fact: 其他长期事实、身份、常用设备或工具
 
 请严格返回 JSON 数组（不要包含任何额外说明），如果没有值得记住的新信息则返回 []：
 [
-  {"category": "preference|fact|person|project", "content": "简洁的一句话陈述", "importance": 1到5的整数}
+  {"title": "简短清晰的标题（不超过20字）", "category": "work|life|preference|interest|health|person|project|fact", "folder": null, "content": "清晰完整的陈述（可用简洁 Markdown 补充要点）", "importance": 1到5的整数}
 ]
 """
+
+
+def build_memory_extraction_prompt(custom_folders: list[str] | None = None) -> str:
+    folders = [f.strip() for f in (custom_folders or []) if f and f.strip()]
+    if not folders:
+        return MEMORY_EXTRACTION_PROMPT
+    folder_list = "、".join(f"「{name}」" for name in folders[:30])
+    return (
+        MEMORY_EXTRACTION_PROMPT
+        + f"\n用户还创建了以下自定义文件夹：{folder_list}。\n"
+        + "如果某条记忆明显属于其中一个自定义文件夹，请在 JSON 中将 \"folder\" 字段填为对应的文件夹原名（否则填 null）。\n"
+    )
+
+
+def build_health_weekly_report_prompt(
+    user_name: str,
+    start_date: str,
+    end_date: str,
+    stats_markdown: str,
+    health_context: str,
+    health_memories_text: str = "",
+) -> str:
+    memories_section = (
+        f"\n## 用户过往健康记录与习惯\n{health_memories_text}\n"
+        if health_memories_text
+        else ""
+    )
+    return f"""请为 {user_name} 撰写 {start_date} 至 {end_date} 的「Apple 健康周报」。
+
+要求：
+1. 语气温暖、客观、专业，像一位贴心的私人健康顾问（给出可执行的生活节奏建议，严禁做医疗诊断）。
+2. 必须严格基于以下真实统计与近期健康数据，重点分析：睡眠趋势与节律、静息心率与 HRV 恢复状态、步数与运动消耗，以及对比前一周的变化。
+3. 严格返回 JSON 对象（不要在 JSON 外输出额外解释）：
+{{
+  "title": "健康周报 · {start_date} ~ {end_date[5:] if len(end_date) >= 10 else end_date}",
+  "preview": "一句话核心亮点摘要（30~55字，例如：过去一周平均每晚睡 7 小时 32 分钟，比前一周多 24 分钟，恢复状态平稳。）",
+  "highlights": ["亮点或发现1（简短一句）", "亮点或发现2", "下周可执行小建议"],
+  "summary_markdown": "使用结构化 Markdown 编写的完整健康周报（包含：本周概览、睡眠分析、心率与恢复、活动与运动、下周温和建议）。"
+}}
+
+## 本周自动统计对比
+{stats_markdown}
+
+## 详细健康数据（近期每日与体能训练）
+{health_context}
+{memories_section}"""
+
+
+def build_health_records_synthesis_prompt(
+    user_name: str,
+    drafts_json: str,
+    health_context: str,
+) -> str:
+    return f"""你是 Nomi，{user_name} 的私人 AI 助理。请基于已同步的 Apple Health 历史数据，把下面各个维度的健康基线草稿整理成更清晰、自然、有洞察力的长期健康记忆文档（用于展示在「健康记录」卡片中，并供后续对话参考）。
+
+要求：
+1. 必须保留草稿中每一个 `key`，不要增删 `key`，也不要编造草稿和原始数据里不存在的数字或日期。
+2. 每条记录使用简洁优雅的 Markdown 格式（包含数据窗口、核心基线均值与范围、2~3 条温和客观的规律洞察或生活节奏提醒；严禁做医疗诊断）。
+3. 标题保持简短有力（如「睡眠基线」「恢复与心率基线」「活动与运动习惯」「身体基础体征」）。
+4. 严格返回 JSON 数组（不要输出任何 JSON 外的多余解释）：
+[
+  {{"key": "auto_health:sleep", "title": "睡眠基线", "content": "完整的 Markdown 正文"}}
+]
+
+## 自动统计草稿
+{drafts_json}
+
+## 原始健康数据上下文
+{health_context}"""
 
 
 def build_briefing_prompt(

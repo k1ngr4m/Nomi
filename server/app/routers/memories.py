@@ -4,12 +4,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import get_current_user
 from app.db.database import get_db
 from app.db.models import User
-from app.schemas import MemoryCreateRequest, MemoryItemOut, MemoryUpdateRequest
+from app.schemas import (
+    MemoryCreateRequest,
+    MemoryFolderCreateRequest,
+    MemoryFolderOut,
+    MemoryFolderUpdateRequest,
+    MemoryItemOut,
+    MemoryUpdateRequest,
+)
 from app.services.memory_service import (
     create_memory,
+    create_memory_folder,
     delete_memory,
+    delete_memory_folder,
     list_memories,
+    list_memory_folders,
     update_memory,
+    update_memory_folder,
 )
 from app.services.settings_service import resolve_provider_spec
 
@@ -19,16 +30,85 @@ router = APIRouter(
 )
 
 
+# ============================================================================
+# Custom Folders
+# ============================================================================
+
+
+@router.get("/folders", response_model=list[MemoryFolderOut])
+async def get_memory_folders(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[MemoryFolderOut]:
+    return await list_memory_folders(db, user_id=current_user.id)
+
+
+@router.post("/folders", response_model=MemoryFolderOut, status_code=201)
+async def post_memory_folder(
+    payload: MemoryFolderCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MemoryFolderOut:
+    try:
+        return await create_memory_folder(db, user_id=current_user.id, payload=payload)
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/folders/{folder_id}", response_model=MemoryFolderOut)
+async def patch_memory_folder(
+    folder_id: str,
+    payload: MemoryFolderUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MemoryFolderOut:
+    try:
+        updated = await update_memory_folder(
+            db, user_id=current_user.id, folder_id=folder_id, patch=payload
+        )
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Folder not found")
+    return updated
+
+
+@router.delete("/folders/{folder_id}", status_code=204)
+async def remove_memory_folder(
+    folder_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    deleted = await delete_memory_folder(db, user_id=current_user.id, folder_id=folder_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Folder not found")
+
+
+# ============================================================================
+# Memory Items
+# ============================================================================
+
+
 @router.get("", response_model=list[MemoryItemOut])
 async def get_memories(
     category: str | None = Query(default=None),
+    folder_id: str | None = Query(default=None),
     q: str | None = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: int = Query(default=200, ge=1, le=500),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[MemoryItemOut]:
     return await list_memories(
-        db, user_id=current_user.id, category=category, query=q, limit=limit
+        db,
+        user_id=current_user.id,
+        category=category,
+        folder_id=folder_id,
+        query=q,
+        limit=limit,
     )
 
 
@@ -39,7 +119,10 @@ async def post_memory(
     db: AsyncSession = Depends(get_db),
 ) -> MemoryItemOut:
     provider = await resolve_provider_spec(db, user_id=current_user.id)
-    return await create_memory(db, user_id=current_user.id, payload=payload, provider=provider)
+    try:
+        return await create_memory(db, user_id=current_user.id, payload=payload, provider=provider)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.patch("/{memory_id}", response_model=MemoryItemOut)
@@ -49,9 +132,17 @@ async def patch_memory(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> MemoryItemOut:
-    updated = await update_memory(
-        db, user_id=current_user.id, memory_id=memory_id, patch=payload
-    )
+    provider = await resolve_provider_spec(db, user_id=current_user.id)
+    try:
+        updated = await update_memory(
+            db,
+            user_id=current_user.id,
+            memory_id=memory_id,
+            patch=payload,
+            provider=provider,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if updated is None:
         raise HTTPException(status_code=404, detail="Memory not found")
     return updated

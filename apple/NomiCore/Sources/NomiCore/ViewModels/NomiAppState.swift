@@ -51,6 +51,7 @@ public final class NomiAppState {
 
     // Memories
     public var memories: [MemoryItem] = []
+    public var memoryFolders: [MemoryFolder] = []
     public var memorySearchQuery: String = ""
 
     // Settings
@@ -79,8 +80,12 @@ public final class NomiAppState {
 
     // Apple Health (HealthKit)
     public var appleHealth: AppleHealthState = AppleHealthState()
+    public var appleHealthWeeklyReport: AppleHealthWeeklyReport?
     public var isSyncingHealth: Bool = false
+    public var isGeneratingHealthWeeklyReport: Bool = false
+    public var isSummarizingHealthRecords: Bool = false
     public var isHealthKitSupportedOnDevice: Bool { healthKit.isAvailable }
+    private var hasAutoSummarizedHealthRecords: Bool = false
 
     // Connected Devices & System Authorizations
     public var connectedDevices: [ConnectedDevice] = []
@@ -159,6 +164,7 @@ public final class NomiAppState {
             async let msgsTask = api.fetchMessages(limit: 80)
             async let briefingTask = api.fetchTodayBriefing()
             async let memoriesTask = api.fetchMemories()
+            async let memoryFoldersTask = api.fetchMemoryFolders()
             async let providersTask = api.fetchProviders()
             async let prefsTask = api.fetchPreferences()
             async let emailAccTask = api.fetchEmailAccounts()
@@ -168,10 +174,12 @@ public final class NomiAppState {
             async let tencentDocsTask = api.fetchTencentDocsConfig()
             async let tencentMapTask = api.fetchTencentMapConfig()
             async let appleHealthTask = api.fetchAppleHealthSummary()
+            async let healthWeeklyTask = api.fetchAppleHealthWeeklyReport()
 
             self.messages = try await msgsTask
             self.todayBriefing = try await briefingTask
             self.memories = try await memoriesTask
+            self.memoryFolders = (try? await memoryFoldersTask) ?? []
             self.providers = try await providersTask
             self.preferences = try await prefsTask
             self.emailAccounts = (try? await emailAccTask) ?? []
@@ -181,6 +189,7 @@ public final class NomiAppState {
             self.tencentDocsConfig = (try? await tencentDocsTask) ?? TencentDocsConfig()
             self.tencentMapConfig = (try? await tencentMapTask) ?? TencentMapConfig()
             self.appleHealth = (try? await appleHealthTask) ?? AppleHealthState()
+            self.appleHealthWeeklyReport = (try? await healthWeeklyTask) ?? nil
             self.locationAuthState = locationManager.authorizationState
 
             await sendDeviceHeartbeatNow()
@@ -336,6 +345,10 @@ public final class NomiAppState {
         todayBriefing = nil
         upcomingEvents = []
         memories = []
+        memoryFolders = []
+        memorySearchQuery = ""
+        appleHealthWeeklyReport = nil
+        hasAutoSummarizedHealthRecords = false
         providers = []
         preferences = UserPreferences()
         emailAccounts = []
@@ -644,25 +657,94 @@ public final class NomiAppState {
         }
     }
 
-    // MARK: - Memories
+    // MARK: - Memories & Folders
 
     public func reloadMemories() async {
         do {
-            memories = try await api.fetchMemories(query: memorySearchQuery)
+            async let mems = api.fetchMemories(query: memorySearchQuery)
+            async let folders = api.fetchMemoryFolders()
+            memories = try await mems
+            if let loadedFolders = try? await folders {
+                memoryFolders = loadedFolders
+            }
         } catch {
             errorBanner = error.localizedDescription
         }
     }
 
-    public func addMemory(category: MemoryCategory, content: String, importance: Int = 3) async {
-        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+    public func reloadMemoryFolders() async {
         do {
-            let created = try await api.createMemory(category: category, content: trimmed, importance: importance)
-            memories.insert(created, at: 0)
-            showToast("已保存记忆")
+            memoryFolders = try await api.fetchMemoryFolders()
         } catch {
             errorBanner = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    public func addMemory(
+        title: String = "",
+        category: MemoryCategory,
+        folderID: String? = nil,
+        content: String,
+        importance: Int = 3
+    ) async -> MemoryItem? {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        do {
+            let created = try await api.createMemory(
+                title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                category: category,
+                folderID: folderID,
+                content: trimmed,
+                importance: importance
+            )
+            if let idx = memories.firstIndex(where: { $0.id == created.id }) {
+                memories[idx] = created
+            } else {
+                memories.insert(created, at: 0)
+            }
+            if folderID != nil {
+                await reloadMemoryFolders()
+            }
+            showToast("已保存记忆")
+            return created
+        } catch {
+            errorBanner = error.localizedDescription
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func updateMemory(
+        _ item: MemoryItem,
+        title: String? = nil,
+        category: MemoryCategory? = nil,
+        folderID: String? = nil,
+        clearFolder: Bool = false,
+        content: String? = nil,
+        importance: Int? = nil
+    ) async -> MemoryItem? {
+        do {
+            let updated = try await api.updateMemory(
+                id: item.id,
+                title: title?.trimmingCharacters(in: .whitespacesAndNewlines),
+                category: category,
+                folderID: folderID,
+                clearFolder: clearFolder,
+                content: content?.trimmingCharacters(in: .whitespacesAndNewlines),
+                importance: importance
+            )
+            if let idx = memories.firstIndex(where: { $0.id == updated.id }) {
+                memories[idx] = updated
+            } else {
+                memories.insert(updated, at: 0)
+            }
+            await reloadMemoryFolders()
+            showToast("记忆已更新")
+            return updated
+        } catch {
+            errorBanner = error.localizedDescription
+            return nil
         }
     }
 
@@ -670,8 +752,61 @@ public final class NomiAppState {
         do {
             try await api.deleteMemory(id: item.id)
             memories.removeAll { $0.id == item.id }
+            if item.folderID != nil {
+                await reloadMemoryFolders()
+            }
+            showToast("已删除记忆")
         } catch {
             errorBanner = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    public func createMemoryFolder(name: String, icon: String = "folder") async -> MemoryFolder? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        do {
+            let created = try await api.createMemoryFolder(name: trimmed, icon: icon)
+            memoryFolders.append(created)
+            showToast("已创建文件夹「\(created.name)」")
+            return created
+        } catch {
+            errorBanner = error.localizedDescription
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func renameMemoryFolder(_ folder: MemoryFolder, newName: String) async -> MemoryFolder? {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        do {
+            let updated = try await api.updateMemoryFolder(id: folder.id, name: trimmed)
+            if let idx = memoryFolders.firstIndex(where: { $0.id == updated.id }) {
+                memoryFolders[idx] = updated
+            }
+            for idx in memories.indices where memories[idx].folderID == updated.id {
+                memories[idx].folderName = updated.name
+            }
+            showToast("文件夹已重命名")
+            return updated
+        } catch {
+            errorBanner = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func deleteMemoryFolder(_ folder: MemoryFolder) async -> Bool {
+        do {
+            try await api.deleteMemoryFolder(id: folder.id)
+            memoryFolders.removeAll { $0.id == folder.id }
+            // Reload memories so items previously inside this folder now reflect folderID = nil
+            await reloadMemories()
+            showToast("已删除文件夹，原记忆已保留在默认分类")
+            return true
+        } catch {
+            errorBanner = error.localizedDescription
+            return false
         }
     }
 
@@ -1090,6 +1225,71 @@ public final class NomiAppState {
         if let fetched = try? await api.fetchAppleHealthSummary() {
             appleHealth = fetched
         }
+        await refreshAppleHealthWeeklyReport()
+    }
+
+    public func refreshAppleHealthWeeklyReport() async {
+        guard isConnected else { return }
+        if let report = try? await api.fetchAppleHealthWeeklyReport() {
+            appleHealthWeeklyReport = report
+        } else if !appleHealth.hasData {
+            appleHealthWeeklyReport = nil
+        }
+    }
+
+    public func generateAppleHealthWeeklyReport(force: Bool = true) async {
+        guard isConnected, !isGeneratingHealthWeeklyReport else { return }
+        isGeneratingHealthWeeklyReport = true
+        defer { isGeneratingHealthWeeklyReport = false }
+        do {
+            let report = try await api.generateAppleHealthWeeklyReport(force: force)
+            appleHealthWeeklyReport = report
+            showToast(report.isAIGenerated ? "AI 健康周报已生成" : "已刷新健康统计周报")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func ensureAutoHealthRecordsIfNeeded() async {
+        guard isConnected, appleHealth.hasData, !hasAutoSummarizedHealthRecords, !isSummarizingHealthRecords else {
+            return
+        }
+        let hasExistingHealthNotes = memories.contains { $0.category == .health }
+        guard !hasExistingHealthNotes else {
+            hasAutoSummarizedHealthRecords = true
+            return
+        }
+        hasAutoSummarizedHealthRecords = true
+        await summarizeAppleHealthRecords(useAI: true, force: false, silent: true)
+    }
+
+    public func summarizeAppleHealthRecords(
+        useAI: Bool = true,
+        force: Bool = true,
+        silent: Bool = false
+    ) async {
+        guard isConnected, appleHealth.hasData, !isSummarizingHealthRecords else { return }
+        isSummarizingHealthRecords = true
+        defer { isSummarizingHealthRecords = false }
+        do {
+            let summarized = try await api.summarizeAppleHealthRecords(useAI: useAI, force: force)
+            if !summarized.isEmpty {
+                for item in summarized {
+                    if let idx = memories.firstIndex(where: { $0.id == item.id }) {
+                        memories[idx] = item
+                    } else {
+                        memories.insert(item, at: 0)
+                    }
+                }
+            }
+            if !silent {
+                showToast("已归纳 \(summarized.count) 条历史健康记录")
+            }
+        } catch {
+            if !silent {
+                errorBanner = error.localizedDescription
+            }
+        }
     }
 
     public func connectAndSyncAppleHealth() async {
@@ -1117,16 +1317,26 @@ public final class NomiAppState {
             if requestPermissionIfNeeded {
                 try await healthKit.requestReadAuthorization()
             }
-            let draft = try await healthKit.fetchHealthSnapshot(days: 14, deviceName: currentDeviceName)
+            let draft = try await healthKit.fetchHealthSnapshot(days: 30, deviceName: currentDeviceName)
             guard isConnected else { return nil }
             let synced = try await api.syncAppleHealth(draft)
             appleHealth = synced
             lastAutoHealthSyncAt = Date()
             deviceIdentityStore.recordUpload(for: .appleHealth, at: synced.syncedAt ?? Date())
             await sendDeviceHeartbeatNow()
+            await refreshAppleHealthWeeklyReport()
+            if synced.hasData {
+                await reloadMemories()
+                hasAutoSummarizedHealthRecords = true
+                if !silent {
+                    Task { @MainActor [weak self] in
+                        await self?.summarizeAppleHealthRecords(useAI: true, force: false, silent: true)
+                    }
+                }
+            }
             if !silent {
                 if synced.hasData {
-                    showToast("已同步 \(synced.daysCovered) 天 Apple 健康数据")
+                    showToast("已同步 \(synced.daysCovered) 天 Apple 健康数据并自动归纳历史记录")
                 } else {
                     showToast("已连接 Apple 健康（暂未读取到健康记录，请在系统「健康」中确认授权）")
                 }
@@ -1179,6 +1389,7 @@ public final class NomiAppState {
         do {
             let cleared = try await api.clearAppleHealthData()
             appleHealth = cleared
+            appleHealthWeeklyReport = nil
             showToast("已清空已同步的健康数据")
         } catch {
             errorBanner = error.localizedDescription

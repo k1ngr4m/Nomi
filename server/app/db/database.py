@@ -222,6 +222,21 @@ async def _run_sqlite_migrations(conn: AsyncConnection) -> None:
             text("CREATE INDEX IF NOT EXISTS ix_user_sessions_device_id ON user_sessions (device_id)")
         )
 
+    # Add title and folder_id columns to memory_items if missing
+    mem_cols = await _sqlite_table_columns(conn, "memory_items")
+    if mem_cols:
+        if "title" not in mem_cols:
+            await conn.execute(
+                text("ALTER TABLE memory_items ADD COLUMN title VARCHAR(160) NOT NULL DEFAULT ''")
+            )
+        if "folder_id" not in mem_cols:
+            await conn.execute(
+                text("ALTER TABLE memory_items ADD COLUMN folder_id VARCHAR(36)")
+            )
+            await conn.execute(
+                text("CREATE INDEX IF NOT EXISTS ix_memory_items_folder_id ON memory_items (folder_id)")
+            )
+
 
 async def init_db(database_url: str | None = None) -> None:
     engine = init_engine(database_url)
