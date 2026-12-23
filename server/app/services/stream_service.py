@@ -28,6 +28,7 @@ from app.services.memory_service import (
 from app.services.settings_service import get_preferences, resolve_provider_spec
 from app.services.location_service import format_location_for_prompt, get_latest_location
 from app.services.mcdonalds_service import fetch_mcdonalds_context_for_chat
+from app.services.icost_service import fetch_icost_context_for_chat
 from app.services.tencent_docs_service import fetch_tencent_docs_context_for_chat
 from app.services.tencent_map_service import fetch_tencent_map_context_for_chat
 from app.services.weather_service import fetch_weather_context_for_chat
@@ -263,6 +264,7 @@ async def stream_user_turn(
     last_turn_used_tencent_map = False
     last_turn_used_wecom = False
     last_turn_used_mcdonalds = False
+    last_turn_used_icost = False
     for row in reversed(history_rows):
         if row.role == "assistant":
             try:
@@ -278,6 +280,8 @@ async def stream_user_turn(
                         last_turn_used_wecom = True
                     if prev_meta.get("mcdonalds_used"):
                         last_turn_used_mcdonalds = True
+                    if prev_meta.get("icost_used"):
+                        last_turn_used_icost = True
             except Exception:
                 pass
             break
@@ -341,6 +345,16 @@ async def stream_user_turn(
         router=router,
     )
 
+    icost_text, icost_used = await fetch_icost_context_for_chat(
+        db=db,
+        user_id=user_id,
+        user_text=trimmed_content,
+        now_local=now_local,
+        tz_name=tz_name,
+        recent_messages=recent_pairs,
+        last_turn_used_icost=last_turn_used_icost,
+    )
+
     health_detailed = is_health_detailed_query(trimmed_content) or any(
         is_health_detailed_query(content) for _, content in recent_pairs[-2:]
     )
@@ -362,6 +376,7 @@ async def stream_user_turn(
         tencent_map_text=tencent_map_text,
         wecom_text=wecom_text,
         mcdonalds_text=mcdonalds_text,
+        icost_text=icost_text,
     )
 
     llm_messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
@@ -401,6 +416,8 @@ async def stream_user_turn(
         metadata["wecom_used"] = wecom_used
     if mcdonalds_used:
         metadata["mcdonalds_used"] = mcdonalds_used
+    if icost_used:
+        metadata["icost_used"] = icost_used
 
     assistant_msg = StreamMessage(
         user_id=user_id,

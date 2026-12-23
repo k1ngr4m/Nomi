@@ -780,3 +780,143 @@ class DeviceOut(BaseModel):
     permissions: list[DevicePermissionOut] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
+
+
+class ICostBookItem(BaseModel):
+    p_key: str = ""
+    title: str = "默认账本"
+    currency: str = "CNY"
+    is_archived: bool = False
+    record_count: int = 0
+
+
+class ICostAccountItem(BaseModel):
+    p_key: str = ""
+    account_name: str = ""
+    classify_name: str = ""
+    price: str = "0"
+    currency: str = "CNY"
+    is_hidden: bool = False
+    is_archived: bool = False
+    is_no_count: bool = False
+    record_count: int = 0
+
+
+class ICostCategoryItem(BaseModel):
+    p_key: str = ""
+    title: str = ""
+    record_type: str = "expense"
+    parent_title: str = ""
+    book_id: str = ""
+
+
+class ICostBudgetItem(BaseModel):
+    p_key: str = ""
+    title: str = ""
+    amount: str = "0"
+    period: str = "month"
+    book_pkey: str = ""
+    category_pkey: str = ""
+
+
+class ICostRecordIn(BaseModel):
+    p_key: str = Field(..., min_length=1, max_length=128)
+    record_type: str = Field(default="expense", max_length=24)
+    price: str = Field(default="0", max_length=40)
+    currency: str = Field(default="CNY", max_length=16)
+    category_pkey: str = Field(default="", max_length=128)
+    category_title: str = Field(default="", max_length=120)
+    parent_category_title: str = Field(default="", max_length=120)
+    remark: str = ""
+    account_id: str = Field(default="", max_length=128)
+    account_name: str = Field(default="", max_length=120)
+    from_account_name: str = Field(default="", max_length=120)
+    to_account_name: str = Field(default="", max_length=120)
+    book_pkey: str = Field(default="", max_length=128)
+    book_title: str = Field(default="默认账本", max_length=120)
+    tags: list[str] = Field(default_factory=list)
+    timestamp_ms: int = 0
+    claim_status: int = 0
+    no_count: bool = False
+    no_budget: bool = False
+    discount_price: str = Field(default="0", max_length=40)
+    refund_price: str = Field(default="0", max_length=40)
+    fee_price: str = Field(default="0", max_length=40)
+
+
+class ICostRecordOut(BaseModel):
+    p_key: str
+    record_type: str
+    price: str
+    currency: str = "CNY"
+    category_title: str = ""
+    remark: str = ""
+    account_name: str = ""
+    book_title: str = "默认账本"
+    tags: list[str] = Field(default_factory=list)
+    occurred_at: datetime
+
+
+class ICostCategorySummary(BaseModel):
+    category_title: str
+    total_amount: str
+    record_count: int = 0
+    share_pct: float = 0.0
+
+
+class ICostConfigIn(BaseModel):
+    is_enabled: bool
+
+
+class ICostSyncRequest(BaseModel):
+    device_name: str = Field(default="", max_length=120)
+    icost_version: str = Field(default="", max_length=64)
+    db_mtime_ms: int = 0
+    db_size_bytes: int = 0
+    timezone: str = Field(default="Asia/Shanghai", max_length=64)
+    synced_at: datetime | None = None
+    books: list[ICostBookItem] = Field(default_factory=list)
+    accounts: list[ICostAccountItem] = Field(default_factory=list)
+    categories: list[ICostCategoryItem] = Field(default_factory=list)
+    budgets: list[ICostBudgetItem] = Field(default_factory=list)
+    records: list[ICostRecordIn] = Field(default_factory=list)
+
+
+class ICostSyncNoopRequest(BaseModel):
+    device_name: str = Field(default="", max_length=120)
+    icost_version: str = Field(default="", max_length=64)
+    db_mtime_ms: int = 0
+    db_size_bytes: int = 0
+
+
+class ICostSyncSignalOut(BaseModel):
+    sync_requested: bool = False
+    reason: str = ""
+    requested_at: datetime | None = None
+    server_time: datetime
+
+
+class ICostStateOut(BaseModel):
+    is_enabled: bool = False
+    has_data: bool = False
+    agent_online: bool = False
+    synced_at: datetime | None = None
+    last_checked_at: datetime | None = None
+    device_name: str = ""
+    icost_version: str = ""
+    record_count: int = 0
+    book_count: int = 0
+    account_count: int = 0
+    category_count: int = 0
+    date_range_start: str = ""
+    date_range_end: str = ""
+    current_month_label: str = ""
+    current_month_expense: str = "0.00"
+    current_month_income: str = "0.00"
+    last_month_expense: str = "0.00"
+    last_month_income: str = "0.00"
+    net_assets: str = "0.00"
+    books: list[ICostBookItem] = Field(default_factory=list)
+    top_categories_current_month: list[ICostCategorySummary] = Field(default_factory=list)
+    recent_records: list[ICostRecordOut] = Field(default_factory=list)
+    sync_token: str = ""

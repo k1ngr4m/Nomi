@@ -94,6 +94,13 @@ public final class NomiAppState {
     // Apple Health (HealthKit)
     public var appleHealth: AppleHealthState = AppleHealthState()
     public var appleHealthWeeklyReport: AppleHealthWeeklyReport?
+
+    // iCost Bookkeeping (Read-Only Sync)
+    public var icostState: ICostState = ICostState()
+    public var isSyncingICost: Bool = false
+    public var isConnectingICost: Bool = false
+    public var icostConnectProgress: String = ""
+    public var isICostLocalSyncSupported: Bool { ICostLocalSyncManager.shared.isSupportedOnDevice }
     public var isSyncingHealth: Bool = false
     public var isGeneratingHealthWeeklyReport: Bool = false
     public var isSummarizingHealthRecords: Bool = false
@@ -192,6 +199,7 @@ public final class NomiAppState {
             async let wecomTask = api.fetchWeComConfig()
             async let appleHealthTask = api.fetchAppleHealthSummary()
             async let healthWeeklyTask = api.fetchAppleHealthWeeklyReport()
+            async let icostTask = api.fetchICostSummary()
 
             self.messages = try await msgsTask
             let dayBundle = (try? await dayBriefingsTask) ?? DayBriefings()
@@ -214,6 +222,7 @@ public final class NomiAppState {
             self.wecomConfig = (try? await wecomTask) ?? WeComConfig()
             self.appleHealth = (try? await appleHealthTask) ?? AppleHealthState()
             self.appleHealthWeeklyReport = (try? await healthWeeklyTask) ?? nil
+            self.icostState = (try? await icostTask) ?? ICostState()
             self.locationAuthState = locationManager.authorizationState
 
             await sendDeviceHeartbeatNow()
@@ -393,6 +402,7 @@ public final class NomiAppState {
         mcdonaldsConfig = McDonaldsConfig()
         wecomConfig = WeComConfig()
         appleHealth = AppleHealthState()
+        icostState = ICostState()
         connectedDevices = []
         updatingDevicePermissionKeys = []
         lastAutoHealthSyncAt = nil
@@ -2002,6 +2012,110 @@ public final class NomiAppState {
             if toastMessage == text {
                 toastMessage = nil
             }
+        }
+    }
+
+    // MARK: - iCost Bookkeeping
+
+    public func refreshICostSummary() async {
+        do {
+            icostState = try await api.fetchICostSummary()
+        } catch {
+            // keep last known state
+        }
+    }
+
+    public func setICostEnabled(_ isEnabled: Bool) async {
+        do {
+            icostState = try await api.updateICostEnabled(isEnabled)
+            showToast(isEnabled ? "已开启 iCost 对话读取" : "已暂停 iCost 对话读取")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func connectICostAutomatically() async -> String? {
+        #if os(macOS)
+        guard !isConnectingICost else { return nil }
+        isConnectingICost = true
+        icostConnectProgress = "正在获取同步凭证..."
+        defer {
+            isConnectingICost = false
+            icostConnectProgress = ""
+        }
+
+        do {
+            let latest = try await api.fetchICostSummary()
+            icostState = latest
+            let token = latest.syncToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !token.isEmpty else {
+                return "未能获取账号同步凭证，请重新登录后再试。"
+            }
+
+            try await ICostLocalSyncManager.shared.connectAndSync(
+                serverURL: NomiServerDefaults.serverURL,
+                syncToken: token
+            ) { [weak self] stepText in
+                await MainActor.run {
+                    self?.icostConnectProgress = stepText
+                }
+            }
+
+            let updated = try await api.fetchICostSummary()
+            icostState = updated
+            if !updated.isEnabled {
+                icostState = try await api.updateICostEnabled(true)
+            }
+            showToast("已连接 iCost 并同步 \(icostState.recordCount) 笔账单")
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+        #else
+        return ICostLocalSyncError.unsupportedPlatform.localizedDescription
+        #endif
+    }
+
+    public func requestICostSync() async {
+        guard !isSyncingICost else { return }
+        isSyncingICost = true
+        defer { isSyncingICost = false }
+        do {
+            #if os(macOS)
+            if !icostState.agentOnline {
+                let latest = try await api.fetchICostSummary()
+                let token = latest.syncToken.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !token.isEmpty {
+                    try await ICostLocalSyncManager.shared.syncOnceLocally(
+                        serverURL: NomiServerDefaults.serverURL,
+                        syncToken: token
+                    )
+                    icostState = try await api.fetchICostSummary()
+                    showToast("已从本机同步 \(icostState.recordCount) 笔 iCost 账单")
+                    return
+                }
+            }
+            #endif
+            icostState = try await api.requestICostSync()
+            if icostState.agentOnline {
+                showToast("已刷新 iCost 账单数据")
+            } else {
+                showToast("Mac 同步器当前离线，已刷新云端缓存")
+            }
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func clearICostData() async {
+        do {
+            #if os(macOS)
+            await ICostLocalSyncManager.shared.uninstallBackgroundAgent()
+            #endif
+            icostState = try await api.clearICostData()
+            showToast("已清空云端 iCost 账单数据")
+        } catch {
+            errorBanner = error.localizedDescription
         }
     }
 }

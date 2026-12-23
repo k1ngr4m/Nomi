@@ -103,3 +103,7 @@
 - `apple/NomiApp/Nomi.xcodeproj/project.pbxproj` 中的 macOS 沙盒 entitlements 必须限定为 `[sdk=macosx*]`，`CODE_SIGN_IDENTITY` 保持 `"Apple Development"`，避免破坏 iOS 真机签名。
 - `apple/NomiApp/Info.plist` 中保持仅使用 `NSAllowsArbitraryLoads = true`（不要同时添加 `NSAllowsLocalNetworking = true`，否则 iOS 会忽略 `NSAllowsArbitraryLoads` 并拦截公网自部署 HTTP 请求）。
 - 后端 `server/Dockerfile` 保持直接基于 `python:3.12-slim` + 清华源 `pip` 安装，不依赖 `ghcr.io` 镜像源以确保国内服务器稳定快速构建。
+- 集成中心（`apple/NomiApp/Sources/Views/IntegrationsHubView.swift`）连接器规范：
+  - 连接器在列表中的**副标题必须使用固定简洁的能力描述文案，连接前后不得变化**（已连接状态仅通过右侧对勾/加号按钮及详情页状态区体现）。
+  - 连接器详情页统一采用 `.integrationDetailHeader(title:)` 自定义返回栏、居中 Hero 卡片与「为你推荐」卡片结构；底部操作按钮放在 `.safeAreaInset(edge: .bottom)`，避免在半屏弹窗中被底部安全区裁切。
+  - 凡具备官方 App 图标的连接器，统一使用官方高清 Logo（通过 `Assets.xcassets` + `officialLogoBadge` 渲染），避免使用通用 SF Symbol 或手绘近似图形替代。

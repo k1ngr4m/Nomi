@@ -2273,3 +2273,192 @@ public struct DeviceHeartbeatPayload: Encodable, Sendable {
         self.permissions = permissions
     }
 }
+
+// MARK: - iCost Bookkeeping (Read-Only Sync)
+
+public struct ICostBookItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { pKey.isEmpty ? title : pKey }
+    public var pKey: String
+    public var title: String
+    public var currency: String
+    public var isArchived: Bool
+    public var recordCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case pKey = "p_key"
+        case title
+        case currency
+        case isArchived = "is_archived"
+        case recordCount = "record_count"
+    }
+
+    public init(
+        pKey: String = "",
+        title: String = "默认账本",
+        currency: String = "CNY",
+        isArchived: Bool = false,
+        recordCount: Int = 0
+    ) {
+        self.pKey = pKey
+        self.title = title
+        self.currency = currency
+        self.isArchived = isArchived
+        self.recordCount = recordCount
+    }
+}
+
+public struct ICostCategorySummary: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { categoryTitle }
+    public var categoryTitle: String
+    public var totalAmount: String
+    public var recordCount: Int
+    public var sharePct: Double
+
+    enum CodingKeys: String, CodingKey {
+        case categoryTitle = "category_title"
+        case totalAmount = "total_amount"
+        case recordCount = "record_count"
+        case sharePct = "share_pct"
+    }
+
+    public init(
+        categoryTitle: String,
+        totalAmount: String,
+        recordCount: Int = 0,
+        sharePct: Double = 0
+    ) {
+        self.categoryTitle = categoryTitle
+        self.totalAmount = totalAmount
+        self.recordCount = recordCount
+        self.sharePct = sharePct
+    }
+}
+
+public struct ICostRecordItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { pKey }
+    public var pKey: String
+    public var recordType: String
+    public var price: String
+    public var currency: String
+    public var categoryTitle: String
+    public var remark: String
+    public var accountName: String
+    public var bookTitle: String
+    public var tags: [String]
+    public var occurredAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case pKey = "p_key"
+        case recordType = "record_type"
+        case price
+        case currency
+        case categoryTitle = "category_title"
+        case remark
+        case accountName = "account_name"
+        case bookTitle = "book_title"
+        case tags
+        case occurredAt = "occurred_at"
+    }
+}
+
+public struct ICostState: Codable, Sendable, Equatable {
+    public var isEnabled: Bool
+    public var hasData: Bool
+    public var agentOnline: Bool
+    public var syncedAt: Date?
+    public var lastCheckedAt: Date?
+    public var deviceName: String
+    public var icostVersion: String
+    public var recordCount: Int
+    public var bookCount: Int
+    public var accountCount: Int
+    public var categoryCount: Int
+    public var dateRangeStart: String
+    public var dateRangeEnd: String
+    public var currentMonthLabel: String
+    public var currentMonthExpense: String
+    public var currentMonthIncome: String
+    public var lastMonthExpense: String
+    public var lastMonthIncome: String
+    public var netAssets: String
+    public var books: [ICostBookItem]
+    public var topCategoriesCurrentMonth: [ICostCategorySummary]
+    public var recentRecords: [ICostRecordItem]
+    public var syncToken: String
+
+    enum CodingKeys: String, CodingKey {
+        case isEnabled = "is_enabled"
+        case hasData = "has_data"
+        case agentOnline = "agent_online"
+        case syncedAt = "synced_at"
+        case lastCheckedAt = "last_checked_at"
+        case deviceName = "device_name"
+        case icostVersion = "icost_version"
+        case recordCount = "record_count"
+        case bookCount = "book_count"
+        case accountCount = "account_count"
+        case categoryCount = "category_count"
+        case dateRangeStart = "date_range_start"
+        case dateRangeEnd = "date_range_end"
+        case currentMonthLabel = "current_month_label"
+        case currentMonthExpense = "current_month_expense"
+        case currentMonthIncome = "current_month_income"
+        case lastMonthExpense = "last_month_expense"
+        case lastMonthIncome = "last_month_income"
+        case netAssets = "net_assets"
+        case books
+        case topCategoriesCurrentMonth = "top_categories_current_month"
+        case recentRecords = "recent_records"
+        case syncToken = "sync_token"
+    }
+
+    public init(
+        isEnabled: Bool = false,
+        hasData: Bool = false,
+        agentOnline: Bool = false,
+        syncedAt: Date? = nil,
+        lastCheckedAt: Date? = nil,
+        deviceName: String = "",
+        icostVersion: String = "",
+        recordCount: Int = 0,
+        bookCount: Int = 0,
+        accountCount: Int = 0,
+        categoryCount: Int = 0,
+        dateRangeStart: String = "",
+        dateRangeEnd: String = "",
+        currentMonthLabel: String = "",
+        currentMonthExpense: String = "0.00",
+        currentMonthIncome: String = "0.00",
+        lastMonthExpense: String = "0.00",
+        lastMonthIncome: String = "0.00",
+        netAssets: String = "0.00",
+        books: [ICostBookItem] = [],
+        topCategoriesCurrentMonth: [ICostCategorySummary] = [],
+        recentRecords: [ICostRecordItem] = [],
+        syncToken: String = ""
+    ) {
+        self.isEnabled = isEnabled
+        self.hasData = hasData
+        self.agentOnline = agentOnline
+        self.syncedAt = syncedAt
+        self.lastCheckedAt = lastCheckedAt
+        self.deviceName = deviceName
+        self.icostVersion = icostVersion
+        self.recordCount = recordCount
+        self.bookCount = bookCount
+        self.accountCount = accountCount
+        self.categoryCount = categoryCount
+        self.dateRangeStart = dateRangeStart
+        self.dateRangeEnd = dateRangeEnd
+        self.currentMonthLabel = currentMonthLabel
+        self.currentMonthExpense = currentMonthExpense
+        self.currentMonthIncome = currentMonthIncome
+        self.lastMonthExpense = lastMonthExpense
+        self.lastMonthIncome = lastMonthIncome
+        self.netAssets = netAssets
+        self.books = books
+        self.topCategoriesCurrentMonth = topCategoriesCurrentMonth
+        self.recentRecords = recentRecords
+        self.syncToken = syncToken
+    }
+}
