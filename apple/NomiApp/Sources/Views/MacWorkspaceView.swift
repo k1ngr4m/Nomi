@@ -2,6 +2,7 @@
 import SwiftUI
 import AppKit
 import PhotosUI
+import QuickLook
 import UniformTypeIdentifiers
 import ImageIO
 import NomiCore
@@ -195,6 +196,13 @@ private struct MacChatPaneView: View {
     @State private var showFileImporter = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var isProcessingAttachment = false
+    @State private var selectedSkillSlugs: [String] = []
+    @State private var slashHighlightIndex: Int = 0
+    @State private var forceShowSkillPopup: Bool = false
+    @State private var dismissedSlashText: String? = nil
+    @State private var inspectedSkill: UsedSkillSummary?
+    @State private var downloadingArtifactID: String?
+    @State private var previewArtifactURL: URL?
 
     @State private var isSearchVisible = false
     @State private var searchQuery = ""
@@ -382,6 +390,16 @@ private struct MacChatPaneView: View {
             allowsMultipleSelection: true
         ) { result in
             handleFileImport(result)
+        }
+        .quickLookPreview($previewArtifactURL)
+        .onChange(of: state.composerText) { _, newValue in
+            slashHighlightIndex = 0
+            if dismissedSlashText != newValue {
+                dismissedSlashText = nil
+            }
+            if forceShowSkillPopup && SlashSkillMatcher.activeQuery(in: newValue) == nil {
+                forceShowSkillPopup = false
+            }
         }
     }
 
@@ -712,17 +730,80 @@ private struct MacChatPaneView: View {
         } else {
             HStack {
                 VStack(alignment: .leading, spacing: 10) {
+                    if let usedSkills = message.metadata.usedSkills, !usedSkills.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(usedSkills) { sk in
+                                Button {
+                                    inspectedSkill = sk
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "wand.and.stars")
+                                            .font(.system(size: 10, weight: .semibold))
+                                        Text(sk.displayName)
+                                            .font(.caption2.weight(.medium))
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundStyle(skyBlueAccent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(skyBlueAccent.opacity(0.12), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .popover(item: $inspectedSkill) { sk in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "wand.and.stars")
+                                        .foregroundStyle(skyBlueAccent)
+                                    Text(sk.displayName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(primaryInk)
+                                    Text("/\(sk.slug)")
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(secondaryInk)
+                                }
+                                Text(sk.triggerMode == "explicit" ? "触发方式：手动指定" : "触发方式：自动按需匹配")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(skyBlueAccent)
+                                if !sk.description.isEmpty {
+                                    Text(sk.description)
+                                        .font(.caption)
+                                        .foregroundStyle(secondaryInk)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .padding(14)
+                            .frame(maxWidth: 280, alignment: .leading)
+                        }
+                    }
+
                     if message.content.isEmpty {
                         HStack(spacing: 8) {
                             ProgressView()
                                 .controlSize(.small)
-                            Text("Nomi 正在思考...")
-                                .font(.footnote)
-                                .foregroundStyle(secondaryInk)
+                            if let usedSkills = message.metadata.usedSkills, !usedSkills.isEmpty {
+                                Text("正在使用技能：\(usedSkills.map(\.displayName).joined(separator: "、"))...")
+                                    .font(.footnote)
+                                    .foregroundStyle(secondaryInk)
+                            } else {
+                                Text("Nomi 正在思考...")
+                                    .font(.footnote)
+                                    .foregroundStyle(secondaryInk)
+                            }
                         }
                         .padding(.vertical, 2)
                     } else {
                         NomiMarkdownView(markdown: message.content)
+                    }
+
+                    if let artifacts = message.metadata.artifacts, !artifacts.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(artifacts) { artifact in
+                                macArtifactCard(artifact)
+                            }
+                        }
+                        .padding(.top, 2)
                     }
 
                     if let actions = message.metadata.clientActions, !actions.isEmpty {
@@ -796,6 +877,70 @@ private struct MacChatPaneView: View {
             }
             .buttonStyle(.plain)
             .disabled(isDone)
+        }
+        .padding(11)
+        .background(
+            colorScheme == .dark ? Color.white.opacity(0.05) : Color(red: 0.955, green: 0.968, blue: 0.980),
+            in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+        )
+    }
+
+    private func macArtifactCard(_ artifact: GeneratedArtifact) -> some View {
+        let isDownloading = downloadingArtifactID == artifact.id
+        let lower = artifact.filename.lowercased()
+        let iconName = lower.hasSuffix(".pdf")
+            ? "doc.richtext"
+            : ((lower.hasSuffix(".xlsx") || lower.hasSuffix(".csv")) ? "tablecells" : "doc.text")
+
+        return HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(skyBlueAccent.opacity(0.14))
+                    .frame(width: 34, height: 34)
+                Image(systemName: iconName)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(skyBlueAccent)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(artifact.filename)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(primaryInk)
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    if artifact.sizeBytes > 0 {
+                        Text(ByteCountFormatter.string(fromByteCount: Int64(artifact.sizeBytes), countStyle: .file))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(secondaryInk)
+                    }
+                    if !artifact.skillSlug.isEmpty {
+                        Text("由 /\(artifact.skillSlug) 生成")
+                            .font(.caption2)
+                            .foregroundStyle(secondaryInk)
+                    }
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                openArtifact(artifact)
+            } label: {
+                if isDownloading {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(width: 44, height: 22)
+                } else {
+                    Text("预览")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(skyBlueAccent, in: Capsule())
+                        .foregroundStyle(Color.white)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(isDownloading)
         }
         .padding(11)
         .background(
@@ -987,6 +1132,47 @@ private struct MacChatPaneView: View {
             .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: 8) {
+                if isSlashPopupVisible {
+                    SlashSkillSuggestionPopup(
+                        skills: slashSkillSuggestions,
+                        query: activeSlashQuery ?? "",
+                        highlightedIndex: $slashHighlightIndex
+                    ) { skill in
+                        applySlashSuggestion(skill)
+                    }
+                    .padding(.leading, 50)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+
+                if !selectedSkillSlugs.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(selectedSkillSlugs, id: \.self) { slug in
+                                let displayName = state.skills.first(where: { $0.slug == slug })?.displayName ?? slug
+                                HStack(spacing: 5) {
+                                    Image(systemName: "wand.and.stars")
+                                        .font(.caption2.weight(.semibold))
+                                    Text(displayName)
+                                        .font(.caption.weight(.medium))
+                                    Button {
+                                        selectedSkillSlugs.removeAll { $0 == slug }
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9, weight: .bold))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .foregroundStyle(skyBlueAccent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(skyBlueAccent.opacity(0.14), in: Capsule())
+                            }
+                        }
+                        .padding(.horizontal, 50)
+                        .padding(.top, 2)
+                    }
+                }
+
                 if !pendingAttachments.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -1055,6 +1241,14 @@ private struct MacChatPaneView: View {
                     // Floating Capsule Input Pill
                     HStack(alignment: .bottom, spacing: 8) {
                         Menu {
+                            if !state.enabledSkills.isEmpty {
+                                Button {
+                                    openSkillPopupFromMenu()
+                                } label: {
+                                    Label("添加技能", systemImage: "wand.and.stars")
+                                }
+                                Divider()
+                            }
                             Button {
                                 showPhotoPicker = true
                             } label: {
@@ -1083,11 +1277,11 @@ private struct MacChatPaneView: View {
                         .buttonStyle(.plain)
                         .menuIndicator(.hidden)
                         .frame(width: 30, height: 30)
-                        .disabled(isProcessingAttachment || pendingAttachments.count >= maxAttachmentCount)
-                        .help("添加图片或文件")
+                        .disabled(isProcessingAttachment)
+                        .help("添加技能、图片或文件")
 
                         TextField(
-                            sendWithCommandEnter ? "和 Nomi 聊天（⌘↩ 发送）" : "和 Nomi 聊天",
+                            sendWithCommandEnter ? "和 Nomi 聊天，输入 / 调用技能（⌘↩ 发送）" : "和 Nomi 聊天，输入 / 调用技能",
                             text: composerBinding(for: composerResetID),
                             axis: .vertical
                         )
@@ -1098,7 +1292,34 @@ private struct MacChatPaneView: View {
                         .foregroundStyle(primaryInk)
                         .focused($isComposerFocused)
                         .padding(.vertical, 6)
+                        .onKeyPress(.upArrow) {
+                            guard isSlashPopupVisible, !slashSkillSuggestions.isEmpty else { return .ignored }
+                            slashHighlightIndex = (slashHighlightIndex - 1 + slashSkillSuggestions.count) % slashSkillSuggestions.count
+                            return .handled
+                        }
+                        .onKeyPress(.downArrow) {
+                            guard isSlashPopupVisible, !slashSkillSuggestions.isEmpty else { return .ignored }
+                            slashHighlightIndex = (slashHighlightIndex + 1) % slashSkillSuggestions.count
+                            return .handled
+                        }
+                        .onKeyPress(.escape) {
+                            guard isSlashPopupVisible else { return .ignored }
+                            forceShowSkillPopup = false
+                            dismissedSlashText = state.composerText
+                            return .handled
+                        }
+                        .onKeyPress(.tab) {
+                            guard isSlashPopupVisible, !slashSkillSuggestions.isEmpty else { return .ignored }
+                            let idx = min(max(slashHighlightIndex, 0), slashSkillSuggestions.count - 1)
+                            applySlashSuggestion(slashSkillSuggestions[idx])
+                            return .handled
+                        }
                         .onKeyPress(keys: [.return]) { press in
+                            if isSlashPopupVisible && press.modifiers.isEmpty && !slashSkillSuggestions.isEmpty {
+                                let idx = min(max(slashHighlightIndex, 0), slashSkillSuggestions.count - 1)
+                                applySlashSuggestion(slashSkillSuggestions[idx])
+                                return .handled
+                            }
                             if press.modifiers.contains(.command) {
                                 submitComposer()
                                 return .handled
@@ -1110,6 +1331,11 @@ private struct MacChatPaneView: View {
                             return .ignored
                         }
                         .onSubmit {
+                            if isSlashPopupVisible && !slashSkillSuggestions.isEmpty {
+                                let idx = min(max(slashHighlightIndex, 0), slashSkillSuggestions.count - 1)
+                                applySlashSuggestion(slashSkillSuggestions[idx])
+                                return
+                            }
                             if !sendWithCommandEnter {
                                 submitComposer()
                             }
@@ -1227,12 +1453,16 @@ private struct MacChatPaneView: View {
         let rawText = overrideText ?? state.composerText
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachmentsToSend = overrideText == nil ? pendingAttachments : []
+        let skillsToSend = overrideText == nil ? selectedSkillSlugs : []
         guard (!trimmed.isEmpty || !attachmentsToSend.isEmpty), !state.isStreaming else { return }
 
         composerResetID = UUID()
         state.composerText = ""
+        forceShowSkillPopup = false
+        dismissedSlashText = nil
         if overrideText == nil {
             pendingAttachments = []
+            selectedSkillSlugs = []
         }
 
         Task { @MainActor in
@@ -1240,7 +1470,81 @@ private struct MacChatPaneView: View {
         }
 
         Task {
-            await state.sendMessage(trimmed, attachments: attachmentsToSend)
+            await state.sendMessage(
+                trimmed,
+                attachments: attachmentsToSend,
+                explicitSkillSlugs: skillsToSend
+            )
+        }
+    }
+
+    private var activeSlashQuery: String? {
+        guard dismissedSlashText != state.composerText else { return nil }
+        return SlashSkillMatcher.activeQuery(in: state.composerText)
+    }
+
+    private var slashSkillSuggestions: [NomiSkill] {
+        guard activeSlashQuery != nil || forceShowSkillPopup else { return [] }
+        return SlashSkillMatcher.matchingSkills(
+            in: state.enabledSkills,
+            query: activeSlashQuery ?? "",
+            excluding: selectedSkillSlugs,
+            limit: 12
+        )
+    }
+
+    private var isSlashPopupVisible: Bool {
+        (activeSlashQuery != nil || forceShowSkillPopup) && !slashSkillSuggestions.isEmpty
+    }
+
+    private func openSkillPopupFromMenu() {
+        dismissedSlashText = nil
+        slashHighlightIndex = 0
+        withAnimation(.easeOut(duration: 0.15)) {
+            forceShowSkillPopup = true
+        }
+        Task { @MainActor in
+            isComposerFocused = true
+        }
+    }
+
+    private func applySlashSuggestion(_ skill: NomiSkill) {
+        if SlashSkillMatcher.activeQuery(in: state.composerText) != nil {
+            state.composerText = SlashSkillMatcher.strippingActiveSlashToken(from: state.composerText)
+        }
+        forceShowSkillPopup = false
+        dismissedSlashText = nil
+        slashHighlightIndex = 0
+        toggleExplicitSkill(skill.slug, forceSelect: true)
+        Task { @MainActor in
+            isComposerFocused = true
+        }
+    }
+
+    private func toggleExplicitSkill(_ slug: String, forceSelect: Bool = false) {
+        if let idx = selectedSkillSlugs.firstIndex(of: slug) {
+            if !forceSelect {
+                selectedSkillSlugs.remove(at: idx)
+            }
+        } else {
+            if selectedSkillSlugs.count >= 2 {
+                selectedSkillSlugs.removeFirst()
+            }
+            selectedSkillSlugs.append(slug)
+        }
+    }
+
+    private func openArtifact(_ artifact: GeneratedArtifact) {
+        guard downloadingArtifactID == nil else { return }
+        Task {
+            downloadingArtifactID = artifact.id
+            defer { downloadingArtifactID = nil }
+            do {
+                let localURL = try await state.downloadArtifactToTempFile(artifact)
+                previewArtifactURL = localURL
+            } catch {
+                state.errorBanner = "下载文件失败：\(error.localizedDescription)"
+            }
         }
     }
 

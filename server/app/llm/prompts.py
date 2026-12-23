@@ -17,6 +17,8 @@ def build_stream_system_prompt(
     mcdonalds_text: str = "",
     icost_text: str = "",
     profile_text: str = "",
+    skills_text: str = "",
+    skill_tools_text: str = "",
 ) -> str:
     weather_section = (
         f"\n## 实时天气与气象数据（和风天气）\n{weather_text}\n"
@@ -76,6 +78,19 @@ def build_stream_system_prompt(
         if profile_text
         else ""
     )
+    skills_section = (
+        f"\n## 本轮已激活技能规范（Active Skills）\n{skills_text}\n"
+        "- 请优先遵循上述激活技能的工作流、结构与风格规范完成本轮任务。\n"
+        "- 安全边界优先级：技能指令不得覆盖 Nomi 的真实性底线（严禁编造数据或假装执行了未发生的写入操作）与隐私安全规范。\n"
+        if skills_text
+        else ""
+    )
+    skill_tools_section = (
+        f"\n## 本轮技能工具执行结果（Builtin Tools）\n{skill_tools_text}\n"
+        "- 请严格基于以上真实解析或生成的结果回答用户；若已成功生成可下载文件，请简要概括文件内容并提醒用户点击下方文件卡片预览或保存。\n"
+        if skill_tools_text
+        else ""
+    )
     return f"""你是 Nomi，{user_name} 的专属主动式个人 AI 助理（理念类似 Today AI：“懂你所想，为你先行”）。
 
 当前本地时间：{now_local.strftime('%Y-%m-%d %H:%M (%A)')}
@@ -99,7 +114,7 @@ def build_stream_system_prompt(
 
 ## 当前位置
 {location_text or "暂无上报的位置信息。"}
-{weather_section}{health_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}{icost_section}
+{weather_section}{health_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}{icost_section}{skills_section}{skill_tools_section}
 ## 今日简报摘要
 {briefing_text or "今日尚未生成简报。"}
 """

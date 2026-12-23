@@ -33,6 +33,7 @@ class StreamSendRequest(BaseModel):
     attachments: list[StreamAttachmentIn] = Field(default_factory=list, max_length=5)
     provider_id: str | None = None
     client_timezone: str | None = None
+    explicit_skill_slugs: list[str] = Field(default_factory=list, max_length=2)
 
     @model_validator(mode="after")
     def _validate_content_or_attachments(self) -> "StreamSendRequest":
@@ -987,3 +988,151 @@ class ICostStateOut(BaseModel):
     top_categories_current_month: list[ICostCategorySummary] = Field(default_factory=list)
     recent_records: list[ICostRecordOut] = Field(default_factory=list)
     sync_token: str = ""
+
+
+# ---------------------------------------------------------------------------
+# Skills & Generated Artifacts
+# ---------------------------------------------------------------------------
+
+SkillSourceLiteral = Literal["official", "community", "custom"]
+SkillCategoryLiteral = Literal["document", "writing", "productivity", "research", "custom"]
+SkillTriggerModeLiteral = Literal["auto", "explicit"]
+
+
+class SkillReferenceFile(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    content: str = Field(default="", max_length=32000)
+
+
+class UsedSkillSummary(BaseModel):
+    slug: str
+    display_name: str
+    description: str = ""
+    trigger_mode: SkillTriggerModeLiteral = "auto"
+
+
+class GeneratedArtifactOut(BaseModel):
+    id: str
+    skill_slug: str = ""
+    filename: str
+    mime_type: str
+    size_bytes: int = 0
+    created_at: datetime
+
+
+class UserSkillOut(BaseModel):
+    id: str
+    slug: str
+    display_name: str
+    description: str = ""
+    icon: str = "wand.and.stars"
+    category: SkillCategoryLiteral = "custom"
+    source_type: SkillSourceLiteral = "custom"
+    source_url: str = ""
+    author: str = ""
+    version: str = "1.0.0"
+    instructions_md: str = ""
+    references: list[SkillReferenceFile] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+    tool_labels: list[str] = Field(default_factory=list)
+    has_unsupported_scripts: bool = False
+    unsupported_scripts: list[str] = Field(default_factory=list)
+    is_enabled: bool = True
+    usage_count: int = 0
+    last_used_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SkillCreateRequest(BaseModel):
+    slug: str = Field(..., min_length=1, max_length=64)
+    display_name: str = Field(..., min_length=1, max_length=100)
+    description: str = Field(..., min_length=1, max_length=2000)
+    icon: str = Field(default="wand.and.stars", max_length=48)
+    category: SkillCategoryLiteral = "custom"
+    instructions_md: str = Field(..., min_length=1, max_length=32000)
+    references: list[SkillReferenceFile] = Field(default_factory=list, max_length=10)
+    tools: list[str] = Field(default_factory=list, max_length=8)
+    is_enabled: bool = True
+
+
+class SkillUpdateRequest(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, min_length=1, max_length=2000)
+    icon: str | None = Field(default=None, max_length=48)
+    category: SkillCategoryLiteral | None = None
+    instructions_md: str | None = Field(default=None, min_length=1, max_length=32000)
+    references: list[SkillReferenceFile] | None = Field(default=None, max_length=10)
+    tools: list[str] | None = Field(default=None, max_length=8)
+    is_enabled: bool | None = None
+
+
+class SkillGenerateMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=8000)
+
+
+class SkillDraft(BaseModel):
+    slug: str
+    display_name: str
+    description: str
+    icon: str = "wand.and.stars"
+    category: SkillCategoryLiteral = "custom"
+    instructions_md: str
+    tools: list[str] = Field(default_factory=list)
+
+
+class SkillGenerateRequest(BaseModel):
+    messages: list[SkillGenerateMessage] = Field(..., min_length=1, max_length=20)
+    existing_skill_id: str | None = None
+    provider_id: str | None = None
+
+
+class SkillGenerateResponse(BaseModel):
+    reply: str
+    draft: SkillDraft
+
+
+class SkillImportPreview(BaseModel):
+    slug: str
+    display_name: str
+    description: str
+    icon: str = "wand.and.stars"
+    category: SkillCategoryLiteral = "custom"
+    instructions_md: str
+    references: list[SkillReferenceFile] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+    source_type: SkillSourceLiteral = "custom"
+    source_url: str = ""
+    author: str = ""
+    version: str = "1.0.0"
+    has_unsupported_scripts: bool = False
+    unsupported_scripts: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    already_exists: bool = False
+
+
+class SkillImportUrlRequest(BaseModel):
+    url: str = Field(..., min_length=3, max_length=1000)
+
+
+class SkillImportConfirmRequest(BaseModel):
+    preview: SkillImportPreview
+    overwrite: bool = False
+
+
+class MarketplaceSkillOut(BaseModel):
+    slug: str
+    display_name: str
+    description: str
+    icon: str = "wand.and.stars"
+    category: SkillCategoryLiteral = "custom"
+    author: str = "Nomi Community"
+    version: str = "1.0.0"
+    tags: list[str] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+    tool_labels: list[str] = Field(default_factory=list)
+    source_url: str = ""
+    instructions_preview: str = ""
+    installed: bool = False
+    installed_skill_id: str | None = None

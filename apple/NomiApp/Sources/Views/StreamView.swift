@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import QuickLook
 import UniformTypeIdentifiers
 import ImageIO
 #if canImport(UIKit)
@@ -19,6 +20,11 @@ struct StreamView: View {
     @State private var showFileImporter = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var isProcessingAttachment = false
+    @State private var selectedSkillSlugs: [String] = []
+    @State private var slashHighlightIndex: Int = 0
+    @State private var forceShowSkillPopup: Bool = false
+    @State private var downloadingArtifactID: String?
+    @State private var previewArtifactURL: URL?
 
     private let maxAttachmentCount = 5
     private let maxFileBytes = 10 * 1024 * 1024
@@ -74,10 +80,15 @@ struct StreamView: View {
                                 ForEach(group.messages) { msg in
                                     MessageRowView(
                                         message: msg,
-                                        executedActionIDs: state.executedActionIDs
-                                    ) { action in
-                                        Task { await state.executeClientAction(action) }
-                                    }
+                                        executedActionIDs: state.executedActionIDs,
+                                        downloadingArtifactID: downloadingArtifactID,
+                                        onExecuteAction: { action in
+                                            Task { await state.executeClientAction(action) }
+                                        },
+                                        onOpenArtifact: { artifact in
+                                            openArtifact(artifact)
+                                        }
+                                    )
                                     .id(msg.id)
                                 }
                             }
@@ -146,6 +157,13 @@ struct StreamView: View {
         ) { result in
             handleFileImport(result)
         }
+        .quickLookPreview($previewArtifactURL)
+        .onChange(of: state.composerText) { _, newValue in
+            slashHighlightIndex = 0
+            if forceShowSkillPopup && SlashSkillMatcher.activeQuery(in: newValue) == nil {
+                forceShowSkillPopup = false
+            }
+        }
     }
 
     private func dismissKeyboard() {
@@ -210,7 +228,49 @@ struct StreamView: View {
         VStack(spacing: 0) {
             Divider().overlay(NomiTheme.hairline)
 
+            if !slashSkillSuggestions.isEmpty {
+                SlashSkillSuggestionPopup(
+                    skills: slashSkillSuggestions,
+                    query: activeSlashQuery ?? "",
+                    highlightedIndex: $slashHighlightIndex
+                ) { skill in
+                    applySlashSuggestion(skill)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .frame(maxWidth: 792)
+                .frame(maxWidth: .infinity)
+            }
+
             VStack(alignment: .leading, spacing: 8) {
+                if !selectedSkillSlugs.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(selectedSkillSlugs, id: \.self) { slug in
+                                let displayName = state.skills.first(where: { $0.slug == slug })?.displayName ?? slug
+                                HStack(spacing: 5) {
+                                    Image(systemName: "wand.and.stars")
+                                        .font(.caption2.weight(.semibold))
+                                    Text(displayName)
+                                        .font(.caption.weight(.medium))
+                                    Button {
+                                        selectedSkillSlugs.removeAll { $0 == slug }
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9, weight: .bold))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .foregroundStyle(NomiTheme.accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(NomiTheme.accentSoft, in: Capsule())
+                            }
+                        }
+                        .padding(.top, 4)
+                    }
+                }
+
                 if !pendingAttachments.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -224,6 +284,19 @@ struct StreamView: View {
 
                 HStack(alignment: .bottom, spacing: 10) {
                     Menu {
+                        if !state.enabledSkills.isEmpty {
+                            Button {
+                                slashHighlightIndex = 0
+                                withAnimation(.easeOut(duration: 0.15)) {
+                                    forceShowSkillPopup = true
+                                }
+                                isComposerFocused = true
+                            } label: {
+                                Label("添加技能", systemImage: "wand.and.stars")
+                            }
+                            Divider()
+                        }
+
                         Button {
                             showPhotoPicker = true
                         } label: {
@@ -255,11 +328,11 @@ struct StreamView: View {
                     #endif
                     .menuIndicator(.hidden)
                     .frame(width: 34, height: 34)
-                    .disabled(isProcessingAttachment || pendingAttachments.count >= maxAttachmentCount)
-                    .help("添加图片或文件")
+                    .disabled(isProcessingAttachment)
+                    .help("添加技能、图片或文件")
 
                     TextField(
-                        "交代一件事、记录一个想法，或直接问我...",
+                        "交代一件事、输入 / 调用技能，或直接问我...",
                         text: composerBinding(for: composerResetID),
                         axis: .vertical
                     )
@@ -524,12 +597,15 @@ struct StreamView: View {
         let rawText = overrideText ?? state.composerText
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachmentsToSend = overrideText == nil ? pendingAttachments : []
+        let skillsToSend = overrideText == nil ? selectedSkillSlugs : []
         guard (!trimmed.isEmpty || !attachmentsToSend.isEmpty), !state.isStreaming else { return }
 
         composerResetID = UUID()
         state.composerText = ""
+        forceShowSkillPopup = false
         if overrideText == nil {
             pendingAttachments = []
+            selectedSkillSlugs = []
         }
         #if os(iOS)
         isComposerFocused = false
@@ -542,7 +618,61 @@ struct StreamView: View {
         #endif
 
         Task {
-            await state.sendMessage(trimmed, attachments: attachmentsToSend)
+            await state.sendMessage(
+                trimmed,
+                attachments: attachmentsToSend,
+                explicitSkillSlugs: skillsToSend
+            )
+        }
+    }
+
+    private var activeSlashQuery: String? {
+        SlashSkillMatcher.activeQuery(in: state.composerText)
+    }
+
+    private var slashSkillSuggestions: [NomiSkill] {
+        guard activeSlashQuery != nil || forceShowSkillPopup else { return [] }
+        return SlashSkillMatcher.matchingSkills(
+            in: state.enabledSkills,
+            query: activeSlashQuery ?? "",
+            excluding: selectedSkillSlugs,
+            limit: 12
+        )
+    }
+
+    private func applySlashSuggestion(_ skill: NomiSkill) {
+        if SlashSkillMatcher.activeQuery(in: state.composerText) != nil {
+            state.composerText = SlashSkillMatcher.strippingActiveSlashToken(from: state.composerText)
+        }
+        forceShowSkillPopup = false
+        slashHighlightIndex = 0
+        toggleExplicitSkill(skill.slug, forceSelect: true)
+    }
+
+    private func toggleExplicitSkill(_ slug: String, forceSelect: Bool = false) {
+        if let idx = selectedSkillSlugs.firstIndex(of: slug) {
+            if !forceSelect {
+                selectedSkillSlugs.remove(at: idx)
+            }
+        } else {
+            if selectedSkillSlugs.count >= 2 {
+                selectedSkillSlugs.removeFirst()
+            }
+            selectedSkillSlugs.append(slug)
+        }
+    }
+
+    private func openArtifact(_ artifact: GeneratedArtifact) {
+        guard downloadingArtifactID == nil else { return }
+        Task {
+            downloadingArtifactID = artifact.id
+            defer { downloadingArtifactID = nil }
+            do {
+                let localURL = try await state.downloadArtifactToTempFile(artifact)
+                previewArtifactURL = localURL
+            } catch {
+                state.errorBanner = "下载文件失败：\(error.localizedDescription)"
+            }
         }
     }
 

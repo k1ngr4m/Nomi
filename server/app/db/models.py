@@ -314,3 +314,59 @@ class ICostRecord(Base):
     refund_price: Mapped[str] = mapped_column(String(40), default="0")
     fee_price: Mapped[str] = mapped_column(String(40), default="0")
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class UserSkill(Base):
+    """Per-user skill record (official synced, community installed, or custom created)."""
+
+    __tablename__ = "user_skills"
+    __table_args__ = (
+        UniqueConstraint("user_id", "slug", name="uq_user_skills_user_slug"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    slug: Mapped[str] = mapped_column(String(64), index=True)
+    display_name: Mapped[str] = mapped_column(String(100), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    icon: Mapped[str] = mapped_column(String(48), default="wand.and.stars")
+    category: Mapped[str] = mapped_column(
+        String(32), default="custom", index=True
+    )  # document, writing, productivity, research, custom
+    source_type: Mapped[str] = mapped_column(
+        String(24), default="custom", index=True
+    )  # official, community, custom
+    source_url: Mapped[str] = mapped_column(Text, default="")
+    source_meta_json: Mapped[str] = mapped_column(Text, default="{}")
+    instructions_md: Mapped[str] = mapped_column(Text, default="")
+    references_json: Mapped[str] = mapped_column(Text, default="[]")
+    tools_json: Mapped[str] = mapped_column(Text, default="[]")
+    has_unsupported_scripts: Mapped[bool] = mapped_column(Boolean, default=False)
+    unsupported_scripts_json: Mapped[str] = mapped_column(Text, default="[]")
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    usage_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class GeneratedArtifact(Base):
+    """Downloadable file artifact produced by a Nomi builtin skill tool."""
+
+    __tablename__ = "generated_artifacts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    message_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    skill_slug: Mapped[str] = mapped_column(String(64), default="")
+    filename: Mapped[str] = mapped_column(String(200))
+    mime_type: Mapped[str] = mapped_column(String(120), default="application/octet-stream")
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    storage_path: Mapped[str] = mapped_column(String(320))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )

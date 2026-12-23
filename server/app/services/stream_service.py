@@ -34,6 +34,12 @@ from app.services.tencent_docs_service import fetch_tencent_docs_context_for_cha
 from app.services.tencent_map_service import fetch_tencent_map_context_for_chat
 from app.services.weather_service import fetch_weather_context_for_chat
 from app.services.wecom_service import fetch_wecom_context_for_chat
+from app.services.skill_router_service import (
+    format_skills_for_prompt,
+    resolve_skills_for_turn,
+    run_skill_tools_if_needed,
+)
+from app.tools.artifact_service import attach_artifacts_to_message
 from app.services.apple_health_service import (
     format_apple_health_for_prompt,
     get_apple_health_state,
@@ -194,6 +200,7 @@ async def stream_user_turn(
     attachments: list[StreamAttachmentIn] | None = None,
     provider_id: str | None = None,
     client_timezone: str | None = None,
+    explicit_skill_slugs: list[str] | None = None,
     router: LLMRouter = llm_router,
 ) -> AsyncGenerator[str, None]:
     attachment_list = list(attachments or [])
@@ -273,6 +280,7 @@ async def stream_user_turn(
     last_turn_used_wecom = False
     last_turn_used_mcdonalds = False
     last_turn_used_icost = False
+    last_turn_used_skills: list[str] = []
     for row in reversed(history_rows):
         if row.role == "assistant":
             try:
@@ -290,6 +298,11 @@ async def stream_user_turn(
                         last_turn_used_mcdonalds = True
                     if prev_meta.get("icost_used"):
                         last_turn_used_icost = True
+                    raw_used_skills = prev_meta.get("used_skills")
+                    if isinstance(raw_used_skills, list):
+                        for item in raw_used_skills:
+                            if isinstance(item, dict) and item.get("slug"):
+                                last_turn_used_skills.append(str(item["slug"]))
             except Exception:
                 pass
             break
@@ -363,6 +376,40 @@ async def stream_user_turn(
         last_turn_used_icost=last_turn_used_icost,
     )
 
+    # Skills Layer 1-3: Route skills (explicit /slug or auto), notify client, run whitelisted builtin tools
+    activated_skills = await resolve_skills_for_turn(
+        db=db,
+        user_id=user_id,
+        user_text=trimmed_content,
+        attachments=attachment_list,
+        explicit_skill_slugs=explicit_skill_slugs,
+        recent_messages=recent_pairs,
+        last_turn_used_skills=last_turn_used_skills,
+        provider=provider,
+        router=router,
+    )
+    used_skill_summaries = [a.to_summary().model_dump(mode="json") for a in activated_skills]
+    if used_skill_summaries:
+        yield _sse_event("skill_activated", {"skills": used_skill_summaries})
+
+    skill_tool_outcome = await run_skill_tools_if_needed(
+        db=db,
+        user_id=user_id,
+        activated=activated_skills,
+        user_text=trimmed_content,
+        attachments=attachment_list,
+        recent_messages=recent_pairs,
+        provider=provider,
+        router=router,
+    )
+    created_artifact_dicts = [
+        art.model_dump(mode="json") for art in skill_tool_outcome.artifacts
+    ]
+    for art_dict in created_artifact_dicts:
+        yield _sse_event("artifact_created", art_dict)
+
+    skills_prompt_text = format_skills_for_prompt(activated_skills)
+
     health_detailed = is_health_detailed_query(trimmed_content) or any(
         is_health_detailed_query(content) for _, content in recent_pairs[-2:]
     )
@@ -386,6 +433,8 @@ async def stream_user_turn(
         mcdonalds_text=mcdonalds_text,
         icost_text=icost_text,
         profile_text=profile_text,
+        skills_text=skills_prompt_text,
+        skill_tools_text=skill_tool_outcome.context_text,
     )
 
     llm_messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
@@ -427,6 +476,10 @@ async def stream_user_turn(
         metadata["mcdonalds_used"] = mcdonalds_used
     if icost_used:
         metadata["icost_used"] = icost_used
+    if used_skill_summaries:
+        metadata["used_skills"] = used_skill_summaries
+    if created_artifact_dicts:
+        metadata["artifacts"] = created_artifact_dicts
 
     assistant_msg = StreamMessage(
         user_id=user_id,
@@ -437,6 +490,14 @@ async def stream_user_turn(
     db.add(assistant_msg)
     await db.commit()
     await db.refresh(assistant_msg)
+
+    if skill_tool_outcome.artifacts:
+        await attach_artifacts_to_message(
+            db,
+            user_id=user_id,
+            artifact_ids=[a.id for a in skill_tool_outcome.artifacts],
+            message_id=assistant_msg.id,
+        )
 
     # 4. Extract new long-term memories from this turn
     extracted = await extract_memories_from_turn(

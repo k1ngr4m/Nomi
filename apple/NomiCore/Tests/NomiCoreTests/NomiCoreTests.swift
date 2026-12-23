@@ -188,6 +188,8 @@ struct NomiCoreTests {
         #expect(NomiAppState.messageNeedsLocation("附近有什么好吃的咖啡馆？") == true)
         #expect(NomiAppState.messageNeedsLocation("今天天气怎么样，需要带伞吗") == true)
         #expect(NomiAppState.messageNeedsLocation("我现在去机场怎么走") == true)
+        #expect(NomiAppState.messageNeedsLocation("结合我现在的位置和今天的安排，帮我规划接下来两小时。") == true)
+        #expect(NomiAppState.messageNeedsLocation("晚上准备出门遛狗，帮我安排一下") == true)
         #expect(NomiAppState.messageNeedsLocation("帮我润色一下这段周报") == false)
     }
 
@@ -752,5 +754,68 @@ struct NomiCoreTests {
         )
         #expect(testRes.ok == true)
         #expect(testRes.toolCount == 3)
+    }
+
+    @Test("NomiJSON decodes NomiSkill, MarketplaceSkill, and StreamMessage with used_skills and artifacts")
+    func decodeSkillsAndArtifacts() throws {
+        let skillJSON = """
+        {
+          "id": "sk-1",
+          "slug": "pdf",
+          "display_name": "PDF 助手",
+          "description": "读取和生成 PDF 文件",
+          "icon": "doc.richtext",
+          "category": "document",
+          "source_type": "official",
+          "source_url": "",
+          "author": "Nomi Official",
+          "version": "1.0.0",
+          "instructions_md": "# PDF",
+          "references": [{"name": "guide.md", "content": "hello"}],
+          "tools": ["pdf_read", "pdf_create"],
+          "tool_labels": ["PDF 读取", "PDF 生成"],
+          "has_unsupported_scripts": false,
+          "unsupported_scripts": [],
+          "is_enabled": true,
+          "usage_count": 3,
+          "last_used_at": "2026-12-23T10:00:00Z",
+          "created_at": "2026-12-23T09:00:00Z",
+          "updated_at": "2026-12-23T10:00:00Z"
+        }
+        """
+        let skill = try NomiJSON.makeDecoder().decode(
+            NomiSkill.self,
+            from: #require(skillJSON.data(using: .utf8))
+        )
+        #expect(skill.slug == "pdf")
+        #expect(skill.sourceType == .official)
+        #expect(skill.sourceType.displayLabel == "官方")
+        #expect(skill.tools == ["pdf_read", "pdf_create"])
+        #expect(skill.references.count == 1)
+
+        let msgJSON = """
+        {
+          "id": "msg-skill-1",
+          "role": "assistant",
+          "content": "已为你生成报告 PDF。",
+          "metadata": {
+            "used_skills": [
+              {"slug": "pdf", "display_name": "PDF 助手", "description": "处理 PDF", "trigger_mode": "explicit"}
+            ],
+            "artifacts": [
+              {"id": "art-1", "skill_slug": "pdf", "filename": "report.pdf", "mime_type": "application/pdf", "size_bytes": 12048, "created_at": "2026-12-23T10:05:00Z"}
+            ]
+          },
+          "created_at": "2026-12-23T10:05:00.123Z"
+        }
+        """
+        let message = try NomiJSON.makeDecoder().decode(
+            StreamMessage.self,
+            from: #require(msgJSON.data(using: .utf8))
+        )
+        #expect(message.metadata.usedSkills?.first?.slug == "pdf")
+        #expect(message.metadata.usedSkills?.first?.triggerMode == "explicit")
+        #expect(message.metadata.artifacts?.first?.filename == "report.pdf")
+        #expect(message.metadata.artifacts?.first?.sizeBytes == 12048)
     }
 }
