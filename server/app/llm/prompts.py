@@ -15,6 +15,7 @@ def build_stream_system_prompt(
     tencent_map_text: str = "",
     wecom_text: str = "",
     mcdonalds_text: str = "",
+    icost_text: str = "",
 ) -> str:
     weather_section = (
         f"\n## 实时天气与气象数据（和风天气）\n{weather_text}\n"
@@ -61,6 +62,13 @@ def build_stream_system_prompt(
         if mcdonalds_text
         else ""
     )
+    icost_section = (
+        f"\n## iCost 记账与收支数据（只读同步）\n{icost_text}\n"
+        "- 请严格基于以上 iCost 真实同步的账单与聚合统计回答用户的查账、花费统计、分类对比、资产或预算问题，切勿编造未提供的金额、日期或消费记录。\n"
+        "- 回答金额时保持清晰精确（保留两位小数），如涉及同步时间限制可温和提示数据截至上次同步时间。\n"
+        if icost_text
+        else ""
+    )
     return f"""你是 Nomi，{user_name} 的专属主动式个人 AI 助理（理念类似 Today AI：“懂你所想，为你先行”）。
 
 当前本地时间：{now_local.strftime('%Y-%m-%d %H:%M (%A)')}
@@ -84,7 +92,7 @@ def build_stream_system_prompt(
 
 ## 当前位置
 {location_text or "暂无上报的位置信息。"}
-{weather_section}{health_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}
+{weather_section}{health_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}{icost_section}
 ## 今日简报摘要
 {briefing_text or "今日尚未生成简报。"}
 """

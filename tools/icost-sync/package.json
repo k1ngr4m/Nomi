@@ -1,0 +1,21 @@
+{
+  "name": "nomi-icost-sync",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Read-only macOS iCost Realm syncer for Nomi with on-demand chat sync wake-up",
+  "main": "src/syncer.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin"
+  ],
+  "scripts": {
+    "check": "node src/syncer.js --check-local",
+    "sync": "node src/syncer.js --once",
+    "watch": "node src/syncer.js --daemon"
+  },
+  "dependencies": {
+    "realm": "^20.2.0"
+  }
+}

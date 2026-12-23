@@ -263,3 +263,45 @@ class LocationSnapshot(Base):
         DateTime(timezone=True), default=utcnow, index=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ICostRecord(Base):
+    """Read-only bookkeeping record synced from the user's macOS iCost Realm DB."""
+
+    __tablename__ = "icost_records"
+    __table_args__ = (
+        UniqueConstraint("user_id", "p_key", name="uq_icost_records_user_pkey"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    p_key: Mapped[str] = mapped_column(String(128), index=True)
+    record_type: Mapped[str] = mapped_column(
+        String(24), index=True, default="expense"
+    )  # expense, income, transfer, expense_claim
+    price_str: Mapped[str] = mapped_column(String(40), default="0")
+    amount: Mapped[float] = mapped_column(Float, default=0.0)
+    currency: Mapped[str] = mapped_column(String(16), default="CNY")
+    category_pkey: Mapped[str] = mapped_column(String(128), default="")
+    category_title: Mapped[str] = mapped_column(String(120), default="", index=True)
+    parent_category_title: Mapped[str] = mapped_column(String(120), default="")
+    remark: Mapped[str] = mapped_column(Text, default="")
+    account_id: Mapped[str] = mapped_column(String(128), default="")
+    account_name: Mapped[str] = mapped_column(String(120), default="", index=True)
+    from_account_name: Mapped[str] = mapped_column(String(120), default="")
+    to_account_name: Mapped[str] = mapped_column(String(120), default="")
+    book_pkey: Mapped[str] = mapped_column(String(128), default="")
+    book_title: Mapped[str] = mapped_column(String(120), default="默认账本", index=True)
+    tags_json: Mapped[str] = mapped_column(Text, default="[]")
+    timestamp_ms: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    year_month: Mapped[str] = mapped_column(String(7), default="", index=True)  # YYYY-MM
+    claim_status: Mapped[int] = mapped_column(Integer, default=0)
+    no_count: Mapped[bool] = mapped_column(Boolean, default=False)
+    no_budget: Mapped[bool] = mapped_column(Boolean, default=False)
+    discount_price: Mapped[str] = mapped_column(String(40), default="0")
+    refund_price: Mapped[str] = mapped_column(String(40), default="0")
+    fee_price: Mapped[str] = mapped_column(String(40), default="0")
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

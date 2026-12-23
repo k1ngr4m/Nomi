@@ -1038,6 +1038,32 @@ public actor NomiAPIClient {
         return try await send(req)
     }
 
+    // MARK: - iCost Bookkeeping
+
+    public func fetchICostSummary() async throws -> ICostState {
+        let req = try makeRequest(path: "/api/icost/summary")
+        return try await send(req)
+    }
+
+    public func updateICostEnabled(_ isEnabled: Bool) async throws -> ICostState {
+        struct Body: Encodable {
+            let is_enabled: Bool
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(is_enabled: isEnabled))
+        let req = try makeRequest(path: "/api/icost/config", method: "PUT", body: data)
+        return try await send(req)
+    }
+
+    public func requestICostSync() async throws -> ICostState {
+        let req = try makeRequest(path: "/api/icost/request-sync", method: "POST")
+        return try await send(req)
+    }
+
+    public func clearICostData() async throws -> ICostState {
+        let req = try makeRequest(path: "/api/icost/data", method: "DELETE")
+        return try await send(req)
+    }
+
     // MARK: - Connected Devices
 
     public func fetchConnectedDevices() async throws -> [ConnectedDevice] {
