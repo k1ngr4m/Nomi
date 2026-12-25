@@ -1893,6 +1893,51 @@ _MUSIC_STRONG_KEYWORDS: tuple[str, ...] = (
     "lyrics",
 )
 
+_MUSIC_PLAY_TRIGGERS: tuple[str, ...] = (
+    "播放",
+    "放一下",
+    "播一下",
+    "听一下",
+    "放出来",
+    "放给我听",
+    "播给我听",
+)
+
+_NON_MUSIC_PLAY_NOUNS: tuple[str, ...] = (
+    "视频",
+    "电影",
+    "短片",
+    "录像",
+    "录音",
+    "播客",
+    "ppt",
+    "幻灯片",
+    "动画",
+)
+
+_MUSIC_CONTEXT_CUES: tuple[str, ...] = (
+    "音乐",
+    "找歌",
+    "搜歌",
+    "听歌",
+    "点歌",
+    "歌词",
+    "歌单",
+    "专辑",
+    "歌手",
+    "单曲",
+    "原唱",
+    "翻唱",
+    "试听",
+    "曲库",
+    "网易云",
+    "qq音乐",
+    "qq 音乐",
+    "酷狗",
+    "酷我",
+    "哪首歌",
+)
+
 _MUSIC_SOFT_VERBS: tuple[str, ...] = (
     "听",
     "放",
@@ -1958,6 +2003,12 @@ def should_attempt_music_for_chat(
     if any(v in low for v in _MUSIC_SOFT_VERBS) and any(n in low for n in _MUSIC_SOFT_NOUNS):
         return True
 
+    # Direct play/preview request (e.g. "你能播放一下吗", "放一下听听") unless about video/etc.
+    if any(trigger in low for trigger in _MUSIC_PLAY_TRIGGERS) and not any(
+        non_music in low for non_music in _NON_MUSIC_PLAY_NOUNS
+    ):
+        return True
+
     # e.g. 《晴天》 / 《我怀念的》 with play/lyric/singer cues
     if "《" in low and "》" in low and any(
         cue in low for cue in ("听", "唱", "词", "曲", "歌", "专", "放", "播")
@@ -1969,11 +2020,20 @@ def should_attempt_music_for_chat(
             return True
 
     if recent_messages:
-        tail = " ".join(text.lower() for _, text in recent_messages[-2:])
-        if any(kw in tail for kw in _MUSIC_STRONG_KEYWORDS) and any(
-            cue in low for cue in ("第一首", "第二首", "第三首", "这首", "那首", "换", "试听", "播放", "词")
-        ):
-            return True
+        tail = " ".join(text.lower() for _, text in recent_messages[-4:])
+        in_music_context = any(cue in tail for cue in _MUSIC_CONTEXT_CUES)
+        if in_music_context and not any(kw in low for kw in _NON_MUSIC_OVERRIDE_KEYWORDS):
+            # Follow-up selection or playback cue
+            if any(
+                cue in low
+                for cue in ("第一首", "第二首", "第三首", "这首", "那首", "换", "试听", "播放", "放", "听", "词")
+            ):
+                return True
+            # Short song/artist reply right after assistant asked which song to search (e.g. "我不配")
+            if len(low) <= 28 and not any(
+                q in low for q in ("为什么", "怎么设置", "如何配置", "断开", "删除")
+            ):
+                return True
 
     return False
 
@@ -2020,7 +2080,8 @@ def _build_music_planner_prompt(
    - `lyric`: `{{"platform": "...", "id": "lyric_id"}}`（仅在用户明确询问歌词或按词确认歌曲时调用）
    - `url`: `{{"platform": "...", "id": "url_id", "br": 320}}`（客户端试听卡片会自动按需实时换链，一般无需调用，除非用户要求检查哪个平台可播放）
 3. `select_tracks`：当你准备结束查询（`"done": true`）时，可在 `"select_tracks"` 数组中列出最多 {MAX_TRACK_CARDS} 首最贴合用户意图的曲目 `{{"platform": "...", "id": "歌曲id"}}`，客户端将在消息下方渲染带同步歌词的内嵌试听卡片！
-4. 如果本轮对话实际上不需要查询音乐接口，直接返回 `{{"done": true, "calls": [], "select_tracks": []}}`。
+4. 当用户要求播放/试听某首歌（如「你能播放一下吗」）或直接说出歌名（如「我不配」）时，务必结合近期对话上下文补全歌名与歌手，先调用 `search` 找到该曲目，并在 `select_tracks` 中返回最匹配的曲目 ID，这样客户端就会直接呈现可点击播放的内嵌音频卡片。
+5. 如果本轮对话只是泛问功能介绍（如「你能搜索音乐吗」）且未指明具体歌曲/歌手/歌单，直接返回 `{{"done": true, "calls": [], "select_tracks": []}}`。
 
 请严格输出 JSON 对象（不要输出额外文字）：
 {{
@@ -2100,12 +2161,21 @@ async def fetch_music_context_for_chat(
     if not enabled_platforms:
         return "", False, []
 
+    connected_summary = "、".join(
+        f"{name}({'已配置Cookie' if has_ck else '公开曲库'})"
+        for _, name, has_ck in enabled_platforms
+    )
+    capability_banner = (
+        f"当前已连接并启用的音乐平台：{connected_summary}。"
+        "你支持通过上述已连接平台搜索歌曲、查询专辑/歌手/歌单与歌词，并在对话下方挂载内嵌音频试听与同步歌词卡片。"
+    )
+
     if not should_attempt_music_for_chat(
         user_text,
         recent_messages=recent_messages,
         last_turn_used_music=last_turn_used_music,
     ):
-        return "", False, []
+        return capability_banner, False, []
 
     enabled_codes = {code for code, _, _ in enabled_platforms}
     planner_system = _build_music_planner_prompt(enabled_platforms, now_local)
@@ -2262,7 +2332,7 @@ async def fetch_music_context_for_chat(
             )
 
         if not tool_logs:
-            return "", False, []
+            return capability_banner, False, []
 
         # Ensure any explicitly selected track not yet in track_catalog is fetched
         for sel_key in planner_selected_keys[:MAX_TRACK_CARDS]:

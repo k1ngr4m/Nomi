@@ -334,3 +334,38 @@ async def test_chat_only_invokes_connected_platforms(
     assert cards[0].artist == "周杰伦"
     assert cards[0].cover_url == "https://p3.music.126.net/mock/186016.jpg"
     assert "晴天" in ctx_text
+
+
+def test_should_attempt_music_for_chat_conversational_followups() -> None:
+    fn = music_service.should_attempt_music_for_chat
+
+    # Short song title reply right after asking about music capability
+    assert (
+        fn(
+            "我不配",
+            recent_messages=[
+                ("user", "你能搜索音乐吗"),
+                ("assistant", "可以帮你找歌，你想找哪首歌？"),
+            ],
+            last_turn_used_music=False,
+        )
+        is True
+    )
+
+    # Direct play request without the word "歌"
+    assert (
+        fn(
+            "你能播放一下吗",
+            recent_messages=[
+                ("user", "我不配"),
+                ("assistant", "你是想找周杰伦的《我不配》吗？收录在专辑《我很忙》。"),
+            ],
+            last_turn_used_music=False,
+        )
+        is True
+    )
+
+    # Non-music playback requests should not falsely trigger
+    assert fn("帮我播放一下这个视频", recent_messages=[], last_turn_used_music=False) is False
+    assert fn("明天天气怎么样", recent_messages=[("user", "搜歌")], last_turn_used_music=True) is False
+
