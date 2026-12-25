@@ -678,6 +678,100 @@ class BaiduNetdiskTestResponse(BaseModel):
     tool_names: list[str] = Field(default_factory=list)
 
 
+MusicPlatformLiteral = Literal["netease", "tencent", "kugou", "kuwo"]
+
+
+class MusicPlatformConfigOut(BaseModel):
+    platform: MusicPlatformLiteral
+    display_name: str
+    is_connected: bool = False
+    is_enabled: bool = False
+    has_cookie: bool = False
+    tool_count: int = 8
+    tool_names: list[str] = Field(default_factory=list)
+    connected_at: datetime | None = None
+    last_verified_at: datetime | None = None
+    last_error: str = ""
+    web_url: str = ""
+
+
+class MusicConnectorsStateOut(BaseModel):
+    platforms: dict[str, MusicPlatformConfigOut] = Field(default_factory=dict)
+
+
+class MusicPlatformConnectRequest(BaseModel):
+    cookie: str = Field(default="", max_length=16000)
+
+
+class MusicPlatformConnectResponse(BaseModel):
+    ok: bool
+    message: str
+    config: MusicPlatformConfigOut
+
+
+class MusicPlatformConfigUpdateIn(BaseModel):
+    is_enabled: bool | None = None
+    clear_cookie: bool = False
+
+
+class MusicPlatformTestRequest(BaseModel):
+    cookie: str = Field(default="", max_length=16000)
+
+
+class MusicPlatformTestResponse(BaseModel):
+    ok: bool
+    message: str
+    has_cookie: bool = False
+    sample_count: int = 0
+
+
+class MusicTrackCardOut(BaseModel):
+    id: str
+    platform: MusicPlatformLiteral
+    platform_name: str
+    song_id: str
+    name: str
+    artist: str = ""
+    album: str = ""
+    pic_id: str = ""
+    url_id: str = ""
+    lyric_id: str = ""
+    cover_url: str = ""
+
+
+class MusicPlaybackResolveRequest(BaseModel):
+    platform: MusicPlatformLiteral
+    song_id: str = Field(..., min_length=1, max_length=128)
+    url_id: str = Field(default="", max_length=128)
+    pic_id: str = Field(default="", max_length=256)
+    lyric_id: str = Field(default="", max_length=128)
+    br: int = Field(default=320, ge=24, le=999)
+    include_lyric: bool = True
+
+
+class MusicPlaybackResolveResponse(BaseModel):
+    ok: bool
+    platform: MusicPlatformLiteral
+    song_id: str
+    play_url: str = ""
+    br: int = -1
+    size: int = 0
+    headers: dict[str, str] = Field(default_factory=dict)
+    cover_url: str = ""
+    lyric: str = ""
+    tlyric: str = ""
+    message: str = ""
+
+
+class MusicLyricResponse(BaseModel):
+    ok: bool
+    platform: MusicPlatformLiteral
+    lyric_id: str
+    lyric: str = ""
+    tlyric: str = ""
+    message: str = ""
+
+
 class WeComConfigOut(BaseModel):
     is_connected: bool = False
     is_enabled: bool = False

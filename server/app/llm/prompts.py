@@ -17,6 +17,7 @@ def build_stream_system_prompt(
     wecom_text: str = "",
     mcdonalds_text: str = "",
     baidu_netdisk_text: str = "",
+    music_text: str = "",
     icost_text: str = "",
     profile_text: str = "",
     skills_text: str = "",
@@ -90,6 +91,13 @@ def build_stream_system_prompt(
         if baidu_netdisk_text
         else ""
     )
+    music_section = (
+        f"\n## 音乐平台实时查询结果（已连接音乐连接器）\n{music_text}\n"
+        "- 请严格基于以上音乐平台实际返回的歌曲、歌手、专辑、歌单或歌词数据回答用户，切勿编造未返回的曲目、歌词或平台可用性。\n"
+        "- 若本条消息下方已自动挂载内嵌音频试听卡片，请简洁告知用户可直接点击下方卡片试听或展开查看同步歌词，切勿在正文中粘贴冗长且易过期的原始音频 CDN 链接。\n"
+        if music_text
+        else ""
+    )
     icost_section = (
         f"\n## iCost 记账与收支数据（只读同步）\n{icost_text}\n"
         "- 请严格基于以上 iCost 真实同步的账单与聚合统计回答用户的查账、花费统计、分类对比、资产或预算问题，切勿编造未提供的金额、日期或消费记录。\n"
@@ -139,7 +147,7 @@ def build_stream_system_prompt(
 
 ## 当前位置
 {location_text or "暂无上报的位置信息。"}
-{weather_section}{health_section}{photos_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}{baidu_netdisk_section}{icost_section}{skills_section}{skill_tools_section}
+{weather_section}{health_section}{photos_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}{baidu_netdisk_section}{music_section}{icost_section}{skills_section}{skill_tools_section}
 ## 今日简报摘要
 {briefing_text or "今日尚未生成简报。"}
 """

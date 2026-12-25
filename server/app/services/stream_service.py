@@ -30,6 +30,7 @@ from app.services.settings_service import get_preferences, resolve_provider_spec
 from app.services.location_service import format_location_for_prompt, get_latest_location
 from app.services.mcdonalds_service import fetch_mcdonalds_context_for_chat
 from app.services.baidu_netdisk_service import fetch_baidu_netdisk_context_for_chat
+from app.services.music_service import fetch_music_context_for_chat
 from app.services.icost_service import fetch_icost_context_for_chat
 from app.services.tencent_docs_service import fetch_tencent_docs_context_for_chat
 from app.services.tencent_map_service import fetch_tencent_map_context_for_chat
@@ -396,6 +397,7 @@ async def _stream_user_turn_body(
     last_turn_used_wecom = False
     last_turn_used_mcdonalds = False
     last_turn_used_baidu_netdisk = False
+    last_turn_used_music = False
     last_turn_used_icost = False
     last_turn_used_skills: list[str] = []
     for row in reversed(history_rows):
@@ -415,6 +417,8 @@ async def _stream_user_turn_body(
                         last_turn_used_mcdonalds = True
                     if prev_meta.get("baidu_netdisk_used"):
                         last_turn_used_baidu_netdisk = True
+                    if prev_meta.get("music_used"):
+                        last_turn_used_music = True
                     if prev_meta.get("icost_used"):
                         last_turn_used_icost = True
                     raw_used_skills = prev_meta.get("used_skills")
@@ -495,6 +499,27 @@ async def _stream_user_turn_body(
         provider=provider,
         router=router,
     )
+
+    music_text, music_used, music_track_cards = await fetch_music_context_for_chat(
+        db=db,
+        user_id=user_id,
+        user_text=trimmed_content,
+        now_local=now_local,
+        recent_messages=recent_pairs,
+        last_turn_used_music=last_turn_used_music,
+        provider=provider,
+        router=router,
+    )
+    music_track_dicts = [card.model_dump(mode="json") for card in music_track_cards]
+    if music_track_dicts:
+        yield _sse_event("music_tracks", {"tracks": music_track_dicts})
+        stream_event_bus.set_turn_music_tracks(user_id, turn_id, music_track_dicts)
+        stream_event_bus.publish(
+            user_id,
+            "music_tracks",
+            {"turn_id": turn_id, "tracks": music_track_dicts},
+            exclude_client_id=origin_client_id,
+        )
 
     icost_text, icost_used = await fetch_icost_context_for_chat(
         db=db,
@@ -578,6 +603,7 @@ async def _stream_user_turn_body(
         wecom_text=wecom_text,
         mcdonalds_text=mcdonalds_text,
         baidu_netdisk_text=baidu_netdisk_text,
+        music_text=music_text,
         icost_text=icost_text,
         profile_text=profile_text,
         skills_text=skills_prompt_text,
@@ -642,6 +668,10 @@ async def _stream_user_turn_body(
         metadata["mcdonalds_used"] = mcdonalds_used
     if baidu_netdisk_used:
         metadata["baidu_netdisk_used"] = baidu_netdisk_used
+    if music_used:
+        metadata["music_used"] = music_used
+    if music_track_dicts:
+        metadata["music_tracks"] = music_track_dicts
     if icost_used:
         metadata["icost_used"] = icost_used
     if used_skill_summaries:

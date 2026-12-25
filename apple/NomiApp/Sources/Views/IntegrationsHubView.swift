@@ -13,6 +13,7 @@ enum IntegrationCategory: String, CaseIterable, Identifiable {
     case all = "全部"
     case productivity = "办公协作"
     case life = "生活出行"
+    case media = "影音娱乐"
     case native = "系统原生"
 
     var id: String { rawValue }
@@ -363,6 +364,39 @@ struct IntegrationsHubView: View {
                     }
                 }
 
+                if selectedCategory == .all || selectedCategory == .media {
+                    let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    let matchingMusicSpecs = MusicIntegrationSpec.presets.filter { spec in
+                        q.isEmpty || spec.matchesSearch(q)
+                    }
+
+                    if !matchingMusicSpecs.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("影音娱乐")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .padding(.leading, 4)
+
+                            ForEach(matchingMusicSpecs) { spec in
+                                let cfg = state.musicConfig(for: spec.platform)
+                                NavigationLink {
+                                    MusicPlatformIntegrationDetailView(state: state, spec: spec)
+                                } label: {
+                                    integrationRowContent(
+                                        title: spec.name,
+                                        subtitle: spec.subtitle,
+                                        iconName: "music.note",
+                                        iconColors: spec.accentColors,
+                                        logoAsset: spec.logoAsset,
+                                        isConnected: cfg.isConnected && cfg.isEnabled
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
                 if selectedCategory == .all || selectedCategory == .native {
                     let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                     let showCalendar = q.isEmpty || "日历日程苹果系统".contains(q) || "apple".contains(q) || "calendar".contains(q)
@@ -471,6 +505,7 @@ struct IntegrationsHubView: View {
         .task {
             await state.refreshEventKitAuthStatuses()
             state.refreshPhotosAuthState()
+            await state.refreshMusicConfigs()
         }
     }
 
@@ -8803,6 +8838,941 @@ private struct BaiduNetdiskManageSheet: View {
         testFeedback = nil
         defer { isTesting = false }
         let res = await state.testBaiduNetdiskConnection()
+        testIsError = !res.ok
+        testFeedback = res.message
+    }
+}
+
+// MARK: - Music Connectors (网易云音乐 / QQ 音乐 / 酷狗音乐 / 酷我音乐)
+
+private struct MusicPromptCard: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let description: String
+    let draftPrompt: String
+}
+
+private struct MusicIntegrationSpec: Identifiable, Hashable {
+    let platform: MusicPlatform
+    let name: String
+    let subtitle: String
+    let logoAsset: String
+    let accentColors: [Color]
+    let webURL: String
+    let searchTokens: String
+    let cookiePlaceholder: String
+    let cookieSteps: [String]
+    let promptCards: [MusicPromptCard]
+
+    var id: String { platform.rawValue }
+
+    func matchesSearch(_ q: String) -> Bool {
+        name.lowercased().contains(q)
+            || subtitle.lowercased().contains(q)
+            || searchTokens.contains(q)
+            || "影音娱乐音乐听歌搜歌歌词歌单试听musicmeting".contains(q)
+    }
+
+    static let presets: [MusicIntegrationSpec] = [
+        MusicIntegrationSpec(
+            platform: .netease,
+            name: "网易云音乐",
+            subtitle: "搜歌查词，内嵌试听与歌单",
+            logoAsset: "LogoNeteaseMusic",
+            accentColors: [Color(red: 0.94, green: 0.16, blue: 0.20), Color(red: 0.78, green: 0.08, blue: 0.14)],
+            webURL: "https://music.163.com",
+            searchTokens: "网易云音乐云音乐netease163",
+            cookiePlaceholder: "粘贴 Cookie（含 MUSIC_U=...）",
+            cookieSteps: [
+                "浏览器登录 music.163.com，按 F12 打开「网络 (Network)」。",
+                "刷新页面并点开任一请求，复制请求头中的完整 Cookie。",
+                "粘贴到下方验证保存。"
+            ],
+            promptCards: [
+                MusicPromptCard(
+                    id: "netease-play",
+                    title: "搜歌并直接试听同步歌词",
+                    description: "查找单曲并在对话内生成试听卡片，边听边看滚动高亮歌词。",
+                    draftPrompt: "帮我在网易云音乐搜一下孙燕姿的《我怀念的》，我想试听并看歌词。"
+                ),
+                MusicPromptCard(
+                    id: "netease-lyric-lookup",
+                    title: "只记得一句歌词反查歌名",
+                    description: "按印象中的歌词片段检索匹配曲目与原唱信息。",
+                    draftPrompt: "帮我在网易云音乐按歌词搜一下「故事的小黄花 从出生那年就飘着」是什么歌。"
+                ),
+                MusicPromptCard(
+                    id: "netease-artist",
+                    title: "查看歌手热门代表作",
+                    description: "快速列出歌手或专辑曲目清单，挑选喜欢的单曲立即试听。",
+                    draftPrompt: "帮我在网易云音乐查一下陶喆的热门代表作，挑 3 首给我试听。"
+                )
+            ]
+        ),
+        MusicIntegrationSpec(
+            platform: .tencent,
+            name: "QQ 音乐",
+            subtitle: "搜歌查词，内嵌试听与歌单",
+            logoAsset: "LogoQQMusic",
+            accentColors: [Color(red: 0.12, green: 0.80, blue: 0.48), Color(red: 0.98, green: 0.82, blue: 0.12)],
+            webURL: "https://y.qq.com",
+            searchTokens: "qq音乐腾讯音乐tencentqqmusic",
+            cookiePlaceholder: "粘贴 Cookie（含 uin / qm_keyst 等）",
+            cookieSteps: [
+                "浏览器登录 y.qq.com，按 F12 打开「网络 (Network)」。",
+                "刷新页面并点开 musicu.fcg 请求，复制请求头中的完整 Cookie。",
+                "粘贴到下方验证保存。"
+            ],
+            promptCards: [
+                MusicPromptCard(
+                    id: "qq-play",
+                    title: "搜索曲库并内嵌试听",
+                    description: "在 QQ 音乐检索歌曲，直接在聊天卡片中播放并展开双语同步歌词。",
+                    draftPrompt: "帮我在 QQ 音乐找一下周杰伦的《晴天》，附上试听卡片。"
+                ),
+                MusicPromptCard(
+                    id: "qq-bilingual-lyric",
+                    title: "查询外语歌曲双语歌词",
+                    description: "读取原文时间轴与中文翻译歌词，支持点击任意一句跳转播放。",
+                    draftPrompt: "帮我在 QQ 音乐查一下宇多田光《First Love》的歌词并给我试听。"
+                ),
+                MusicPromptCard(
+                    id: "qq-album",
+                    title: "浏览专辑完整曲目",
+                    description: "按歌手或专辑名整理曲目列表与核心主打歌。",
+                    draftPrompt: "帮我在 QQ 音乐查一下陈奕迅《认了吧》这张专辑里有哪些歌。"
+                )
+            ]
+        ),
+        MusicIntegrationSpec(
+            platform: .kugou,
+            name: "酷狗音乐",
+            subtitle: "搜歌查词，内嵌试听与歌单",
+            logoAsset: "LogoKugouMusic",
+            accentColors: [Color(red: 0.08, green: 0.50, blue: 0.98), Color(red: 0.04, green: 0.36, blue: 0.86)],
+            webURL: "https://www.kugou.com",
+            searchTokens: "酷狗音乐kugou",
+            cookiePlaceholder: "粘贴 Cookie（含 t / KugooID 等）",
+            cookieSteps: [
+                "浏览器登录 www.kugou.com，按 F12 打开「网络 (Network)」。",
+                "刷新页面并点开任一请求，复制请求头中的完整 Cookie。",
+                "粘贴到下方验证保存。"
+            ],
+            promptCards: [
+                MusicPromptCard(
+                    id: "kugou-play",
+                    title: "搜索经典老歌与翻唱版本",
+                    description: "检索原唱、现场或翻唱版本，一键试听对比。",
+                    draftPrompt: "帮我在酷狗音乐搜一下 Beyond 的《海阔天空》，放出来听听。"
+                ),
+                MusicPromptCard(
+                    id: "kugou-lyric",
+                    title: "提取完整 LRC 时间轴歌词",
+                    description: "查看完整歌词内容并在试听卡片中跟随进度同步滚动。",
+                    draftPrompt: "帮我在酷狗音乐查一下王菲《红豆》的歌词并附上试听。"
+                ),
+                MusicPromptCard(
+                    id: "kugou-recommend",
+                    title: "按心情找歌试听",
+                    description: "告诉 Nomi 你现在的场景或心情，从酷狗曲库挑选合适曲目。",
+                    draftPrompt: "深夜写代码想听点安静的粤语慢歌，帮我在酷狗音乐挑 3 首给我试听。"
+                )
+            ]
+        ),
+        MusicIntegrationSpec(
+            platform: .kuwo,
+            name: "酷我音乐",
+            subtitle: "搜歌查词，内嵌试听与歌单",
+            logoAsset: "LogoKuwoMusic",
+            accentColors: [Color(red: 0.98, green: 0.76, blue: 0.12), Color(red: 0.94, green: 0.46, blue: 0.10)],
+            webURL: "https://www.kuwo.cn",
+            searchTokens: "酷我音乐kuwo",
+            cookiePlaceholder: "粘贴 Cookie（可选）",
+            cookieSteps: [
+                "浏览器登录 www.kuwo.cn，按 F12 打开「网络 (Network)」。",
+                "刷新页面并点开任一请求，复制请求头中的完整 Cookie。",
+                "粘贴到下方验证保存。"
+            ],
+            promptCards: [
+                MusicPromptCard(
+                    id: "kuwo-play",
+                    title: "公开曲库快速搜歌试听",
+                    description: "查找热门华语与影视 OST 曲目，在聊天内直接播放。",
+                    draftPrompt: "帮我在酷我音乐搜一下林俊杰的《江南》，附上试听卡片。"
+                ),
+                MusicPromptCard(
+                    id: "kuwo-ost",
+                    title: "查找影视动漫主题曲与插曲",
+                    description: "检索电影或剧集原声曲目并查看同步歌词。",
+                    draftPrompt: "帮我在酷我音乐找一下电影《星际穿越》或久石让的纯音乐给我试听。"
+                ),
+                MusicPromptCard(
+                    id: "kuwo-lyric",
+                    title: "核对完整歌词与歌手信息",
+                    description: "按歌名定位原唱版本并整理关键歌词段落。",
+                    draftPrompt: "帮我在酷我音乐查一下朴树《平凡之路》的完整歌词并生成试听卡片。"
+                )
+            ]
+        )
+    ]
+}
+
+private enum MusicConnectMode: String, CaseIterable, Identifiable {
+    case publicCatalog = "公开曲库"
+    case cookie = "填写 Cookie"
+
+    var id: String { rawValue }
+}
+
+private struct MusicPlatformIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    let spec: MusicIntegrationSpec
+
+    @State private var showConnectSheet: Bool = false
+    @State private var initialConnectMode: MusicConnectMode = .publicCatalog
+    @State private var showManageSheet: Bool = false
+    @State private var pendingDraftAfterConnect: String?
+
+    private var config: MusicPlatformConfig {
+        state.musicConfig(for: spec.platform)
+    }
+
+    private var statusBadgeText: String {
+        if !config.isEnabled {
+            return "已暂停"
+        }
+        return config.hasCookie ? "已连接 · Cookie 已配置" : "已连接 · 公开曲库"
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(spacing: 14) {
+                    officialLogoBadge(spec.logoAsset, size: 64, cornerRadius: 16)
+
+                    VStack(spacing: 6) {
+                        Text(spec.name)
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text(spec.subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+
+                    if config.isConnected {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(config.isEnabled ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(statusBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                showManageSheet = true
+                            } label: {
+                                Text("管理连接")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                initialConnectMode = .cookie
+                                showConnectSheet = true
+                            } label: {
+                                Text(config.hasCookie ? "更新 Cookie" : "配置 Cookie")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.canvas)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.inkPrimary, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 2)
+
+                        if !config.lastError.isEmpty {
+                            Text(config.lastError)
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.accent)
+                                .multilineTextAlignment(.center)
+                                .padding(.top, 2)
+                        }
+                    } else {
+                        Button {
+                            pendingDraftAfterConnect = nil
+                            initialConnectMode = .publicCatalog
+                            showConnectSheet = true
+                        } label: {
+                            Text("连接")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NomiTheme.canvas)
+                                .padding(.horizontal, 30)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("为你推荐")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(spec.promptCards) { card in
+                        recommendedCardView(card)
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        .integrationDetailHeader(title: spec.name)
+        .task {
+            await state.refreshMusicPlatformConfig(spec.platform)
+        }
+        .sheet(isPresented: $showConnectSheet) {
+            MusicPlatformConnectSheet(
+                state: state,
+                spec: spec,
+                initialMode: initialConnectMode
+            ) {
+                if let draft = pendingDraftAfterConnect {
+                    pendingDraftAfterConnect = nil
+                    state.openStreamWithDraft(draft)
+                }
+            }
+            .presentationDetents([.fraction(0.68), .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showManageSheet) {
+            MusicPlatformManageSheet(state: state, spec: spec) {
+                showManageSheet = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    initialConnectMode = .cookie
+                    showConnectSheet = true
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func recommendedCardView(_ card: MusicPromptCard) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                officialLogoBadge(spec.logoAsset, size: 24, cornerRadius: 6)
+                Text(card.title)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+            }
+
+            Text(card.description)
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                if config.isConnected && config.isEnabled {
+                    state.openStreamWithDraft(card.draftPrompt)
+                } else if config.isConnected && !config.isEnabled {
+                    showManageSheet = true
+                } else {
+                    pendingDraftAfterConnect = card.draftPrompt
+                    initialConnectMode = .publicCatalog
+                    showConnectSheet = true
+                }
+            } label: {
+                Text("试试看")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.canvas)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 9)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+        )
+    }
+}
+
+private struct MusicPlatformConnectSheet: View {
+    @Bindable var state: NomiAppState
+    let spec: MusicIntegrationSpec
+    let initialMode: MusicConnectMode
+    var onConnected: (() -> Void)?
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @State private var mode: MusicConnectMode = .publicCatalog
+    @State private var cookieInput: String = ""
+    @State private var isCookieVisible: Bool = false
+    @State private var isVerifying: Bool = false
+    @State private var errorMessage: String?
+
+    private var canSubmit: Bool {
+        if isVerifying { return false }
+        switch mode {
+        case .publicCatalog:
+            return true
+        case .cookie:
+            return !cookieInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    private var submitTitle: String {
+        if isVerifying { return "正在验证..." }
+        return mode == .publicCatalog ? "连接公开曲库" : "验证并保存 Cookie"
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                ZStack {
+                    HStack(spacing: 8) {
+                        officialLogoBadge(spec.logoAsset, size: 24, cornerRadius: 6)
+                        Text(spec.name)
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                    }
+
+                    HStack {
+                        Spacer()
+                        IntegrationSheetCloseButton { dismiss() }
+                    }
+                }
+                .padding(.top, 14)
+
+                Picker("连接方式", selection: $mode) {
+                    ForEach(MusicConnectMode.allCases) { item in
+                        Text(item.rawValue).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: mode) { _, _ in
+                    errorMessage = nil
+                }
+
+                if mode == .publicCatalog {
+                    VStack(alignment: .leading, spacing: 16) {
+                        infoRow(
+                            icon: "music.quarternote.3",
+                            title: "免登录即刻可用",
+                            desc: "支持关键词搜歌、查专辑与歌单、读取同步 LRC 歌词及播放公开曲目。"
+                        )
+                        infoRow(
+                            icon: "key",
+                            title: "VIP 曲目按需补充 Cookie",
+                            desc: "会员专属曲目受平台版权保护；连接后可随时补充个人 Cookie 解锁高音质与 VIP 曲库。"
+                        )
+                        infoRow(
+                            icon: "checkmark.shield",
+                            title: "按连接状态严格调用",
+                            desc: "Nomi 仅在你已连接并开启该平台时才会检索其曲库。"
+                        )
+                    }
+                    .padding(.top, 4)
+                } else {
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(spec.cookieSteps.enumerated()), id: \.offset) { idx, line in
+                                Text("\(idx + 1). \(line)")
+                            }
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(NomiTheme.inkSecondary)
+
+                        if let url = URL(string: spec.webURL) {
+                            Button {
+                                openURL(url)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.up.right.square")
+                                    Text("打开\(spec.name)网页版")
+                                }
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(Color(red: 0.16, green: 0.48, blue: 0.96))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        HStack(spacing: 10) {
+                            Group {
+                                if isCookieVisible {
+                                    TextField(spec.cookiePlaceholder, text: $cookieInput)
+                                } else {
+                                    SecureField(spec.cookiePlaceholder, text: $cookieInput)
+                                }
+                            }
+                            .textFieldStyle(.plain)
+                            .font(.body)
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+
+                            Button {
+                                isCookieVisible.toggle()
+                            } label: {
+                                Image(systemName: isCookieVisible ? "eye" : "eye.slash")
+                                    .font(.subheadline)
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                                    .frame(width: 28, height: 28)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(isCookieVisible ? "隐藏 Cookie" : "显示 Cookie")
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 13)
+                        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(NomiTheme.hairline, lineWidth: 0.8)
+                        )
+                    }
+                }
+
+                if let errorMessage {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.accent)
+                            .padding(.top, 2)
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.accent)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(NomiTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 16)
+        }
+        .background(NomiTheme.canvas)
+        .safeAreaInset(edge: .bottom) {
+            Button {
+                Task { await submitConnect() }
+            } label: {
+                HStack(spacing: 8) {
+                    if isVerifying {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(NomiTheme.canvas)
+                    }
+                    Text(submitTitle)
+                        .font(.headline)
+                }
+                .foregroundStyle(canSubmit ? NomiTheme.canvas : NomiTheme.inkSecondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 15)
+                .background(
+                    canSubmit ? NomiTheme.inkPrimary : NomiTheme.hairline.opacity(0.8),
+                    in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSubmit)
+            .padding(.horizontal, 24)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
+            .background(NomiTheme.canvas)
+        }
+        .onAppear {
+            mode = initialMode
+        }
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 480)
+        #endif
+    }
+
+    private func infoRow(icon: String, title: String, desc: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.body.weight(.medium))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .frame(width: 24, height: 24)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(desc)
+                    .font(.footnote)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func submitConnect() async {
+        let cookieToSend = mode == .publicCatalog
+            ? ""
+            : cookieInput.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        isVerifying = true
+        errorMessage = nil
+        defer { isVerifying = false }
+
+        let result = await state.connectMusicPlatform(spec.platform, cookie: cookieToSend)
+        if result.ok {
+            dismiss()
+            onConnected?()
+        } else {
+            errorMessage = result.message
+        }
+    }
+}
+
+private struct MusicPlatformManageSheet: View {
+    @Bindable var state: NomiAppState
+    let spec: MusicIntegrationSpec
+    let onEditCookie: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var isTesting: Bool = false
+    @State private var testFeedback: String?
+    @State private var testIsError: Bool = false
+    @State private var showTools: Bool = false
+    @State private var showDisconnectConfirm: Bool = false
+
+    private var config: MusicPlatformConfig {
+        state.musicConfig(for: spec.platform)
+    }
+
+    private var statusSummary: String {
+        if !config.isEnabled {
+            return "已暂停"
+        }
+        return config.hasCookie ? "已开启 · Cookie 已加密保存" : "已开启 · 公开曲库"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Text("管理\(spec.name)")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                HStack {
+                    Spacer()
+                    IntegrationSheetCloseButton { dismiss() }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
+
+            ScrollView {
+                VStack(spacing: 14) {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 14) {
+                            officialLogoBadge(spec.logoAsset, size: 44, cornerRadius: 12)
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(spec.name)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(config.isEnabled ? Color.green : Color.orange)
+                                        .frame(width: 7, height: 7)
+                                    Text(statusSummary)
+                                        .font(.caption)
+                                        .foregroundStyle(NomiTheme.inkSecondary)
+                                }
+                            }
+
+                            Spacer()
+
+                            Toggle("", isOn: Binding(
+                                get: { config.isEnabled },
+                                set: { newValue in
+                                    Task { await state.setMusicPlatformEnabled(spec.platform, enabled: newValue) }
+                                }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .tint(NomiTheme.accent)
+                        }
+                        .padding(16)
+
+                        if let testFeedback {
+                            Divider()
+                                .overlay(NomiTheme.hairline.opacity(0.7))
+                                .padding(.horizontal, 16)
+
+                            HStack(spacing: 8) {
+                                Image(systemName: testIsError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(testIsError ? NomiTheme.accent : Color.green)
+                                Text(testFeedback)
+                                    .font(.caption)
+                                    .foregroundStyle(testIsError ? NomiTheme.accent : NomiTheme.inkSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 11)
+                        }
+                    }
+                    .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7)
+                    )
+
+                    if config.toolCount > 0 {
+                        VStack(spacing: 0) {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    showTools.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "square.grid.2x2")
+                                        .font(.subheadline)
+                                        .foregroundStyle(NomiTheme.inkSecondary)
+                                        .frame(width: 20)
+
+                                    Text("可用能力")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(NomiTheme.inkPrimary)
+
+                                    Spacer()
+
+                                    Text("\(config.toolCount) 项")
+                                        .font(.caption)
+                                        .foregroundStyle(NomiTheme.inkSecondary)
+
+                                    Image(systemName: showTools ? "chevron.up" : "chevron.down")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(NomiTheme.inkSecondary)
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 14)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if showTools {
+                                Divider()
+                                    .overlay(NomiTheme.hairline.opacity(0.7))
+                                    .padding(.horizontal, 16)
+
+                                LazyVGrid(
+                                    columns: [GridItem(.adaptive(minimum: 100), spacing: 8)],
+                                    alignment: .leading,
+                                    spacing: 8
+                                ) {
+                                    ForEach(config.toolNames, id: \.self) { tool in
+                                        Text(Self.displayName(for: tool))
+                                            .font(.caption)
+                                            .foregroundStyle(NomiTheme.inkSecondary)
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(
+                                                NomiTheme.elevated,
+                                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            )
+                                    }
+                                }
+                                .padding(14)
+                            }
+                        }
+                        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7)
+                        )
+                    }
+
+                    VStack(spacing: 0) {
+                        actionRow(
+                            icon: "arrow.clockwise",
+                            title: isTesting ? "正在测试连接..." : "测试连接",
+                            trailing: isTesting ? .spinner : .chevron,
+                            isDisabled: isTesting
+                        ) {
+                            Task { await runTest() }
+                        }
+
+                        Divider()
+                            .overlay(NomiTheme.hairline.opacity(0.7))
+                            .padding(.leading, 48)
+
+                        actionRow(
+                            icon: "key",
+                            title: config.hasCookie ? "更新 Cookie" : "配置 Cookie",
+                            trailing: .chevron
+                        ) {
+                            onEditCookie()
+                        }
+
+                        if config.hasCookie {
+                            Divider()
+                                .overlay(NomiTheme.hairline.opacity(0.7))
+                                .padding(.leading, 48)
+
+                            actionRow(
+                                icon: "eraser",
+                                title: "清除 Cookie（切回公开曲库）",
+                                trailing: .chevron
+                            ) {
+                                Task { await state.clearMusicPlatformCookie(spec.platform) }
+                            }
+                        }
+                    }
+                    .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7)
+                    )
+
+                    Button {
+                        showDisconnectConfirm = true
+                    } label: {
+                        Text("断开连接")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.red)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(
+                                Color.red.opacity(0.10),
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(Color.red.opacity(0.22), lineWidth: 0.7)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+            }
+        }
+        .background(NomiTheme.canvas)
+        .confirmationDialog(
+            "断开\(spec.name)连接？",
+            isPresented: $showDisconnectConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("断开连接", role: .destructive) {
+                Task {
+                    await state.deleteMusicPlatformConfig(spec.platform)
+                    dismiss()
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(config.hasCookie ? "将断开连接并清除服务器上加密保存的 Cookie。" : "断开后 Nomi 将不再检索该平台曲库。")
+        }
+        #if os(macOS)
+        .frame(width: 420)
+        .frame(minHeight: 400, maxHeight: 560)
+        #endif
+    }
+
+    private enum ActionRowTrailing {
+        case chevron
+        case spinner
+    }
+
+    private func actionRow(
+        icon: String,
+        title: String,
+        trailing: ActionRowTrailing,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.subheadline)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .frame(width: 20)
+
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                Spacer()
+
+                switch trailing {
+                case .chevron:
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkSecondary.opacity(0.7))
+                case .spinner:
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+    }
+
+    private static func displayName(for tool: String) -> String {
+        switch tool {
+        case "search": return "关键词搜歌"
+        case "song": return "单曲详情"
+        case "album": return "专辑曲目"
+        case "artist": return "歌手热歌"
+        case "playlist": return "歌单曲目"
+        case "lyric": return "同步歌词"
+        case "url": return "播放直链"
+        case "pic": return "专辑封面"
+        default: return tool
+        }
+    }
+
+    private func runTest() async {
+        isTesting = true
+        testFeedback = nil
+        defer { isTesting = false }
+        let res = await state.testMusicPlatformConnection(spec.platform)
         testIsError = !res.ok
         testFeedback = res.message
     }

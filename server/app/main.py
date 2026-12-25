@@ -28,6 +28,7 @@ from app.routers import (
     location,
     mcdonalds,
     memories,
+    music,
     photos,
     settings,
     skills,
@@ -174,6 +175,7 @@ def create_app() -> FastAPI:
     app.include_router(tencent_map.router)
     app.include_router(mcdonalds.router)
     app.include_router(baidu_netdisk.router)
+    app.include_router(music.router)
     app.include_router(icost.router)
     app.include_router(wecom.router)
     app.include_router(apple_health.router)

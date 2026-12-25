@@ -28,6 +28,7 @@
 		AA000123 /* Sources/Views/MacSettingsWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000123 /* Sources/Views/MacSettingsWindowView.swift */; };
 		AA000124 /* Sources/Views/SkillsHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000124 /* Sources/Views/SkillsHubView.swift */; };
 		AA000125 /* Sources/Views/SkillCreatorAndImportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000125 /* Sources/Views/SkillCreatorAndImportViews.swift */; };
+		AA000126 /* Sources/Views/MusicTrackCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000126 /* Sources/Views/MusicTrackCardView.swift */; };
 		AA000201 /* NomiCore in Frameworks */ = {isa = PBXBuildFile; productRef = CC000201 /* NomiCore */; };
 /* End PBXBuildFile section */
 
@@ -57,6 +58,7 @@
 		BB000123 /* Sources/Views/MacSettingsWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MacSettingsWindowView.swift; sourceTree = "<group>"; };
 		BB000124 /* Sources/Views/SkillsHubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/SkillsHubView.swift; sourceTree = "<group>"; };
 		BB000125 /* Sources/Views/SkillCreatorAndImportViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/SkillCreatorAndImportViews.swift; sourceTree = "<group>"; };
+		BB000126 /* Sources/Views/MusicTrackCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MusicTrackCardView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -106,6 +108,7 @@
 				BB000123 /* Sources/Views/MacSettingsWindowView.swift */,
 				BB000124 /* Sources/Views/SkillsHubView.swift */,
 				BB000125 /* Sources/Views/SkillCreatorAndImportViews.swift */,
+				BB000126 /* Sources/Views/MusicTrackCardView.swift */,
 			);
 			name = Sources;
 			sourceTree = "<group>";
@@ -209,6 +212,7 @@
 				AA000123 /* Sources/Views/MacSettingsWindowView.swift in Sources */,
 				AA000124 /* Sources/Views/SkillsHubView.swift in Sources */,
 				AA000125 /* Sources/Views/SkillCreatorAndImportViews.swift in Sources */,
+				AA000126 /* Sources/Views/MusicTrackCardView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -265,7 +269,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Nomi.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 29;
+				CURRENT_PROJECT_VERSION = 30;
 				DEVELOPMENT_TEAM = WA7U45K5KU;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -304,7 +308,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Nomi.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 29;
+				CURRENT_PROJECT_VERSION = 30;
 				DEVELOPMENT_TEAM = WA7U45K5KU;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;

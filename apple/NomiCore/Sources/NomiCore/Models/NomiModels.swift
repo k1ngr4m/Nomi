@@ -254,6 +254,7 @@ public struct MessageMetadata: Codable, Sendable, Equatable {
     public var attachments: [MessageAttachmentSummary]?
     public var usedSkills: [UsedSkillSummary]?
     public var artifacts: [GeneratedArtifact]?
+    public var musicTracks: [MusicTrackCard]?
     public var replyTo: ReplyToSummary?
 
     enum CodingKeys: String, CodingKey {
@@ -262,6 +263,7 @@ public struct MessageMetadata: Codable, Sendable, Equatable {
         case attachments
         case usedSkills = "used_skills"
         case artifacts
+        case musicTracks = "music_tracks"
         case replyTo = "reply_to"
     }
 
@@ -271,6 +273,7 @@ public struct MessageMetadata: Codable, Sendable, Equatable {
         attachments: [MessageAttachmentSummary]? = nil,
         usedSkills: [UsedSkillSummary]? = nil,
         artifacts: [GeneratedArtifact]? = nil,
+        musicTracks: [MusicTrackCard]? = nil,
         replyTo: ReplyToSummary? = nil
     ) {
         self.clientActions = clientActions
@@ -278,6 +281,7 @@ public struct MessageMetadata: Codable, Sendable, Equatable {
         self.attachments = attachments
         self.usedSkills = usedSkills
         self.artifacts = artifacts
+        self.musicTracks = musicTracks
         self.replyTo = replyTo
     }
 }
@@ -3340,5 +3344,437 @@ public struct MarketplaceSkill: Codable, Sendable, Equatable, Identifiable {
         case instructionsPreview = "instructions_preview"
         case installed
         case installedSkillID = "installed_skill_id"
+    }
+}
+
+// MARK: - Music Connectors & Inline Audio Cards (Meting 4 Platforms)
+
+public enum MusicPlatform: String, Codable, Sendable, CaseIterable, Identifiable, Hashable {
+    case netease
+    case tencent
+    case kugou
+    case kuwo
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .netease: return "网易云音乐"
+        case .tencent: return "QQ 音乐"
+        case .kugou: return "酷狗音乐"
+        case .kuwo: return "酷我音乐"
+        }
+    }
+
+    public var logoAssetName: String {
+        switch self {
+        case .netease: return "LogoNeteaseMusic"
+        case .tencent: return "LogoQQMusic"
+        case .kugou: return "LogoKugouMusic"
+        case .kuwo: return "LogoKuwoMusic"
+        }
+    }
+
+    public var defaultWebURL: String {
+        switch self {
+        case .netease: return "https://music.163.com"
+        case .tencent: return "https://y.qq.com"
+        case .kugou: return "https://www.kugou.com"
+        case .kuwo: return "https://www.kuwo.cn"
+        }
+    }
+}
+
+public struct MusicTrackCard: Codable, Sendable, Identifiable, Equatable, Hashable {
+    public let id: String
+    public let platform: MusicPlatform
+    public let platformName: String
+    public let songID: String
+    public let name: String
+    public let artist: String
+    public let album: String
+    public let picID: String
+    public let urlID: String
+    public let lyricID: String
+    public var coverURL: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case platform
+        case platformName = "platform_name"
+        case songID = "song_id"
+        case name
+        case artist
+        case album
+        case picID = "pic_id"
+        case urlID = "url_id"
+        case lyricID = "lyric_id"
+        case coverURL = "cover_url"
+    }
+
+    public init(
+        id: String,
+        platform: MusicPlatform,
+        platformName: String = "",
+        songID: String,
+        name: String,
+        artist: String = "",
+        album: String = "",
+        picID: String = "",
+        urlID: String = "",
+        lyricID: String = "",
+        coverURL: String = ""
+    ) {
+        self.id = id
+        self.platform = platform
+        self.platformName = platformName.isEmpty ? platform.displayName : platformName
+        self.songID = songID
+        self.name = name
+        self.artist = artist
+        self.album = album
+        self.picID = picID
+        self.urlID = urlID.isEmpty ? songID : urlID
+        self.lyricID = lyricID.isEmpty ? songID : lyricID
+        self.coverURL = coverURL
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let platform = try c.decode(MusicPlatform.self, forKey: .platform)
+        let songID = try c.decode(String.self, forKey: .songID)
+        self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? "\(platform.rawValue):\(songID)"
+        self.platform = platform
+        let pName = try c.decodeIfPresent(String.self, forKey: .platformName) ?? ""
+        self.platformName = pName.isEmpty ? platform.displayName : pName
+        self.songID = songID
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        self.artist = try c.decodeIfPresent(String.self, forKey: .artist) ?? ""
+        self.album = try c.decodeIfPresent(String.self, forKey: .album) ?? ""
+        self.picID = try c.decodeIfPresent(String.self, forKey: .picID) ?? ""
+        let uID = try c.decodeIfPresent(String.self, forKey: .urlID) ?? ""
+        self.urlID = uID.isEmpty ? songID : uID
+        let lID = try c.decodeIfPresent(String.self, forKey: .lyricID) ?? ""
+        self.lyricID = lID.isEmpty ? songID : lID
+        self.coverURL = try c.decodeIfPresent(String.self, forKey: .coverURL) ?? ""
+    }
+}
+
+public struct MusicPlatformConfig: Codable, Sendable, Equatable {
+    public var platform: MusicPlatform
+    public var displayName: String
+    public var isConnected: Bool
+    public var isEnabled: Bool
+    public var hasCookie: Bool
+    public var toolCount: Int
+    public var toolNames: [String]
+    public var connectedAt: Date?
+    public var lastVerifiedAt: Date?
+    public var lastError: String
+    public var webURL: String
+
+    enum CodingKeys: String, CodingKey {
+        case platform
+        case displayName = "display_name"
+        case isConnected = "is_connected"
+        case isEnabled = "is_enabled"
+        case hasCookie = "has_cookie"
+        case toolCount = "tool_count"
+        case toolNames = "tool_names"
+        case connectedAt = "connected_at"
+        case lastVerifiedAt = "last_verified_at"
+        case lastError = "last_error"
+        case webURL = "web_url"
+    }
+
+    public init(
+        platform: MusicPlatform,
+        displayName: String? = nil,
+        isConnected: Bool = false,
+        isEnabled: Bool = false,
+        hasCookie: Bool = false,
+        toolCount: Int = 8,
+        toolNames: [String] = ["search", "song", "album", "artist", "playlist", "lyric", "url", "pic"],
+        connectedAt: Date? = nil,
+        lastVerifiedAt: Date? = nil,
+        lastError: String = "",
+        webURL: String? = nil
+    ) {
+        self.platform = platform
+        self.displayName = displayName ?? platform.displayName
+        self.isConnected = isConnected
+        self.isEnabled = isEnabled
+        self.hasCookie = hasCookie
+        self.toolCount = toolCount
+        self.toolNames = toolNames
+        self.connectedAt = connectedAt
+        self.lastVerifiedAt = lastVerifiedAt
+        self.lastError = lastError
+        self.webURL = webURL ?? platform.defaultWebURL
+    }
+}
+
+public struct MusicConnectorsState: Codable, Sendable, Equatable {
+    public var platforms: [String: MusicPlatformConfig]
+
+    public init(platforms: [String: MusicPlatformConfig] = [:]) {
+        self.platforms = platforms
+    }
+}
+
+public struct MusicPlatformConnectResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let config: MusicPlatformConfig
+
+    public init(ok: Bool, message: String, config: MusicPlatformConfig) {
+        self.ok = ok
+        self.message = message
+        self.config = config
+    }
+}
+
+public struct MusicPlatformTestResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let hasCookie: Bool
+    public let sampleCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case message
+        case hasCookie = "has_cookie"
+        case sampleCount = "sample_count"
+    }
+
+    public init(ok: Bool, message: String, hasCookie: Bool = false, sampleCount: Int = 0) {
+        self.ok = ok
+        self.message = message
+        self.hasCookie = hasCookie
+        self.sampleCount = sampleCount
+    }
+}
+
+public struct MusicPlaybackResolveResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let platform: MusicPlatform
+    public let songID: String
+    public let playURL: String
+    public let br: Int
+    public let size: Int
+    public let headers: [String: String]
+    public let coverURL: String
+    public let lyric: String
+    public let tlyric: String
+    public let message: String
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case platform
+        case songID = "song_id"
+        case playURL = "play_url"
+        case br
+        case size
+        case headers
+        case coverURL = "cover_url"
+        case lyric
+        case tlyric
+        case message
+    }
+
+    public init(
+        ok: Bool,
+        platform: MusicPlatform,
+        songID: String,
+        playURL: String = "",
+        br: Int = -1,
+        size: Int = 0,
+        headers: [String: String] = [:],
+        coverURL: String = "",
+        lyric: String = "",
+        tlyric: String = "",
+        message: String = ""
+    ) {
+        self.ok = ok
+        self.platform = platform
+        self.songID = songID
+        self.playURL = playURL
+        self.br = br
+        self.size = size
+        self.headers = headers
+        self.coverURL = coverURL
+        self.lyric = lyric
+        self.tlyric = tlyric
+        self.message = message
+    }
+}
+
+public struct MusicLyricResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let platform: MusicPlatform
+    public let lyricID: String
+    public let lyric: String
+    public let tlyric: String
+    public let message: String
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case platform
+        case lyricID = "lyric_id"
+        case lyric
+        case tlyric
+        case message
+    }
+
+    public init(
+        ok: Bool,
+        platform: MusicPlatform,
+        lyricID: String,
+        lyric: String = "",
+        tlyric: String = "",
+        message: String = ""
+    ) {
+        self.ok = ok
+        self.platform = platform
+        self.lyricID = lyricID
+        self.lyric = lyric
+        self.tlyric = tlyric
+        self.message = message
+    }
+}
+
+public struct LrcLyricLine: Sendable, Identifiable, Equatable {
+    public let id: Int
+    public let time: Double?
+    public let text: String
+    public var translation: String?
+
+    public init(id: Int, time: Double?, text: String, translation: String? = nil) {
+        self.id = id
+        self.time = time
+        self.text = text
+        self.translation = translation
+    }
+}
+
+public enum LrcLyricParser {
+    private static let tagPattern = #"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]"#
+
+    /// Parse standard LRC lyrics (plus optional translated LRC `tlyric`) into sorted lines.
+    /// Falls back to plain untimed lines when no LRC timestamps exist.
+    public static func parse(lyric: String, tlyric: String = "") -> [LrcLyricLine] {
+        let trimmed = lyric.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        let primaryTimed = extractTimedEntries(from: trimmed)
+        if primaryTimed.isEmpty {
+            let plainLines = trimmed
+                .components(separatedBy: .newlines)
+                .map { stripMetadataTags($0).trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            return plainLines.enumerated().map { idx, line in
+                LrcLyricLine(id: idx, time: nil, text: line)
+            }
+        }
+
+        let transTimed = extractTimedEntries(from: tlyric)
+        var transByCentisecond: [Int: String] = [:]
+        for entry in transTimed where !entry.text.isEmpty && entry.text != "//" {
+            let bucket = Int((entry.time * 100).rounded())
+            transByCentisecond[bucket] = entry.text
+        }
+
+        let sorted = primaryTimed
+            .filter { !$0.text.isEmpty }
+            .sorted { lhs, rhs in
+                if lhs.time == rhs.time {
+                    return lhs.order < rhs.order
+                }
+                return lhs.time < rhs.time
+            }
+
+        return sorted.enumerated().map { idx, item in
+            let bucket = Int((item.time * 100).rounded())
+            let matchedTrans = transByCentisecond[bucket]
+                ?? transByCentisecond[bucket - 1]
+                ?? transByCentisecond[bucket + 1]
+            let cleanTrans = (matchedTrans != nil && matchedTrans != item.text) ? matchedTrans : nil
+            return LrcLyricLine(id: idx, time: item.time, text: item.text, translation: cleanTrans)
+        }
+    }
+
+    /// Return the active line index for a playback position in seconds.
+    public static func activeLineIndex(in lines: [LrcLyricLine], at currentTime: Double) -> Int? {
+        guard !lines.isEmpty else { return nil }
+        var active: Int? = nil
+        let probe = max(0, currentTime) + 0.08
+        for (idx, line) in lines.enumerated() {
+            guard let t = line.time else { continue }
+            if t <= probe {
+                active = idx
+            } else {
+                break
+            }
+        }
+        return active
+    }
+
+    private struct TimedEntry {
+        let time: Double
+        let text: String
+        let order: Int
+    }
+
+    private static func extractTimedEntries(from raw: String) -> [TimedEntry] {
+        guard !raw.isEmpty,
+              let regex = try? NSRegularExpression(pattern: tagPattern)
+        else { return [] }
+
+        var entries: [TimedEntry] = []
+        var counter = 0
+
+        for rawLine in raw.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            let nsLine = line as NSString
+            let matches = regex.matches(in: line, range: NSRange(location: 0, length: nsLine.length))
+            guard !matches.isEmpty else { continue }
+
+            var timestamps: [Double] = []
+            var lastEnd = 0
+            for match in matches {
+                let minStr = nsLine.substring(with: match.range(at: 1))
+                let secStr = nsLine.substring(with: match.range(at: 2))
+                let fracRange = match.range(at: 3)
+                let fracStr = fracRange.location != NSNotFound ? nsLine.substring(with: fracRange) : "0"
+
+                let minutes = Double(minStr) ?? 0
+                let seconds = Double(secStr) ?? 0
+                let fracValue: Double
+                switch fracStr.count {
+                case 1: fracValue = (Double(fracStr) ?? 0) / 10.0
+                case 2: fracValue = (Double(fracStr) ?? 0) / 100.0
+                default: fracValue = (Double(fracStr) ?? 0) / 1000.0
+                }
+                timestamps.append(minutes * 60.0 + seconds + fracValue)
+                lastEnd = max(lastEnd, match.range.location + match.range.length)
+            }
+
+            let lyricBody = nsLine.substring(from: min(lastEnd, nsLine.length))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            for ts in timestamps {
+                entries.append(TimedEntry(time: ts, text: lyricBody, order: counter))
+                counter += 1
+            }
+        }
+        return entries
+    }
+
+    private static func stripMetadataTags(_ line: String) -> String {
+        line.replacingOccurrences(
+            of: #"^\[(ti|ar|al|by|offset|kana|total|hash|sign|qq|id):[^\]]*\]"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
     }
 }

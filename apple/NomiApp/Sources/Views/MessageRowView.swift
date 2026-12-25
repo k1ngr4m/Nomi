@@ -207,6 +207,15 @@ struct MessageRowView: View {
                 NomiMarkdownView(markdown: message.content)
             }
 
+            if let musicTracks = message.metadata.musicTracks, !musicTracks.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(musicTracks) { track in
+                        MusicTrackCardView(track: track, state: state)
+                    }
+                }
+                .padding(.top, 4)
+            }
+
             if let artifacts = message.metadata.artifacts, !artifacts.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(artifacts) { artifact in

@@ -20,6 +20,7 @@ class ActiveTurnSnapshot:
     content: str = ""
     used_skills: list[dict[str, Any]] = field(default_factory=list)
     artifacts: list[dict[str, Any]] = field(default_factory=list)
+    music_tracks: list[dict[str, Any]] = field(default_factory=list)
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -27,6 +28,7 @@ class ActiveTurnSnapshot:
             "content": self.content,
             "used_skills": self.used_skills,
             "artifacts": self.artifacts,
+            "music_tracks": self.music_tracks,
             "created_at": self.created_at.isoformat(),
         }
 
@@ -117,6 +119,13 @@ class StreamEventBus:
         snap = self._active_turns.get(user_id, {}).get(turn_id)
         if snap is not None:
             snap.artifacts.append(artifact)
+
+    def set_turn_music_tracks(
+        self, user_id: str, turn_id: str, tracks: list[dict[str, Any]]
+    ) -> None:
+        snap = self._active_turns.get(user_id, {}).get(turn_id)
+        if snap is not None:
+            snap.music_tracks = list(tracks)
 
     def finish_turn(self, user_id: str, turn_id: str) -> None:
         turns = self._active_turns.get(user_id)

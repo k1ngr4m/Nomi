@@ -92,6 +92,9 @@ public final class NomiAppState {
     // Baidu Netdisk (MCP)
     public var baiduNetdiskConfig: BaiduNetdiskConfig = BaiduNetdiskConfig()
 
+    // Music Connectors (NetEase, QQ Music, KuGou, Kuwo)
+    public var musicConfigs: [MusicPlatform: MusicPlatformConfig] = [:]
+
     // WeCom (企业微信)
     public var wecomConfig: WeComConfig = WeComConfig()
 
@@ -270,6 +273,7 @@ public final class NomiAppState {
             async let tencentMapTask = api.fetchTencentMapConfig()
             async let mcdonaldsTask = api.fetchMcDonaldsConfig()
             async let baiduNetdiskTask = api.fetchBaiduNetdiskConfig()
+            async let musicConfigsTask = api.fetchMusicConfigs()
             async let wecomTask = api.fetchWeComConfig()
             async let appleHealthTask = api.fetchAppleHealthSummary()
             async let healthWeeklyTask = api.fetchAppleHealthWeeklyReport()
@@ -296,6 +300,9 @@ public final class NomiAppState {
             self.tencentMapConfig = (try? await tencentMapTask) ?? TencentMapConfig()
             self.mcdonaldsConfig = (try? await mcdonaldsTask) ?? McDonaldsConfig()
             self.baiduNetdiskConfig = (try? await baiduNetdiskTask) ?? BaiduNetdiskConfig()
+            if let musicState = try? await musicConfigsTask {
+                self.applyMusicConnectorsState(musicState)
+            }
             self.wecomConfig = (try? await wecomTask) ?? WeComConfig()
             self.appleHealth = (try? await appleHealthTask) ?? AppleHealthState()
             self.appleHealthWeeklyReport = (try? await healthWeeklyTask) ?? nil
@@ -503,6 +510,7 @@ public final class NomiAppState {
         tencentMapConfig = TencentMapConfig()
         mcdonaldsConfig = McDonaldsConfig()
         baiduNetdiskConfig = BaiduNetdiskConfig()
+        musicConfigs = [:]
         wecomConfig = WeComConfig()
         appleHealth = AppleHealthState()
         photosState = PhotosState()
@@ -650,6 +658,10 @@ public final class NomiAppState {
                             list.append(artifact)
                             messages[idx].metadata.artifacts = list
                         }
+                    }
+                case let .musicTracks(tracks):
+                    if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
+                        messages[idx].metadata.musicTracks = tracks
                     }
                 case let .delta(text):
                     if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
@@ -1600,6 +1612,132 @@ public final class NomiAppState {
         }
     }
 
+    // MARK: - Music Connectors (4 Platforms)
+
+    private func applyMusicConnectorsState(_ state: MusicConnectorsState) {
+        var mapped: [MusicPlatform: MusicPlatformConfig] = [:]
+        for platform in MusicPlatform.allCases {
+            if let cfg = state.platforms[platform.rawValue] {
+                mapped[platform] = cfg
+            } else {
+                mapped[platform] = MusicPlatformConfig(platform: platform)
+            }
+        }
+        musicConfigs = mapped
+    }
+
+    public func musicConfig(for platform: MusicPlatform) -> MusicPlatformConfig {
+        musicConfigs[platform] ?? MusicPlatformConfig(platform: platform)
+    }
+
+    public func refreshMusicConfigs() async {
+        guard isConnected else { return }
+        if let state = try? await api.fetchMusicConfigs() {
+            applyMusicConnectorsState(state)
+        }
+    }
+
+    public func refreshMusicPlatformConfig(_ platform: MusicPlatform) async {
+        guard isConnected else { return }
+        if let cfg = try? await api.fetchMusicPlatformConfig(platform: platform) {
+            musicConfigs[platform] = cfg
+        }
+    }
+
+    public func connectMusicPlatform(
+        _ platform: MusicPlatform,
+        cookie: String = ""
+    ) async -> MusicPlatformConnectResult {
+        do {
+            let result = try await api.connectMusicPlatform(platform: platform, cookie: cookie)
+            musicConfigs[platform] = result.config
+            if result.ok {
+                showToast("已连接\(platform.displayName)")
+            }
+            return result
+        } catch {
+            return MusicPlatformConnectResult(
+                ok: false,
+                message: error.localizedDescription,
+                config: musicConfig(for: platform)
+            )
+        }
+    }
+
+    public func setMusicPlatformEnabled(_ platform: MusicPlatform, enabled: Bool) async {
+        var current = musicConfig(for: platform)
+        let previous = current.isEnabled
+        current.isEnabled = enabled
+        musicConfigs[platform] = current
+        do {
+            let updated = try await api.updateMusicPlatformConfig(
+                platform: platform,
+                isEnabled: enabled
+            )
+            musicConfigs[platform] = updated
+            showToast(enabled ? "已开启\(platform.displayName)" : "已暂停\(platform.displayName)")
+        } catch {
+            current.isEnabled = previous
+            musicConfigs[platform] = current
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func clearMusicPlatformCookie(_ platform: MusicPlatform) async {
+        do {
+            let updated = try await api.updateMusicPlatformConfig(
+                platform: platform,
+                clearCookie: true
+            )
+            musicConfigs[platform] = updated
+            showToast("已清除 Cookie，切换为公开曲库")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func testMusicPlatformConnection(
+        _ platform: MusicPlatform,
+        cookie: String = ""
+    ) async -> MusicPlatformTestResult {
+        do {
+            let res = try await api.testMusicPlatformConnection(platform: platform, cookie: cookie)
+            await refreshMusicPlatformConfig(platform)
+            return res
+        } catch {
+            return MusicPlatformTestResult(ok: false, message: error.localizedDescription)
+        }
+    }
+
+    public func deleteMusicPlatformConfig(_ platform: MusicPlatform) async {
+        do {
+            try await api.deleteMusicPlatformConfig(platform: platform)
+            musicConfigs[platform] = MusicPlatformConfig(platform: platform)
+            showToast("已断开\(platform.displayName)连接")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func resolveMusicPlayback(
+        track: MusicTrackCard,
+        bitrate: Int = 320,
+        includeLyric: Bool = true
+    ) async throws -> MusicPlaybackResolveResult {
+        try await api.resolveMusicPlayback(
+            track: track,
+            bitrate: bitrate,
+            includeLyric: includeLyric
+        )
+    }
+
+    public func fetchMusicLyric(
+        platform: MusicPlatform,
+        lyricID: String
+    ) async throws -> MusicLyricResult {
+        try await api.fetchMusicLyric(platform: platform, lyricID: lyricID)
+    }
+
     // MARK: - WeCom (企业微信)
 
     public func refreshWeComConfig() async {
@@ -1862,11 +2000,12 @@ public final class NomiAppState {
                 )
                 messages.append(placeholder)
             }
-        case let .turnSnapshot(turnID, content, usedSkills, artifacts, createdAt):
+        case let .turnSnapshot(turnID, content, usedSkills, artifacts, musicTracks, createdAt):
             let remoteID = "remote-\(turnID)"
             let meta = MessageMetadata(
                 usedSkills: usedSkills.isEmpty ? nil : usedSkills,
-                artifacts: artifacts.isEmpty ? nil : artifacts
+                artifacts: artifacts.isEmpty ? nil : artifacts,
+                musicTracks: musicTracks.isEmpty ? nil : musicTracks
             )
             if let idx = messages.firstIndex(where: { $0.id == remoteID }) {
                 messages[idx].content = content
@@ -1895,6 +2034,11 @@ public final class NomiAppState {
                     list.append(artifact)
                     messages[idx].metadata.artifacts = list
                 }
+            }
+        case let .musicTracks(turnID, tracks):
+            let remoteID = "remote-\(turnID)"
+            if let idx = messages.firstIndex(where: { $0.id == remoteID }) {
+                messages[idx].metadata.musicTracks = tracks
             }
         case let .delta(turnID, text):
             let remoteID = "remote-\(turnID)"

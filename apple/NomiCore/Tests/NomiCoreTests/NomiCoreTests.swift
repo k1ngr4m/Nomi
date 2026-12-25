@@ -881,4 +881,63 @@ struct NomiCoreTests {
         #expect(manager.currentAuthorizationState() == .unsupported)
         #endif
     }
+
+    @Test("LRC lyric parser merges bilingual translations and locates active line")
+    func lrcLyricParserAndActiveLine() {
+        let lrc = """
+        [ti:晴天]
+        [ar:周杰伦]
+        [00:00.00]故事的小黄花
+        [00:04.50]从出生那年就飘着
+        [00:09.20]童年的荡秋千
+        """
+        let tlrc = """
+        [00:00.00]The little yellow flower of the story
+        [00:04.50]Drifting since the year of birth
+        """
+        let lines = LrcLyricParser.parse(lyric: lrc, tlyric: tlrc)
+        #expect(lines.count == 3)
+        #expect(lines[0].text == "故事的小黄花")
+        #expect(lines[0].translation == "The little yellow flower of the story")
+        #expect(lines[1].time == 4.5)
+        #expect(lines[2].translation == nil)
+
+        #expect(LrcLyricParser.activeLineIndex(in: lines, at: 0.0) == 0)
+        #expect(LrcLyricParser.activeLineIndex(in: lines, at: 4.49) == 1)
+        #expect(LrcLyricParser.activeLineIndex(in: lines, at: 12.0) == 2)
+
+        // Plain untimed lyrics fallback
+        let plain = LrcLyricParser.parse(lyric: "第一句歌词\n第二句歌词")
+        #expect(plain.count == 2)
+        #expect(plain[0].time == nil)
+        #expect(LrcLyricParser.activeLineIndex(in: plain, at: 3.0) == nil)
+    }
+
+    @Test("MessageMetadata decodes music_tracks cards cleanly")
+    func messageMetadataDecodesMusicTracks() throws {
+        let json = """
+        {
+          "music_tracks": [
+            {
+              "id": "netease:186016",
+              "platform": "netease",
+              "platform_name": "网易云音乐",
+              "song_id": "186016",
+              "name": "晴天",
+              "artist": "周杰伦",
+              "album": "叶惠美",
+              "pic_id": "109951165793855495",
+              "url_id": "186016",
+              "lyric_id": "186016",
+              "cover_url": "https://p3.music.126.net/cover.jpg"
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+        let meta = try NomiJSON.makeDecoder().decode(MessageMetadata.self, from: json)
+        #expect(meta.musicTracks?.count == 1)
+        #expect(meta.musicTracks?.first?.platform == .netease)
+        #expect(meta.musicTracks?.first?.name == "晴天")
+        #expect(meta.musicTracks?.first?.platform.logoAssetName == "LogoNeteaseMusic")
+    }
 }

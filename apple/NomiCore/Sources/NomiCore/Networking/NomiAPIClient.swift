@@ -24,6 +24,7 @@ public enum StreamSSEChunk: Sendable {
     case userMessage(StreamMessage)
     case skillActivated([UsedSkillSummary])
     case artifactCreated(GeneratedArtifact)
+    case musicTracks([MusicTrackCard])
     case delta(String)
     case memoriesExtracted([MemoryItem])
     case done(StreamMessage)
@@ -37,10 +38,12 @@ public enum StreamSyncEvent: Sendable {
         content: String,
         usedSkills: [UsedSkillSummary],
         artifacts: [GeneratedArtifact],
+        musicTracks: [MusicTrackCard],
         createdAt: Date
     )
     case skillActivated(turnID: String, skills: [UsedSkillSummary])
     case artifactCreated(turnID: String, artifact: GeneratedArtifact)
+    case musicTracks(turnID: String, tracks: [MusicTrackCard])
     case delta(turnID: String, text: String)
     case done(turnID: String, message: StreamMessage)
     case messageDeleted(id: String)
@@ -426,6 +429,11 @@ public actor NomiAPIClient {
             if let artifact = try? decoder.decode(GeneratedArtifact.self, from: data) {
                 continuation.yield(.artifactCreated(artifact))
             }
+        case "music_tracks":
+            struct MusicPayload: Decodable { let tracks: [MusicTrackCard] }
+            if let payload = try? decoder.decode(MusicPayload.self, from: data) {
+                continuation.yield(.musicTracks(payload.tracks))
+            }
         case "delta":
             struct DeltaPayload: Decodable { let text: String }
             if let delta = try? decoder.decode(DeltaPayload.self, from: data) {
@@ -531,6 +539,7 @@ public actor NomiAPIClient {
                 let content: String
                 let used_skills: [UsedSkillSummary]?
                 let artifacts: [GeneratedArtifact]?
+                let music_tracks: [MusicTrackCard]?
                 let created_at: Date?
             }
             if let payload = try? decoder.decode(SnapshotPayload.self, from: data) {
@@ -540,6 +549,7 @@ public actor NomiAPIClient {
                         content: payload.content,
                         usedSkills: payload.used_skills ?? [],
                         artifacts: payload.artifacts ?? [],
+                        musicTracks: payload.music_tracks ?? [],
                         createdAt: payload.created_at ?? Date()
                     )
                 )
@@ -559,6 +569,14 @@ public actor NomiAPIClient {
             }
             if let payload = try? decoder.decode(ArtifactPayload.self, from: data) {
                 continuation.yield(.artifactCreated(turnID: payload.turn_id, artifact: payload.artifact))
+            }
+        case "music_tracks":
+            struct MusicSyncPayload: Decodable {
+                let turn_id: String
+                let tracks: [MusicTrackCard]
+            }
+            if let payload = try? decoder.decode(MusicSyncPayload.self, from: data) {
+                continuation.yield(.musicTracks(turnID: payload.turn_id, tracks: payload.tracks))
             }
         case "delta":
             struct DeltaPayload: Decodable {
@@ -1618,5 +1636,124 @@ public actor NomiAPIClient {
             throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
         }
         return data
+    }
+
+    // MARK: - Music Connectors (4 Platforms)
+
+    public func fetchMusicConfigs() async throws -> MusicConnectorsState {
+        let req = try makeRequest(path: "/api/music/configs")
+        return try await send(req)
+    }
+
+    public func fetchMusicPlatformConfig(platform: MusicPlatform) async throws -> MusicPlatformConfig {
+        let req = try makeRequest(path: "/api/music/\(platform.rawValue)/config")
+        return try await send(req)
+    }
+
+    public func connectMusicPlatform(
+        platform: MusicPlatform,
+        cookie: String = ""
+    ) async throws -> MusicPlatformConnectResult {
+        struct Body: Encodable {
+            let cookie: String
+        }
+        let body = try NomiJSON.makeEncoder().encode(Body(cookie: cookie))
+        let req = try makeRequest(
+            path: "/api/music/\(platform.rawValue)/connect",
+            method: "POST",
+            body: body
+        )
+        return try await send(req)
+    }
+
+    public func updateMusicPlatformConfig(
+        platform: MusicPlatform,
+        isEnabled: Bool? = nil,
+        clearCookie: Bool = false
+    ) async throws -> MusicPlatformConfig {
+        struct Body: Encodable {
+            let is_enabled: Bool?
+            let clear_cookie: Bool
+        }
+        let body = try NomiJSON.makeEncoder().encode(
+            Body(is_enabled: isEnabled, clear_cookie: clearCookie)
+        )
+        let req = try makeRequest(
+            path: "/api/music/\(platform.rawValue)/config",
+            method: "PUT",
+            body: body
+        )
+        return try await send(req)
+    }
+
+    public func deleteMusicPlatformConfig(platform: MusicPlatform) async throws {
+        let req = try makeRequest(path: "/api/music/\(platform.rawValue)/config", method: "DELETE")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 {
+            throw NomiAPIError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+    }
+
+    public func testMusicPlatformConnection(
+        platform: MusicPlatform,
+        cookie: String = ""
+    ) async throws -> MusicPlatformTestResult {
+        struct Body: Encodable {
+            let cookie: String
+        }
+        let body = try NomiJSON.makeEncoder().encode(Body(cookie: cookie))
+        let req = try makeRequest(
+            path: "/api/music/\(platform.rawValue)/test",
+            method: "POST",
+            body: body
+        )
+        return try await send(req)
+    }
+
+    public func resolveMusicPlayback(
+        track: MusicTrackCard,
+        bitrate: Int = 320,
+        includeLyric: Bool = true
+    ) async throws -> MusicPlaybackResolveResult {
+        struct Body: Encodable {
+            let platform: String
+            let song_id: String
+            let url_id: String
+            let pic_id: String
+            let lyric_id: String
+            let br: Int
+            let include_lyric: Bool
+        }
+        let body = try NomiJSON.makeEncoder().encode(
+            Body(
+                platform: track.platform.rawValue,
+                song_id: track.songID,
+                url_id: track.urlID,
+                pic_id: track.picID,
+                lyric_id: track.lyricID,
+                br: bitrate,
+                include_lyric: includeLyric
+            )
+        )
+        let req = try makeRequest(path: "/api/music/resolve", method: "POST", body: body)
+        return try await send(req)
+    }
+
+    public func fetchMusicLyric(
+        platform: MusicPlatform,
+        lyricID: String
+    ) async throws -> MusicLyricResult {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?")
+        let encoded = lyricID.addingPercentEncoding(withAllowedCharacters: allowed) ?? lyricID
+        let req = try makeRequest(path: "/api/music/\(platform.rawValue)/lyric?lyric_id=\(encoded)")
+        return try await send(req)
     }
 }
