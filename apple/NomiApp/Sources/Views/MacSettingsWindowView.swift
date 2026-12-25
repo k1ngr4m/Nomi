@@ -211,6 +211,22 @@ struct MacSettingsWindowView: View {
         .background(detailCanvas)
         .ignoresSafeArea(.container, edges: .top)
         .background(MacSettingsWindowConfigurator())
+        .onChange(of: state.navigateToStreamTrigger) { _, _ in
+            dismissWindow(id: MacWindowID.settings)
+            DispatchQueue.main.async {
+                if let mainWindow = NSApp.windows.first(where: { window in
+                    let isSettingsWindow = window.identifier?.rawValue.contains(MacWindowID.settings) == true
+                        || window.title == "设置"
+                    return !isSettingsWindow && window.canBecomeKey && (window.isVisible || window.isMiniaturized)
+                }) {
+                    if mainWindow.isMiniaturized {
+                        mainWindow.deminiaturize(nil)
+                    }
+                    mainWindow.makeKeyAndOrderFront(nil)
+                }
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
     }
 
     private func sidebarRow(_ item: MacSettingsSection) -> some View {

@@ -1160,6 +1160,55 @@ public actor NomiAPIClient {
         }
     }
 
+    // MARK: - Baidu Netdisk (MCP)
+
+    public func fetchBaiduNetdiskConfig() async throws -> BaiduNetdiskConfig {
+        let req = try makeRequest(path: "/api/baidu-netdisk/config")
+        return try await send(req)
+    }
+
+    public func connectBaiduNetdisk(token: String) async throws -> BaiduNetdiskConnectResult {
+        struct Body: Encodable {
+            let token: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(token: token))
+        let req = try makeRequest(path: "/api/baidu-netdisk/connect", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func updateBaiduNetdiskEnabled(_ isEnabled: Bool) async throws -> BaiduNetdiskConfig {
+        struct Body: Encodable {
+            let is_enabled: Bool
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(is_enabled: isEnabled))
+        let req = try makeRequest(path: "/api/baidu-netdisk/config", method: "PUT", body: data)
+        return try await send(req)
+    }
+
+    public func testBaiduNetdiskConnection(token: String = "") async throws -> BaiduNetdiskTestResult {
+        struct Body: Encodable {
+            let token: String
+        }
+        let data = try NomiJSON.makeEncoder().encode(Body(token: token))
+        let req = try makeRequest(path: "/api/baidu-netdisk/test", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func deleteBaiduNetdiskConfig() async throws {
+        let req = try makeRequest(path: "/api/baidu-netdisk/config", method: "DELETE")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 {
+            throw NomiAPIError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+    }
+
     // MARK: - Tencent Map (MCP)
 
     public func fetchTencentMapConfig() async throws -> TencentMapConfig {

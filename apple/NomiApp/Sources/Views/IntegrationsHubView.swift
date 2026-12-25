@@ -225,8 +225,14 @@ struct IntegrationsHubView: View {
                         || "docs".contains(q)
                         || "mcp".contains(q)
                         || "qq".contains(q)
+                    let showBaiduNetdisk = q.isEmpty
+                        || "百度网盘百度云度盘网盘文件搜索语义检索分享容量云盘办公协作".contains(q)
+                        || "baidu".contains(q)
+                        || "netdisk".contains(q)
+                        || "pan".contains(q)
+                        || "mcp".contains(q)
 
-                    if showWeCom || showTencentDocs || !filteredMailSpecs.isEmpty {
+                    if showWeCom || showTencentDocs || showBaiduNetdisk || !filteredMailSpecs.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("办公协作")
                                 .font(.caption.weight(.semibold))
@@ -247,6 +253,15 @@ struct IntegrationsHubView: View {
                                     TencentDocsIntegrationDetailView(state: state)
                                 } label: {
                                     tencentDocsIntegrationRow
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            if showBaiduNetdisk {
+                                NavigationLink {
+                                    BaiduNetdiskIntegrationDetailView(state: state)
+                                } label: {
+                                    baiduNetdiskIntegrationRow
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -569,6 +584,48 @@ struct IntegrationsHubView: View {
 
     private var mcdonaldsSubtitle: String {
         "查积分和优惠券，点餐下单"
+    }
+
+    private var baiduNetdiskSubtitle: String {
+        "搜索文件、查摘要与管理网盘"
+    }
+
+    private var baiduNetdiskIntegrationRow: some View {
+        HStack(spacing: 14) {
+            baiduNetdiskBadge(size: 44, cornerRadius: 12)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("百度网盘")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(baiduNetdiskSubtitle)
+                    .font(.caption)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if state.baiduNetdiskConfig.isConnected && state.baiduNetdiskConfig.isEnabled {
+                Image(systemName: "checkmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color.green)
+                    .frame(width: 32, height: 32)
+                    .background(Color.green.opacity(0.16), in: Circle())
+            } else {
+                Image(systemName: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                    .frame(width: 32, height: 32)
+                    .background(NomiTheme.hairline.opacity(0.6), in: Circle())
+            }
+        }
+        .padding(14)
+        .background(integrationCardFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(integrationCardBorder, lineWidth: 0.65)
+        )
     }
 
     private var icostIntegrationRow: some View {
@@ -7905,5 +7962,848 @@ private struct ICostManageSheet: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
         )
+    }
+}
+
+// MARK: - Baidu Netdisk (百度网盘 MCP)
+
+private enum BaiduNetdiskConnectStep {
+    case consent
+    case token
+}
+
+private struct BaiduNetdiskPromptCard: Identifiable {
+    let id: String
+    let title: String
+    let description: String
+    let draftPrompt: String
+
+    static let presets: [BaiduNetdiskPromptCard] = [
+        BaiduNetdiskPromptCard(
+            id: "semantic-search",
+            title: "按语义找资料并看摘要",
+            description: "直接用自然语言搜网盘里的文档、图片或视频，快速查看文件内容摘要与路径。",
+            draftPrompt: "帮我在百度网盘里搜一下最近和工作方案或会议纪要相关的文档，并列出路径和摘要。"
+        ),
+        BaiduNetdiskPromptCard(
+            id: "quota-and-recent",
+            title: "查看网盘容量与目录",
+            description: "一眼查看剩余存储空间，快速浏览指定目录下的最新文件。",
+            draftPrompt: "帮我查一下百度网盘剩余容量，并看看根目录最近修改的文件有哪些。"
+        ),
+        BaiduNetdiskPromptCard(
+            id: "organize-files",
+            title: "新建目录与整理归档",
+            description: "按主题创建文件夹并整理文件；删除文件或创建外链分享前会先向你确认。",
+            draftPrompt: "帮我在百度网盘根目录看看有哪些散落的文档，给我一份整理归档建议（先不要删除任何文件）。"
+        ),
+    ]
+}
+
+private func baiduNetdiskBadge(size: CGFloat, cornerRadius: CGFloat) -> some View {
+    officialLogoBadge("LogoBaiduNetdisk", size: size, cornerRadius: cornerRadius)
+}
+
+private struct BaiduNetdiskIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    @State private var showConnectFlow: Bool = false
+    @State private var initialFlowStep: BaiduNetdiskConnectStep = .consent
+    @State private var showManageSheet: Bool = false
+    @State private var pendingDraftAfterConnect: String?
+
+    private var config: BaiduNetdiskConfig {
+        state.baiduNetdiskConfig
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(spacing: 14) {
+                    baiduNetdiskBadge(size: 64, cornerRadius: 16)
+
+                    VStack(spacing: 6) {
+                        Text("百度网盘")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text("搜索文件、查摘要与管理网盘")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+
+                    if config.isConnected {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(config.isEnabled ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(connectedBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                showManageSheet = true
+                            } label: {
+                                Text("管理连接")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                initialFlowStep = .token
+                                showConnectFlow = true
+                            } label: {
+                                Text("更新 Token")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.canvas)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.inkPrimary, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 2)
+
+                        if !config.lastError.isEmpty {
+                            Text(config.lastError)
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.accent)
+                                .multilineTextAlignment(.center)
+                                .padding(.top, 2)
+                        }
+                    } else {
+                        Button {
+                            pendingDraftAfterConnect = nil
+                            initialFlowStep = .consent
+                            showConnectFlow = true
+                        } label: {
+                            Text("连接")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NomiTheme.canvas)
+                                .padding(.horizontal, 30)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("为你推荐")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(BaiduNetdiskPromptCard.presets) { card in
+                        recommendedCardView(card)
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        .integrationDetailHeader(title: "百度网盘")
+        .task {
+            await state.refreshBaiduNetdiskConfig()
+        }
+        .sheet(isPresented: $showConnectFlow) {
+            BaiduNetdiskConnectFlowSheet(
+                state: state,
+                initialStep: initialFlowStep
+            ) {
+                if let draft = pendingDraftAfterConnect {
+                    pendingDraftAfterConnect = nil
+                    state.openStreamWithDraft(draft)
+                }
+            }
+            .presentationDetents([.fraction(0.68), .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showManageSheet) {
+            BaiduNetdiskManageSheet(state: state) {
+                showManageSheet = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    initialFlowStep = .token
+                    showConnectFlow = true
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var connectedBadgeText: String {
+        if !config.isEnabled {
+            return "已暂停"
+        }
+        if config.toolCount > 0 {
+            return "已连接 · \(config.toolCount) 项能力"
+        }
+        return "已连接"
+    }
+
+    private func recommendedCardView(_ card: BaiduNetdiskPromptCard) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                baiduNetdiskBadge(size: 24, cornerRadius: 6)
+                Text(card.title)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+            }
+
+            Text(card.description)
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                if config.isConnected && config.isEnabled {
+                    state.openStreamWithDraft(card.draftPrompt)
+                } else if config.isConnected && !config.isEnabled {
+                    showManageSheet = true
+                } else {
+                    pendingDraftAfterConnect = card.draftPrompt
+                    initialFlowStep = .consent
+                    showConnectFlow = true
+                }
+            } label: {
+                Text("试试看")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.canvas)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 9)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+        )
+    }
+}
+
+private struct BaiduNetdiskConnectFlowSheet: View {
+    @Bindable var state: NomiAppState
+    let initialStep: BaiduNetdiskConnectStep
+    var onConnected: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @State private var step: BaiduNetdiskConnectStep = .consent
+    @State private var tokenInput: String = ""
+    @State private var isTokenVisible: Bool = false
+    @State private var isVerifying: Bool = false
+    @State private var errorMessage: String?
+
+    private var authURL: URL {
+        URL(string: state.baiduNetdiskConfig.authURL)
+            ?? URL(string: "https://openapi.baidu.com/oauth/2.0/authorize?response_type=token&client_id=QHOuRXiepJBMjtk0esLhrPoNlQyYd0mF&redirect_uri=oob&scope=basic,netdisk")!
+    }
+
+    private var canSubmit: Bool {
+        !tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isVerifying
+    }
+
+    var body: some View {
+        Group {
+            switch step {
+            case .consent:
+                consentStepView
+            case .token:
+                tokenStepView
+            }
+        }
+        .background(NomiTheme.canvas)
+        .onAppear {
+            step = initialStep
+        }
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 520)
+        #endif
+    }
+
+    private var consentStepView: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                VStack(spacing: 10) {
+                    baiduNetdiskBadge(size: 56, cornerRadius: 14)
+
+                    Text("百度网盘")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                }
+                .padding(.top, 22)
+
+                VStack(alignment: .leading, spacing: 18) {
+                    consentRow(
+                        icon: "folder.badge.magnifyingglass",
+                        title: "权限范围与安全护栏",
+                        desc: "Nomi 可检索网盘文件、查看摘要与容量，并按你的要求新建文件夹、移动或重命名。删除文件与创建外链分享前会先请用户确认。"
+                    )
+                    consentRow(
+                        icon: "clock",
+                        title: "个人体验授权说明",
+                        desc: "使用百度网盘官方个人体验 OAuth 通道获取 Access Token（约 30 天有效），到期后重新授权粘贴即可。"
+                    )
+                    consentRow(
+                        icon: "lock",
+                        title: "加密存储",
+                        desc: "Token 加密保存在你的 Nomi 服务器中，可随时断开或在百度授权管理中撤销。"
+                    )
+                }
+                .padding(.horizontal, 6)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 16)
+        }
+        .safeAreaInset(edge: .bottom) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    step = .token
+                }
+            } label: {
+                Text("继续")
+                    .font(.headline)
+                    .foregroundStyle(NomiTheme.canvas)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 24)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
+            .background(NomiTheme.canvas)
+        }
+        .overlay(alignment: .topTrailing) {
+            IntegrationSheetCloseButton { dismiss() }
+                .padding(.top, 16)
+                .padding(.trailing, 16)
+        }
+    }
+
+    private func consentRow(icon: String, title: String, desc: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.body.weight(.medium))
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .frame(width: 24, height: 24)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(desc)
+                    .font(.footnote)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var tokenStepView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                ZStack {
+                    Text("连接百度网盘")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+
+                    HStack {
+                        Spacer()
+                        IntegrationSheetCloseButton { dismiss() }
+                    }
+                }
+                .padding(.top, 12)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("1. 打开百度网盘授权页并点击「授权」。")
+                    Text("2. 复制跳转后的完整地址栏链接（或其中的 access_token）。")
+                    Text("3. 粘贴到下方并验证连接。")
+                }
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+
+                Button {
+                    openURL(authURL)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up.right.square")
+                        Text("打开百度网盘授权页")
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color(red: 0.16, green: 0.48, blue: 0.96))
+                }
+                .buttonStyle(.plain)
+
+                HStack(spacing: 10) {
+                    Group {
+                        if isTokenVisible {
+                            TextField("粘贴跳转链接或 Access Token", text: $tokenInput)
+                        } else {
+                            SecureField("粘贴跳转链接或 Access Token", text: $tokenInput)
+                        }
+                    }
+                    .textFieldStyle(.plain)
+                    .font(.body)
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+
+                    Button {
+                        isTokenVisible.toggle()
+                    } label: {
+                        Image(systemName: isTokenVisible ? "eye" : "eye.slash")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 13)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(NomiTheme.hairline, lineWidth: 0.8)
+                )
+
+                if let errorMessage {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.accent)
+                            .padding(.top, 2)
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(NomiTheme.accent)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(NomiTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 16)
+        }
+        .safeAreaInset(edge: .bottom) {
+            Button {
+                Task { await verifyAndConnect() }
+            } label: {
+                HStack(spacing: 8) {
+                    if isVerifying {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(NomiTheme.canvas)
+                    }
+                    Text(isVerifying ? "正在验证..." : "验证并连接")
+                        .font(.headline)
+                }
+                .foregroundStyle(canSubmit ? NomiTheme.canvas : NomiTheme.inkSecondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 15)
+                .background(
+                    canSubmit ? NomiTheme.inkPrimary : NomiTheme.hairline.opacity(0.8),
+                    in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSubmit)
+            .padding(.horizontal, 24)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
+            .background(NomiTheme.canvas)
+        }
+    }
+
+    private func verifyAndConnect() async {
+        let trimmed = tokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        isVerifying = true
+        errorMessage = nil
+        defer { isVerifying = false }
+
+        let result = await state.connectBaiduNetdisk(token: trimmed)
+        if result.ok {
+            dismiss()
+            onConnected?()
+        } else {
+            errorMessage = result.message
+        }
+    }
+}
+
+private struct BaiduNetdiskManageSheet: View {
+    @Bindable var state: NomiAppState
+    let onReplaceToken: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @State private var isTesting: Bool = false
+    @State private var testFeedback: String?
+    @State private var testIsError: Bool = false
+    @State private var showTools: Bool = false
+    @State private var showDisconnectConfirm: Bool = false
+
+    private var config: BaiduNetdiskConfig {
+        state.baiduNetdiskConfig
+    }
+
+    private var statusSummary: String {
+        if !config.isEnabled {
+            return "已暂停"
+        }
+        if config.toolCount > 0 {
+            return "已开启 · \(config.toolCount) 项能力"
+        }
+        return "已开启"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Text("管理百度网盘")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                HStack {
+                    Spacer()
+                    IntegrationSheetCloseButton { dismiss() }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
+
+            ScrollView {
+                VStack(spacing: 14) {
+                    // Status & Switch Card
+                    VStack(spacing: 0) {
+                        HStack(spacing: 14) {
+                            baiduNetdiskBadge(size: 44, cornerRadius: 12)
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("百度网盘")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(config.isEnabled ? Color.green : Color.orange)
+                                        .frame(width: 7, height: 7)
+                                    Text(statusSummary)
+                                        .font(.caption)
+                                        .foregroundStyle(NomiTheme.inkSecondary)
+                                }
+                            }
+
+                            Spacer()
+
+                            Toggle("", isOn: Binding(
+                                get: { config.isEnabled },
+                                set: { newValue in
+                                    Task { await state.setBaiduNetdiskEnabled(newValue) }
+                                }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .tint(NomiTheme.accent)
+                        }
+                        .padding(16)
+
+                        if let testFeedback {
+                            Divider()
+                                .overlay(NomiTheme.hairline.opacity(0.7))
+                                .padding(.horizontal, 16)
+
+                            HStack(spacing: 8) {
+                                Image(systemName: testIsError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(testIsError ? NomiTheme.accent : Color.green)
+                                Text(testFeedback)
+                                    .font(.caption)
+                                    .foregroundStyle(testIsError ? NomiTheme.accent : NomiTheme.inkSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 11)
+                        }
+                    }
+                    .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7)
+                    )
+
+                    // Collapsible Capabilities Card
+                    if config.toolCount > 0 {
+                        VStack(spacing: 0) {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    showTools.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "square.grid.2x2")
+                                        .font(.subheadline)
+                                        .foregroundStyle(NomiTheme.inkSecondary)
+                                        .frame(width: 20)
+
+                                    Text("可用能力")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(NomiTheme.inkPrimary)
+
+                                    Spacer()
+
+                                    Text("\(config.toolCount) 项")
+                                        .font(.caption)
+                                        .foregroundStyle(NomiTheme.inkSecondary)
+
+                                    Image(systemName: showTools ? "chevron.up" : "chevron.down")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(NomiTheme.inkSecondary)
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 14)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if showTools {
+                                Divider()
+                                    .overlay(NomiTheme.hairline.opacity(0.7))
+                                    .padding(.horizontal, 16)
+
+                                LazyVGrid(
+                                    columns: [GridItem(.adaptive(minimum: 100), spacing: 8)],
+                                    alignment: .leading,
+                                    spacing: 8
+                                ) {
+                                    ForEach(config.toolNames, id: \.self) { tool in
+                                        Text(Self.displayName(for: tool))
+                                            .font(.caption)
+                                            .foregroundStyle(NomiTheme.inkSecondary)
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(
+                                                NomiTheme.elevated,
+                                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            )
+                                    }
+                                }
+                                .padding(14)
+                            }
+                        }
+                        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7)
+                        )
+                    }
+
+                    // Actions Group Card
+                    VStack(spacing: 0) {
+                        actionRow(
+                            icon: "arrow.clockwise",
+                            title: isTesting ? "正在测试连接..." : "测试连接",
+                            trailing: isTesting ? .spinner : .chevron,
+                            isDisabled: isTesting
+                        ) {
+                            Task { await runTest() }
+                        }
+
+                        Divider()
+                            .overlay(NomiTheme.hairline.opacity(0.7))
+                            .padding(.leading, 48)
+
+                        actionRow(
+                            icon: "key",
+                            title: "更新 Token",
+                            trailing: .chevron
+                        ) {
+                            onReplaceToken()
+                        }
+
+                        if let revokeURL = URL(string: config.revokeURL) {
+                            Divider()
+                                .overlay(NomiTheme.hairline.opacity(0.7))
+                                .padding(.leading, 48)
+
+                            actionRow(
+                                icon: "person.badge.shield.checkmark",
+                                title: "百度授权管理",
+                                trailing: .external
+                            ) {
+                                openURL(revokeURL)
+                            }
+                        }
+                    }
+                    .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(NomiTheme.hairline.opacity(0.75), lineWidth: 0.7)
+                    )
+
+                    // Destructive Action
+                    Button {
+                        showDisconnectConfirm = true
+                    } label: {
+                        Text("断开连接")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.red)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(
+                                Color.red.opacity(0.10),
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(Color.red.opacity(0.22), lineWidth: 0.7)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+            }
+        }
+        .background(NomiTheme.canvas)
+        .confirmationDialog(
+            "断开百度网盘连接？",
+            isPresented: $showDisconnectConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("断开连接", role: .destructive) {
+                Task {
+                    await state.deleteBaiduNetdiskConfig()
+                    dismiss()
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清除服务器上加密保存的 Access Token，不会影响你网盘中的文件。")
+        }
+        #if os(macOS)
+        .frame(width: 420)
+        .frame(minHeight: 410, maxHeight: 560)
+        #endif
+    }
+
+    private enum ActionRowTrailing {
+        case chevron
+        case external
+        case spinner
+    }
+
+    private func actionRow(
+        icon: String,
+        title: String,
+        trailing: ActionRowTrailing,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.subheadline)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .frame(width: 20)
+
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+
+                Spacer()
+
+                switch trailing {
+                case .chevron:
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkSecondary.opacity(0.7))
+                case .external:
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkSecondary.opacity(0.7))
+                case .spinner:
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+    }
+
+    private static func displayName(for tool: String) -> String {
+        switch tool {
+        case "file_list": return "目录列表"
+        case "file_doc_list": return "文档列表"
+        case "file_image_list": return "图片列表"
+        case "file_video_list": return "视频列表"
+        case "file_meta": return "文件详情"
+        case "file_keyword_search": return "关键词搜索"
+        case "file_semantics_search": return "语义搜索"
+        case "make_dir": return "新建文件夹"
+        case "file_copy": return "复制文件"
+        case "file_move": return "移动文件"
+        case "file_rename": return "重命名"
+        case "file_del": return "删除（需确认）"
+        case "file_sharelink_set": return "外链分享（需确认）"
+        case "file_sharelink_list": return "分享列表"
+        case "file_sharelink_download": return "分享下载"
+        case "file_sharelink_transfer": return "分享转存"
+        case "file_sharelink_verify": return "提取码校验"
+        case "file_sharelink_taskquery": return "转存任务查询"
+        case "file_content_get": return "读取文件内容"
+        case "file_content_create": return "文本上传"
+        case "file_upload", "file_upload_by_url": return "文件上传"
+        case "file_download": return "文件下载"
+        case "get_quota": return "网盘容量"
+        case "user_info": return "账户信息"
+        default: return tool
+        }
+    }
+
+    private func runTest() async {
+        isTesting = true
+        testFeedback = nil
+        defer { isTesting = false }
+        let res = await state.testBaiduNetdiskConnection()
+        testIsError = !res.ok
+        testFeedback = res.message
     }
 }

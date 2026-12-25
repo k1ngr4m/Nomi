@@ -1825,6 +1825,102 @@ public struct McDonaldsTestResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct BaiduNetdiskConfig: Codable, Sendable, Equatable {
+    public var isConnected: Bool
+    public var isEnabled: Bool
+    public var hasToken: Bool
+    public var serverName: String
+    public var toolCount: Int
+    public var toolNames: [String]
+    public var connectedAt: Date?
+    public var lastVerifiedAt: Date?
+    public var lastError: String
+    public var authURL: String
+    public var revokeURL: String
+
+    enum CodingKeys: String, CodingKey {
+        case isConnected = "is_connected"
+        case isEnabled = "is_enabled"
+        case hasToken = "has_token"
+        case serverName = "server_name"
+        case toolCount = "tool_count"
+        case toolNames = "tool_names"
+        case connectedAt = "connected_at"
+        case lastVerifiedAt = "last_verified_at"
+        case lastError = "last_error"
+        case authURL = "auth_url"
+        case revokeURL = "revoke_url"
+    }
+
+    public init(
+        isConnected: Bool = false,
+        isEnabled: Bool = false,
+        hasToken: Bool = false,
+        serverName: String = "",
+        toolCount: Int = 0,
+        toolNames: [String] = [],
+        connectedAt: Date? = nil,
+        lastVerifiedAt: Date? = nil,
+        lastError: String = "",
+        authURL: String = "https://openapi.baidu.com/oauth/2.0/authorize?response_type=token&client_id=QHOuRXiepJBMjtk0esLhrPoNlQyYd0mF&redirect_uri=oob&scope=basic,netdisk",
+        revokeURL: String = "https://passport.baidu.com/v6/appAuthority"
+    ) {
+        self.isConnected = isConnected
+        self.isEnabled = isEnabled
+        self.hasToken = hasToken
+        self.serverName = serverName
+        self.toolCount = toolCount
+        self.toolNames = toolNames
+        self.connectedAt = connectedAt
+        self.lastVerifiedAt = lastVerifiedAt
+        self.lastError = lastError
+        self.authURL = authURL
+        self.revokeURL = revokeURL
+    }
+}
+
+public struct BaiduNetdiskConnectResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let config: BaiduNetdiskConfig
+
+    public init(ok: Bool, message: String, config: BaiduNetdiskConfig = BaiduNetdiskConfig()) {
+        self.ok = ok
+        self.message = message
+        self.config = config
+    }
+}
+
+public struct BaiduNetdiskTestResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let serverName: String
+    public let toolCount: Int
+    public let toolNames: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case message
+        case serverName = "server_name"
+        case toolCount = "tool_count"
+        case toolNames = "tool_names"
+    }
+
+    public init(
+        ok: Bool,
+        message: String,
+        serverName: String = "",
+        toolCount: Int = 0,
+        toolNames: [String] = []
+    ) {
+        self.ok = ok
+        self.message = message
+        self.serverName = serverName
+        self.toolCount = toolCount
+        self.toolNames = toolNames
+    }
+}
+
 public struct TencentMapConfig: Codable, Sendable, Equatable {
     public var isConnected: Bool
     public var isEnabled: Bool

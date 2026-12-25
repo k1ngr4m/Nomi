@@ -15,6 +15,7 @@
 		AA000106 /* Sources/Views/MessageRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000106 /* Sources/Views/MessageRowView.swift */; };
 		AA000107 /* Sources/Views/MemoryDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000107 /* Sources/Views/MemoryDrawerView.swift */; };
 		AA000108 /* Sources/Views/SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000108 /* Sources/Views/SettingsView.swift */; };
+		AA000111 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB000111 /* Assets.xcassets */; };
 		AA000112 /* Sources/Views/IntegrationsHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000112 /* Sources/Views/IntegrationsHubView.swift */; };
 		AA000114 /* Sources/Views/AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000114 /* Sources/Views/AuthView.swift */; };
 		AA000116 /* Sources/Views/ConnectedDevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000116 /* Sources/Views/ConnectedDevicesView.swift */; };
@@ -27,7 +28,6 @@
 		AA000123 /* Sources/Views/MacSettingsWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000123 /* Sources/Views/MacSettingsWindowView.swift */; };
 		AA000124 /* Sources/Views/SkillsHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000124 /* Sources/Views/SkillsHubView.swift */; };
 		AA000125 /* Sources/Views/SkillCreatorAndImportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000125 /* Sources/Views/SkillCreatorAndImportViews.swift */; };
-		AA000111 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB000111 /* Assets.xcassets */; };
 		AA000201 /* NomiCore in Frameworks */ = {isa = PBXBuildFile; productRef = CC000201 /* NomiCore */; };
 /* End PBXBuildFile section */
 
@@ -41,8 +41,12 @@
 		BB000106 /* Sources/Views/MessageRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MessageRowView.swift; sourceTree = "<group>"; };
 		BB000107 /* Sources/Views/MemoryDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MemoryDrawerView.swift; sourceTree = "<group>"; };
 		BB000108 /* Sources/Views/SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/SettingsView.swift; sourceTree = "<group>"; };
+		BB000109 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB000110 /* Nomi.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Nomi.entitlements; sourceTree = "<group>"; };
+		BB000111 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB000112 /* Sources/Views/IntegrationsHubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/IntegrationsHubView.swift; sourceTree = "<group>"; };
 		BB000114 /* Sources/Views/AuthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/AuthView.swift; sourceTree = "<group>"; };
+		BB000115 /* Nomi-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Nomi-iOS.entitlements"; sourceTree = "<group>"; };
 		BB000116 /* Sources/Views/ConnectedDevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/ConnectedDevicesView.swift; sourceTree = "<group>"; };
 		BB000117 /* Sources/Views/NomiMarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/NomiMarkdownView.swift; sourceTree = "<group>"; };
 		BB000118 /* Sources/Views/MemoryNoteViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MemoryNoteViews.swift; sourceTree = "<group>"; };
@@ -53,10 +57,6 @@
 		BB000123 /* Sources/Views/MacSettingsWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MacSettingsWindowView.swift; sourceTree = "<group>"; };
 		BB000124 /* Sources/Views/SkillsHubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/SkillsHubView.swift; sourceTree = "<group>"; };
 		BB000125 /* Sources/Views/SkillCreatorAndImportViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/SkillCreatorAndImportViews.swift; sourceTree = "<group>"; };
-		BB000109 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		BB000110 /* Nomi.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Nomi.entitlements; sourceTree = "<group>"; };
-		BB000115 /* Nomi-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Nomi-iOS.entitlements"; sourceTree = "<group>"; };
-		BB000111 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -265,7 +265,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Nomi.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 26;
+				CURRENT_PROJECT_VERSION = 29;
 				DEVELOPMENT_TEAM = WA7U45K5KU;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -304,7 +304,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Nomi.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 26;
+				CURRENT_PROJECT_VERSION = 29;
 				DEVELOPMENT_TEAM = WA7U45K5KU;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;

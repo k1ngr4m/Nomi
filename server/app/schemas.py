@@ -634,6 +634,50 @@ class McDonaldsTestResponse(BaseModel):
     tool_names: list[str] = Field(default_factory=list)
 
 
+class BaiduNetdiskConfigOut(BaseModel):
+    is_connected: bool = False
+    is_enabled: bool = False
+    has_token: bool = False
+    server_name: str = ""
+    tool_count: int = 0
+    tool_names: list[str] = Field(default_factory=list)
+    connected_at: datetime | None = None
+    last_verified_at: datetime | None = None
+    last_error: str = ""
+    auth_url: str = (
+        "https://openapi.baidu.com/oauth/2.0/authorize"
+        "?response_type=token&client_id=QHOuRXiepJBMjtk0esLhrPoNlQyYd0mF"
+        "&redirect_uri=oob&scope=basic,netdisk"
+    )
+    revoke_url: str = "https://passport.baidu.com/v6/appAuthority"
+
+
+class BaiduNetdiskConnectRequest(BaseModel):
+    token: str = Field(..., min_length=1, max_length=4000)
+
+
+class BaiduNetdiskConnectResponse(BaseModel):
+    ok: bool
+    message: str
+    config: BaiduNetdiskConfigOut
+
+
+class BaiduNetdiskConfigUpdateIn(BaseModel):
+    is_enabled: bool | None = None
+
+
+class BaiduNetdiskTestRequest(BaseModel):
+    token: str = Field(default="", max_length=4000)
+
+
+class BaiduNetdiskTestResponse(BaseModel):
+    ok: bool
+    message: str
+    server_name: str = ""
+    tool_count: int = 0
+    tool_names: list[str] = Field(default_factory=list)
+
+
 class WeComConfigOut(BaseModel):
     is_connected: bool = False
     is_enabled: bool = False

@@ -321,6 +321,9 @@ private struct MacChatPaneView: View {
                 }
                 .onChange(of: state.navigateToStreamTrigger) { _, _ in
                     isComposerFocused = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        isComposerFocused = true
+                    }
                     withAnimation(.easeOut(duration: 0.2)) {
                         proxy.scrollTo("mac-stream-bottom-anchor", anchor: .bottom)
                     }

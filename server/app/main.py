@@ -18,6 +18,7 @@ from app.routers import (
     apple_health,
     artifacts,
     auth,
+    baidu_netdisk,
     briefings,
     calendar,
     devices,
@@ -172,6 +173,7 @@ def create_app() -> FastAPI:
     app.include_router(tencent_docs.router)
     app.include_router(tencent_map.router)
     app.include_router(mcdonalds.router)
+    app.include_router(baidu_netdisk.router)
     app.include_router(icost.router)
     app.include_router(wecom.router)
     app.include_router(apple_health.router)

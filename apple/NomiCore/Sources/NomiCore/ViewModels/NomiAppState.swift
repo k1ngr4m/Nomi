@@ -89,6 +89,9 @@ public final class NomiAppState {
     // McDonald's China (MCP)
     public var mcdonaldsConfig: McDonaldsConfig = McDonaldsConfig()
 
+    // Baidu Netdisk (MCP)
+    public var baiduNetdiskConfig: BaiduNetdiskConfig = BaiduNetdiskConfig()
+
     // WeCom (企业微信)
     public var wecomConfig: WeComConfig = WeComConfig()
 
@@ -266,6 +269,7 @@ public final class NomiAppState {
             async let tencentDocsTask = api.fetchTencentDocsConfig()
             async let tencentMapTask = api.fetchTencentMapConfig()
             async let mcdonaldsTask = api.fetchMcDonaldsConfig()
+            async let baiduNetdiskTask = api.fetchBaiduNetdiskConfig()
             async let wecomTask = api.fetchWeComConfig()
             async let appleHealthTask = api.fetchAppleHealthSummary()
             async let healthWeeklyTask = api.fetchAppleHealthWeeklyReport()
@@ -291,6 +295,7 @@ public final class NomiAppState {
             self.tencentDocsConfig = (try? await tencentDocsTask) ?? TencentDocsConfig()
             self.tencentMapConfig = (try? await tencentMapTask) ?? TencentMapConfig()
             self.mcdonaldsConfig = (try? await mcdonaldsTask) ?? McDonaldsConfig()
+            self.baiduNetdiskConfig = (try? await baiduNetdiskTask) ?? BaiduNetdiskConfig()
             self.wecomConfig = (try? await wecomTask) ?? WeComConfig()
             self.appleHealth = (try? await appleHealthTask) ?? AppleHealthState()
             self.appleHealthWeeklyReport = (try? await healthWeeklyTask) ?? nil
@@ -497,6 +502,7 @@ public final class NomiAppState {
         tencentDocsConfig = TencentDocsConfig()
         tencentMapConfig = TencentMapConfig()
         mcdonaldsConfig = McDonaldsConfig()
+        baiduNetdiskConfig = BaiduNetdiskConfig()
         wecomConfig = WeComConfig()
         appleHealth = AppleHealthState()
         photosState = PhotosState()
@@ -1530,6 +1536,65 @@ public final class NomiAppState {
             try await api.deleteMcDonaldsConfig()
             mcdonaldsConfig = McDonaldsConfig()
             showToast("已断开麦当劳连接")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - Baidu Netdisk (MCP)
+
+    public func refreshBaiduNetdiskConfig() async {
+        guard isConnected else { return }
+        if let fetched = try? await api.fetchBaiduNetdiskConfig() {
+            baiduNetdiskConfig = fetched
+        }
+    }
+
+    public func connectBaiduNetdisk(token: String) async -> BaiduNetdiskConnectResult {
+        do {
+            let result = try await api.connectBaiduNetdisk(token: token)
+            baiduNetdiskConfig = result.config
+            if result.ok {
+                showToast("已连接百度网盘")
+            }
+            return result
+        } catch {
+            return BaiduNetdiskConnectResult(
+                ok: false,
+                message: error.localizedDescription,
+                config: baiduNetdiskConfig
+            )
+        }
+    }
+
+    public func setBaiduNetdiskEnabled(_ enabled: Bool) async {
+        let previous = baiduNetdiskConfig.isEnabled
+        baiduNetdiskConfig.isEnabled = enabled
+        do {
+            let updated = try await api.updateBaiduNetdiskEnabled(enabled)
+            baiduNetdiskConfig = updated
+            showToast(enabled ? "已开启百度网盘连接器" : "已暂停百度网盘连接器")
+        } catch {
+            baiduNetdiskConfig.isEnabled = previous
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func testBaiduNetdiskConnection(token: String = "") async -> BaiduNetdiskTestResult {
+        do {
+            let result = try await api.testBaiduNetdiskConnection(token: token)
+            await refreshBaiduNetdiskConfig()
+            return result
+        } catch {
+            return BaiduNetdiskTestResult(ok: false, message: error.localizedDescription)
+        }
+    }
+
+    public func deleteBaiduNetdiskConfig() async {
+        do {
+            try await api.deleteBaiduNetdiskConfig()
+            baiduNetdiskConfig = BaiduNetdiskConfig()
+            showToast("已断开百度网盘连接")
         } catch {
             errorBanner = error.localizedDescription
         }

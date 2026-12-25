@@ -29,6 +29,7 @@ from app.services.memory_service import (
 from app.services.settings_service import get_preferences, resolve_provider_spec
 from app.services.location_service import format_location_for_prompt, get_latest_location
 from app.services.mcdonalds_service import fetch_mcdonalds_context_for_chat
+from app.services.baidu_netdisk_service import fetch_baidu_netdisk_context_for_chat
 from app.services.icost_service import fetch_icost_context_for_chat
 from app.services.tencent_docs_service import fetch_tencent_docs_context_for_chat
 from app.services.tencent_map_service import fetch_tencent_map_context_for_chat
@@ -394,6 +395,7 @@ async def _stream_user_turn_body(
     last_turn_used_tencent_map = False
     last_turn_used_wecom = False
     last_turn_used_mcdonalds = False
+    last_turn_used_baidu_netdisk = False
     last_turn_used_icost = False
     last_turn_used_skills: list[str] = []
     for row in reversed(history_rows):
@@ -411,6 +413,8 @@ async def _stream_user_turn_body(
                         last_turn_used_wecom = True
                     if prev_meta.get("mcdonalds_used"):
                         last_turn_used_mcdonalds = True
+                    if prev_meta.get("baidu_netdisk_used"):
+                        last_turn_used_baidu_netdisk = True
                     if prev_meta.get("icost_used"):
                         last_turn_used_icost = True
                     raw_used_skills = prev_meta.get("used_skills")
@@ -477,6 +481,17 @@ async def _stream_user_turn_body(
         latest_location=latest_location,
         recent_messages=recent_pairs,
         last_turn_used_mcdonalds=last_turn_used_mcdonalds,
+        provider=provider,
+        router=router,
+    )
+
+    baidu_netdisk_text, baidu_netdisk_used = await fetch_baidu_netdisk_context_for_chat(
+        db=db,
+        user_id=user_id,
+        user_text=trimmed_content,
+        now_local=now_local,
+        recent_messages=recent_pairs,
+        last_turn_used_netdisk=last_turn_used_baidu_netdisk,
         provider=provider,
         router=router,
     )
@@ -562,6 +577,7 @@ async def _stream_user_turn_body(
         tencent_map_text=tencent_map_text,
         wecom_text=wecom_text,
         mcdonalds_text=mcdonalds_text,
+        baidu_netdisk_text=baidu_netdisk_text,
         icost_text=icost_text,
         profile_text=profile_text,
         skills_text=skills_prompt_text,
@@ -624,6 +640,8 @@ async def _stream_user_turn_body(
         metadata["wecom_used"] = wecom_used
     if mcdonalds_used:
         metadata["mcdonalds_used"] = mcdonalds_used
+    if baidu_netdisk_used:
+        metadata["baidu_netdisk_used"] = baidu_netdisk_used
     if icost_used:
         metadata["icost_used"] = icost_used
     if used_skill_summaries:

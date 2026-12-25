@@ -16,6 +16,7 @@ def build_stream_system_prompt(
     tencent_map_text: str = "",
     wecom_text: str = "",
     mcdonalds_text: str = "",
+    baidu_netdisk_text: str = "",
     icost_text: str = "",
     profile_text: str = "",
     skills_text: str = "",
@@ -81,6 +82,14 @@ def build_stream_system_prompt(
         if mcdonalds_text
         else ""
     )
+    baidu_netdisk_section = (
+        f"\n## 百度网盘实时调用结果（MCP）\n{baidu_netdisk_text}\n"
+        "- 请严格基于以上百度网盘 MCP 接口实际返回的文件列表、详情摘要、语义搜索结果、容量信息或操作回执回答用户，切勿编造文件路径、fsid、文件大小、内容摘要或分享链接。\n"
+        "- 若返回了多个候选文件且尚未明确是哪一份，请清晰列出文件名、路径与类型供用户确认。\n"
+        "- 除非上述工具结果已实际完成新建、移动、重命名、上传、删除或创建分享链接操作，否则不得声称已执行；若安全护栏拦截了删除或外链分享操作，请清晰列出拟操作的文件路径与影响，请用户明确确认后再执行。\n"
+        if baidu_netdisk_text
+        else ""
+    )
     icost_section = (
         f"\n## iCost 记账与收支数据（只读同步）\n{icost_text}\n"
         "- 请严格基于以上 iCost 真实同步的账单与聚合统计回答用户的查账、花费统计、分类对比、资产或预算问题，切勿编造未提供的金额、日期或消费记录。\n"
@@ -130,7 +139,7 @@ def build_stream_system_prompt(
 
 ## 当前位置
 {location_text or "暂无上报的位置信息。"}
-{weather_section}{health_section}{photos_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}{icost_section}{skills_section}{skill_tools_section}
+{weather_section}{health_section}{photos_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}{baidu_netdisk_section}{icost_section}{skills_section}{skill_tools_section}
 ## 今日简报摘要
 {briefing_text or "今日尚未生成简报。"}
 """
