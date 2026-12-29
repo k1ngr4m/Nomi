@@ -640,6 +640,83 @@ class McDonaldsTestResponse(BaseModel):
     tool_names: list[str] = Field(default_factory=list)
 
 
+class SfExpressParcelOut(BaseModel):
+    waybill_no: str
+    label: str = ""
+    status_text: str = "暂无轨迹"
+    last_opcode: str = ""
+    last_remark: str = ""
+    last_accept_address: str = ""
+    last_accept_time: str = ""
+    promise_time: str = ""
+    is_delivered: bool = False
+    last_queried_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class SfExpressConfigOut(BaseModel):
+    is_connected: bool = False
+    is_enabled: bool = False
+    has_check_word: bool = False
+    partner_id: str = ""
+    environment: Literal["production", "sandbox"] = "production"
+    default_check_phone: str = ""
+    has_monthly_card: bool = False
+    monthly_card_masked: str = ""
+    tracked_parcel_count: int = 0
+    active_parcel_count: int = 0
+    connected_at: datetime | None = None
+    last_verified_at: datetime | None = None
+    last_error: str = ""
+    console_url: str = "https://open.sf-express.com/"
+    doc_url: str = "https://open.sf-express.com/developSupport/734349"
+
+
+class SfExpressConnectRequest(BaseModel):
+    partner_id: str = Field(..., min_length=1, max_length=120)
+    check_word: str = Field(default="", max_length=256)
+    environment: Literal["production", "sandbox"] = "production"
+    default_check_phone: str = Field(default="", max_length=120)
+    monthly_card: str = Field(default="", max_length=64)
+
+
+class SfExpressConnectResponse(BaseModel):
+    ok: bool
+    message: str
+    config: SfExpressConfigOut
+
+
+class SfExpressConfigUpdateIn(BaseModel):
+    is_enabled: bool | None = None
+    environment: Literal["production", "sandbox"] | None = None
+    default_check_phone: str | None = Field(default=None, max_length=120)
+    monthly_card: str | None = Field(default=None, max_length=64)
+
+
+class SfExpressTestRequest(BaseModel):
+    partner_id: str = Field(default="", max_length=120)
+    check_word: str = Field(default="", max_length=256)
+    environment: Literal["production", "sandbox"] | None = None
+
+
+class SfExpressTestResponse(BaseModel):
+    ok: bool
+    message: str
+    environment: Literal["production", "sandbox"] = "production"
+    auth_mode: str = "oauth2"
+
+
+class SfExpressParcelListResponse(BaseModel):
+    parcels: list[SfExpressParcelOut] = Field(default_factory=list)
+
+
+class SfExpressParcelRefreshResponse(BaseModel):
+    ok: bool
+    message: str
+    refreshed_count: int = 0
+    parcels: list[SfExpressParcelOut] = Field(default_factory=list)
+
+
 class BaiduNetdiskConfigOut(BaseModel):
     is_connected: bool = False
     is_enabled: bool = False

@@ -423,3 +423,33 @@ class VodWatchHistory(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, index=True
     )
+
+
+class SfExpressParcel(Base):
+    """Per-user tracked SF Express waybill snapshot."""
+
+    __tablename__ = "sf_express_parcels"
+    __table_args__ = (
+        UniqueConstraint("user_id", "waybill_no", name="uq_sf_parcel_user_waybill"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    waybill_no: Mapped[str] = mapped_column(String(64), index=True)
+    label: Mapped[str] = mapped_column(String(120), default="")
+    check_phone: Mapped[str] = mapped_column(String(64), default="")
+    status_text: Mapped[str] = mapped_column(String(32), default="暂无轨迹")
+    last_opcode: Mapped[str] = mapped_column(String(32), default="")
+    last_remark: Mapped[str] = mapped_column(Text, default="")
+    last_accept_address: Mapped[str] = mapped_column(String(120), default="")
+    last_accept_time: Mapped[str] = mapped_column(String(40), default="")
+    promise_time: Mapped[str] = mapped_column(String(40), default="")
+    is_delivered: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    routes_json: Mapped[str] = mapped_column(Text, default="[]")
+    last_queried_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, index=True
+    )

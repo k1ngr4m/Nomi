@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import VodSource, VodWatchHistory
+from app.llm.router import LLMRouter, ProviderSpec, llm_router
 from app.schemas import (
     VodAlternateSourceOut,
     VodDetailResponse,
@@ -930,17 +931,48 @@ async def delete_watch_history(
 # Chat Intent Detection & Context Injection
 # ---------------------------------------------------------------------------
 
+_STRONG_VOD_NOUN_RE = re.compile(
+    r"(看电影|看剧|追剧|点播|影视|电影|电视剧|剧集|连续剧|"
+    r"动漫|番剧|综艺|纪录片|影片|美剧|韩剧|日剧|英剧|港剧|台剧|泰剧|国产剧|"
+    r"剧场版|院线|大片|片源|在线看|在线播放|vod)",
+    re.IGNORECASE,
+)
+
+_SOFT_VOD_WATCH_RE = re.compile(
+    r"(想看|要看|给我看|全集|第[一二三四五六七八九十\d]+季)",
+    re.IGNORECASE,
+)
+
+_EXPLICIT_VOD_RE = re.compile(
+    r"(想看|要看|给我看|看电影|看剧|追剧|点播|影视|电影|电视剧|剧集|连续剧|"
+    r"动漫|番剧|综艺|纪录片|影片|美剧|韩剧|日剧|英剧|港剧|台剧|泰剧|国产剧|"
+    r"剧场版|院线|大片|全集|片源|在线看|在线播放|第[一二三四五六七八九十\d]+季|vod)",
+    re.IGNORECASE,
+)
+
+# Generic verbs ("帮我找/搜一下/播放") may only trigger VOD when the message has no
+# non-VOD indicators and looks like a media title (never bare "查一下" or "资源").
+_GENERIC_VOD_TRIGGER_RE = re.compile(
+    r"(帮我找|帮我搜|搜一下|搜一搜|搜索|找一下|播放|放一下)",
+    re.IGNORECASE,
+)
+
 _VOD_TRIGGER_RE = re.compile(
-    r"(想看|要看|给我看|帮我找|帮我搜|搜一下|搜一搜|搜索|找一下|查一下|播放|放一下|看电影|看剧|追剧|点播|影视|动漫|综艺|纪录片|vod|资源)",
+    r"(想看|要看|给我看|看电影|看剧|追剧|点播|影视|电影|电视剧|剧集|连续剧|"
+    r"动漫|番剧|综艺|纪录片|影片|美剧|韩剧|日剧|英剧|港剧|台剧|泰剧|国产剧|"
+    r"剧场版|院线|大片|全集|片源|在线看|在线播放|vod|"
+    r"帮我找|帮我搜|搜一下|搜一搜|搜索|找一下|播放|放一下)",
     re.IGNORECASE,
 )
 
 _MUSIC_EXCLUDE_RE = re.compile(
-    r"(听歌|听音乐|放首歌|一首歌|单曲|专辑|歌手|歌词|网易云|QQ音乐|酷狗|酷我|汽水音乐|BGM)",
+    r"(听歌|听音乐|放首歌|放一首|播一首|来一首|一首歌|单曲|专辑|歌手|歌词|歌单|曲库|"
+    r"网易云|QQ音乐|QQ\s*音乐|酷狗|酷我|汽水音乐|BGM|试听)",
     re.IGNORECASE,
 )
 
 _QUOTED_TITLE_RE = re.compile(r"[《「“\"']([^《》「」“”\"']{1,40})[》」”\"']")
+_BOOK_TITLE_RE = re.compile(r"《([^《》]{1,32})》")
 
 _STRIP_PREFIX_RE = re.compile(
     r"^(请问|麻烦|帮我|给我|请|我想|我要|可以|能不能|顺便|再|重新|去)?\s*"
@@ -952,27 +984,74 @@ _STRIP_PREFIX_RE = re.compile(
 )
 
 _STRIP_SUFFIX_RE = re.compile(
-    r"\s*(电影|电视剧|剧集|连续剧|动漫|番剧|综艺|纪录片|影片|视频|资源|在线看|在线播放|播放|能看吗|有吗|有没有|吗|吧|呢|啊|呀|\?|？|!|！|。)+$",
+    r"\s*(电影|电视剧|剧集|连续剧|动漫|番剧|综艺|纪录片|影片|视频|资源|片源|"
+    r"在线看|在线播放|播放|能看吗|有吗|有没有|吗|吧|呢|啊|呀|\?|？|!|！|。)+$",
     re.IGNORECASE,
 )
 
-
 _NON_VOD_EXCLUDE_RE = re.compile(
     r"(天气|气温|下雨|降雨|台风|空气质量|雾霾|日出|日落|"
-    r"邮件|邮箱|收件箱|日程|日历|提醒事项|待办|会议|"
+    r"邮件|邮箱|收件箱|日程|日历|提醒事项|提醒|待办|会议|"
     r"账单|记账|花销|花费|消费|支出|收入|预算|iCost|"
     r"地图|导航|路线|怎么去|打车|地铁|公交|周边|附近|"
     r"文档|表格|Excel|CSV|PDF|PPT|网盘|百度网盘|企业微信|企微|"
     r"麦当劳|优惠券|汉堡|点餐|外卖|"
+    r"快递|物流|顺丰|运单|单号|包裹|寄件|收件|派送|签收|运费|时效|"
+    r"中通|圆通|韵达|申通|极兔|邮政|EMS|"
+    r"航班|机票|高铁|火车|车次|酒店|门票|景点|医院|挂号|"
     r"健康|睡眠|步数|心率|运动|跑步|体重|血压|"
-    r"相册|照片|截图|自拍|股票|基金|汇率|新闻|翻译|代码|报错|bug)",
+    r"相册|照片|截图|自拍|图片|录音|语音|音频|"
+    r"股票|基金|汇率|新闻|翻译|代码|报错|bug|"
+    r"合同|发票|报销|简历|密码|账号|手机号|电话|地址|官网|链接|"
+    r"攻略|教程|菜谱|做法|价格|多少钱|资料|文件|附件|纪要|报告)",
     re.IGNORECASE,
 )
 
-_EXPLICIT_VOD_RE = re.compile(
-    r"(想看|要看|给我看|看电影|看剧|追剧|点播|影视|电影|电视剧|剧集|连续剧|动漫|番剧|综艺|纪录片|影片|vod)",
-    re.IGNORECASE,
+# Tracking numbers, order IDs, phone numbers, long numeric/alphanumeric codes
+_NON_VOD_CODE_RE = re.compile(r"(?:[A-Za-z]{1,4}\d{6,}|\d{7,})")
+
+# Conversational / non-title phrases that should not pass as a bare unquoted movie title
+_NON_TITLE_PHRASE_RE = re.compile(
+    r"(我的|最新|进度|状态|情况|详情|信息|记录|历史|通知|消息|"
+    r"今天|明天|昨天|上周|下周|这个月|上个月|最近|刚刚|"
+    r"怎么|为什么|多少|哪里|几点|什么|是否|有没有|能不能|可以吗|"
+    r"[，,。！？?!；;：:])"
 )
+
+_VOD_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
+
+
+def has_explicit_vod_intent(user_text: str) -> bool:
+    """Return True only when user_text explicitly expresses video/VOD intent."""
+    text = (user_text or "").strip()
+    if not text or _MUSIC_EXCLUDE_RE.search(text):
+        return False
+    if _STRONG_VOD_NOUN_RE.search(text):
+        return True
+    if _SOFT_VOD_WATCH_RE.search(text) and not _NON_VOD_EXCLUDE_RE.search(text) and not _NON_VOD_CODE_RE.search(text):
+        return True
+    return False
+
+
+def _is_vod_card_relevant(query: str, card: VodMediaCard) -> bool:
+    """Filter out unrelated MacCMS fallback results whose title does not match query."""
+    q_norm = _normalize_title_key(query)
+    t_norm = _normalize_title_key(card.title)
+    if not q_norm or not t_norm:
+        return False
+    if q_norm in t_norm:
+        return True
+    if len(t_norm) >= 2 and t_norm in q_norm:
+        return True
+
+    # Character / alphanumeric token overlap check
+    q_chars = [ch for ch in q_norm if ch.isalnum()]
+    if not q_chars:
+        return False
+    t_set = set(t_norm)
+    matched = sum(1 for ch in q_chars if ch in t_set)
+    ratio = matched / len(q_chars)
+    return matched >= 2 and ratio >= 0.6
 
 
 def extract_vod_search_query(user_text: str) -> str | None:
@@ -981,16 +1060,19 @@ def extract_vod_search_query(user_text: str) -> str | None:
         return None
     if _MUSIC_EXCLUDE_RE.search(text):
         return None
-    if not _VOD_TRIGGER_RE.search(text):
-        return None
-    # Block false positives on generic verbs ("帮我找/查一下/搜索") when query is clearly non-VOD
-    if not _EXPLICIT_VOD_RE.search(text) and _NON_VOD_EXCLUDE_RE.search(text):
-        return None
+
+    explicit = has_explicit_vod_intent(text)
+    if not explicit:
+        if not _GENERIC_VOD_TRIGGER_RE.search(text):
+            return None
+        if _NON_VOD_EXCLUDE_RE.search(text) or _NON_VOD_CODE_RE.search(text):
+            return None
 
     quoted = _QUOTED_TITLE_RE.search(text)
+    has_book_title = bool(_BOOK_TITLE_RE.search(text))
     if quoted:
         candidate = quoted.group(1).strip()
-        if candidate:
+        if candidate and not _NON_VOD_CODE_RE.search(candidate):
             return candidate
 
     candidate = text
@@ -1002,9 +1084,72 @@ def extract_vod_search_query(user_text: str) -> str | None:
     candidate = _STRIP_SUFFIX_RE.sub("", candidate).strip()
     candidate = candidate.strip("《》「」“”\"'()（）")
 
-    if not candidate or len(candidate) > 40:
+    if not candidate:
         return None
+    if not explicit and not has_book_title:
+        if len(candidate) < 2 or len(candidate) > 16:
+            return None
+        if _NON_TITLE_PHRASE_RE.search(candidate) or _NON_VOD_EXCLUDE_RE.search(candidate):
+            return None
+    elif len(candidate) > 40:
+        return None
+
     return candidate
+
+
+async def _confirm_ambiguous_vod_intent_with_llm(
+    user_text: str,
+    candidate_query: str,
+    recent_messages: list[tuple[str, str]] | None,
+    provider: ProviderSpec,
+    router: LLMRouter,
+) -> str | None:
+    """Confirm via LLM whether an ambiguous search request is genuinely a VOD video query."""
+    recent_ctx = ""
+    if recent_messages:
+        recent_ctx = "\n".join(
+            f"{'用户' if role == 'user' else '助理'}：{msg[:160]}"
+            for role, msg in recent_messages[-4:]
+        )
+
+    prompt = (
+        "请判断用户的最新消息是否是在请求查找、观看或点播【电影、电视剧、动漫、综艺、纪录片等影视视频作品】。\n"
+        "硬性规则：\n"
+        "- 仅当用户明确想搜影视剧/电影/动漫/综艺/纪录片资源或播放影片时，返回 is_vod=true，并给出最简洁的片名 query。\n"
+        "- 如果用户是在查快递/物流/单号、查天气/路线/日程/邮件/账单、找文件/文档/资料/书籍/文章/教程、"
+        "听歌/找音乐、技术问答或日常闲聊，必须返回 {\"is_vod\": false, \"query\": \"\"}。\n"
+        "仅输出纯 JSON，不要输出任何额外解释。\n"
+        f"最近对话：\n{recent_ctx or '（无）'}\n"
+        f"用户最新消息：{user_text}\n"
+        f"候选关键词：{candidate_query}\n"
+        '返回格式：{"is_vod": true, "query": "片名"}'
+    )
+
+    try:
+        raw = await asyncio.wait_for(
+            router.complete_chat(
+                provider,
+                [{"role": "user", "content": prompt}],
+                temperature=0.0,
+            ),
+            timeout=6.0,
+        )
+        cleaned = (raw or "").strip()
+        m = _VOD_JSON_FENCE_RE.search(cleaned)
+        if m:
+            cleaned = m.group(1).strip()
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start >= 0 and end > start:
+            cleaned = cleaned[start : end + 1]
+        parsed = json.loads(cleaned)
+        if not isinstance(parsed, dict) or not parsed.get("is_vod"):
+            return None
+        confirmed = str(parsed.get("query") or candidate_query).strip()
+        return confirmed or None
+    except Exception as exc:
+        logger.warning("Ambiguous VOD intent confirmation failed: %s", exc)
+        return None
 
 
 async def fetch_vod_context_for_chat(
@@ -1013,6 +1158,8 @@ async def fetch_vod_context_for_chat(
     user_text: str,
     recent_messages: list[tuple[str, str]] | None = None,
     last_turn_used_vod: bool = False,
+    provider: ProviderSpec | None = None,
+    router: LLMRouter = llm_router,
 ) -> tuple[str, bool, list[VodMediaCard]]:
     """Detect VOD search intent in chat, query enabled sources, and return
     (prompt_context_text, vod_used, vod_cards)."""
@@ -1024,6 +1171,20 @@ async def fetch_vod_context_for_chat(
     if not query:
         return "", False, []
 
+    explicit = has_explicit_vod_intent(user_text)
+    if not explicit and not last_turn_used_vod:
+        if provider is not None and provider.api_key.strip():
+            confirmed = await _confirm_ambiguous_vod_intent_with_llm(
+                user_text=user_text,
+                candidate_query=query,
+                recent_messages=recent_messages,
+                provider=provider,
+                router=router,
+            )
+            if not confirmed:
+                return "", False, []
+            query = confirmed
+
     search_res = await search_vod_across_sources(
         db=db,
         user_id=user_id,
@@ -1031,14 +1192,21 @@ async def fetch_vod_context_for_chat(
         limit=6,
     )
 
+    relevant_items = [
+        item for item in search_res.items if _is_vod_card_relevant(query, item)
+    ]
+
+    if not relevant_items and not explicit and not last_turn_used_vod:
+        return "", False, []
+
     lines: list[str] = [
         f"已为用户在 {state.enabled_count} 个已启用的 VOD 影视源中搜索「{query}」。"
     ]
-    if search_res.items:
+    if relevant_items:
         lines.append(
-            f"共匹配到 {len(search_res.items)} 部影片（客户端已同步渲染可点击播放的影视卡片，请简洁介绍结果并引导点击卡片直接播放/选集，不要罗列冗长的 m3u8 原始链接）："
+            f"共匹配到 {len(relevant_items)} 部影片（客户端已同步渲染可点击播放的影视卡片，请简洁介绍结果并引导点击卡片直接播放/选集，不要罗列冗长的 m3u8 原始链接）："
         )
-        for idx, item in enumerate(search_res.items, start=1):
+        for idx, item in enumerate(relevant_items, start=1):
             meta_parts = [p for p in [item.year, item.type_name, item.remarks] if p]
             meta_str = " · ".join(meta_parts) if meta_parts else "影视"
             alt_str = (
@@ -1057,4 +1225,4 @@ async def fetch_vod_context_for_chat(
             )
             lines.append(f"部分源请求异常：{err_summary}")
 
-    return "\n".join(lines), True, search_res.items
+    return "\n".join(lines), True, relevant_items

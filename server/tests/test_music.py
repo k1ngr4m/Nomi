@@ -369,3 +369,46 @@ def test_should_attempt_music_for_chat_conversational_followups() -> None:
     assert fn("帮我播放一下这个视频", recent_messages=[], last_turn_used_music=False) is False
     assert fn("明天天气怎么样", recent_messages=[("user", "搜歌")], last_turn_used_music=True) is False
 
+    # Regression: topic switch after music turns must not trigger QQ Music / NetEase
+    assert (
+        fn(
+            "帮我查一下我的顺丰单号 SF1583550484706 的最新物流进度。",
+            recent_messages=[("user", "放一首周杰伦的晴天"), ("assistant", "已为你找到《晴天》")],
+            last_turn_used_music=True,
+        )
+        is False
+    )
+    assert (
+        fn(
+            "帮我写一封请假说明吧，明天家里有点事需要休息一天。",
+            recent_messages=[("user", "搜歌"), ("assistant", "你想听什么歌？")],
+            last_turn_used_music=True,
+        )
+        is False
+    )
+    assert (
+        fn(
+            "帮我查一下国家大歌剧院怎么去",
+            recent_messages=[],
+            last_turn_used_music=False,
+        )
+        is False
+    )
+    assert (
+        fn(
+            "帮我搜一下谷歌账号怎么找回",
+            recent_messages=[],
+            last_turn_used_music=False,
+        )
+        is False
+    )
+    # Explicit music follow-up after a music turn still works
+    assert (
+        fn(
+            "换一首周杰伦的",
+            recent_messages=[("user", "放一首晴天"), ("assistant", "已为你找到《晴天》")],
+            last_turn_used_music=True,
+        )
+        is True
+    )
+

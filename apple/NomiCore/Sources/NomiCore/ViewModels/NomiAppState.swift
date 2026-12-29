@@ -91,6 +91,10 @@ public final class NomiAppState {
     // Tencent Map (MCP)
     public var tencentMapConfig: TencentMapConfig = TencentMapConfig()
 
+    // SF Express (OpenAPI)
+    public var sfExpressConfig: SFExpressConfig = SFExpressConfig()
+    public var sfExpressParcels: [SFExpressParcel] = []
+
     // McDonald's China (MCP)
     public var mcdonaldsConfig: McDonaldsConfig = McDonaldsConfig()
 
@@ -357,6 +361,7 @@ public final class NomiAppState {
                 async let qweatherTask = self.api.fetchQWeatherConfig()
                 async let tencentDocsTask = self.api.fetchTencentDocsConfig()
                 async let tencentMapTask = self.api.fetchTencentMapConfig()
+                async let sfExpressTask = self.api.fetchSFExpressConfig()
                 async let mcdonaldsTask = self.api.fetchMcDonaldsConfig()
                 async let baiduNetdiskTask = self.api.fetchBaiduNetdiskConfig()
                 async let musicConfigsTask = self.api.fetchMusicConfigs()
@@ -374,6 +379,7 @@ public final class NomiAppState {
                 self.qweatherConfig = (try? await qweatherTask) ?? QWeatherConfig()
                 self.tencentDocsConfig = (try? await tencentDocsTask) ?? TencentDocsConfig()
                 self.tencentMapConfig = (try? await tencentMapTask) ?? TencentMapConfig()
+                self.sfExpressConfig = (try? await sfExpressTask) ?? SFExpressConfig()
                 self.mcdonaldsConfig = (try? await mcdonaldsTask) ?? McDonaldsConfig()
                 self.baiduNetdiskConfig = (try? await baiduNetdiskTask) ?? BaiduNetdiskConfig()
                 if let musicState = try? await musicConfigsTask {
@@ -595,6 +601,8 @@ public final class NomiAppState {
         qweatherConfig = QWeatherConfig()
         tencentDocsConfig = TencentDocsConfig()
         tencentMapConfig = TencentMapConfig()
+        sfExpressConfig = SFExpressConfig()
+        sfExpressParcels = []
         mcdonaldsConfig = McDonaldsConfig()
         baiduNetdiskConfig = BaiduNetdiskConfig()
         musicConfigs = [:]
@@ -2151,6 +2159,141 @@ public final class NomiAppState {
             try await api.deleteTencentMapConfig()
             tencentMapConfig = TencentMapConfig()
             showToast("已断开腾讯地图连接")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - SF Express (OpenAPI)
+
+    public func refreshSFExpressConfig() async {
+        guard isConnected else { return }
+        if let fetched = try? await api.fetchSFExpressConfig() {
+            sfExpressConfig = fetched
+        }
+    }
+
+    public func refreshSFExpressParcelList() async {
+        guard isConnected else { return }
+        if let parcels = try? await api.fetchSFExpressParcels() {
+            sfExpressParcels = parcels
+        }
+    }
+
+    public func connectSFExpress(
+        partnerId: String,
+        checkWord: String,
+        environment: SFExpressEnvironment,
+        defaultCheckPhone: String,
+        monthlyCard: String
+    ) async -> SFExpressConnectResult {
+        do {
+            let result = try await api.connectSFExpress(
+                partnerId: partnerId,
+                checkWord: checkWord,
+                environment: environment,
+                defaultCheckPhone: defaultCheckPhone,
+                monthlyCard: monthlyCard
+            )
+            sfExpressConfig = result.config
+            if result.ok {
+                showToast("已连接顺丰速运")
+                await refreshSFExpressParcelList()
+            }
+            return result
+        } catch {
+            return SFExpressConnectResult(
+                ok: false,
+                message: error.localizedDescription,
+                config: sfExpressConfig
+            )
+        }
+    }
+
+    public func setSFExpressEnabled(_ enabled: Bool) async {
+        let previous = sfExpressConfig.isEnabled
+        sfExpressConfig.isEnabled = enabled
+        do {
+            let updated = try await api.updateSFExpressConfig(isEnabled: enabled)
+            sfExpressConfig = updated
+            showToast(enabled ? "已开启顺丰速运连接器" : "已暂停顺丰速运连接器")
+        } catch {
+            sfExpressConfig.isEnabled = previous
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func updateSFExpressEnvironment(_ env: SFExpressEnvironment) async {
+        let previous = sfExpressConfig.environment
+        sfExpressConfig.environment = env
+        do {
+            let updated = try await api.updateSFExpressConfig(environment: env)
+            sfExpressConfig = updated
+            showToast("已切换至\(env.displayName)")
+        } catch {
+            sfExpressConfig.environment = previous
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func testSFExpressConnection(
+        partnerId: String = "",
+        checkWord: String = "",
+        environment: SFExpressEnvironment? = nil
+    ) async -> SFExpressTestResult {
+        do {
+            let result = try await api.testSFExpressConnection(
+                partnerId: partnerId,
+                checkWord: checkWord,
+                environment: environment
+            )
+            if partnerId.isEmpty && checkWord.isEmpty {
+                await refreshSFExpressConfig()
+            }
+            return result
+        } catch {
+            return SFExpressTestResult(
+                ok: false,
+                message: error.localizedDescription,
+                environment: environment ?? sfExpressConfig.environment
+            )
+        }
+    }
+
+    public func deleteSFExpressConfig() async {
+        do {
+            try await api.deleteSFExpressConfig()
+            sfExpressConfig = SFExpressConfig()
+            showToast("已断开顺丰速运连接")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func refreshActiveSFExpressParcels() async -> SFExpressParcelRefreshResult {
+        do {
+            let result = try await api.refreshSFExpressParcels()
+            sfExpressParcels = result.parcels
+            await refreshSFExpressConfig()
+            if result.ok {
+                showToast(result.message)
+            }
+            return result
+        } catch {
+            return SFExpressParcelRefreshResult(
+                ok: false,
+                message: error.localizedDescription,
+                refreshedCount: 0,
+                parcels: sfExpressParcels
+            )
+        }
+    }
+
+    public func deleteSFExpressParcel(waybillNo: String) async {
+        do {
+            try await api.deleteSFExpressParcel(waybillNo: waybillNo)
+            sfExpressParcels.removeAll { $0.waybillNo == waybillNo }
+            await refreshSFExpressConfig()
         } catch {
             errorBanner = error.localizedDescription
         }

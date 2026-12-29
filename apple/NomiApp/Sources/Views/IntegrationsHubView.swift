@@ -310,13 +310,27 @@ struct IntegrationsHubView: View {
                         || "icost记账账单账本开销支出收入预算资产财务对账生活出行生活服务".contains(q)
                         || "icost".contains(q)
                         || "cost".contains(q)
+                    let showSFExpress = q.isEmpty
+                        || "顺丰速运顺风快递物流单号包裹查件派送运费时效丰桥生活出行生活服务".contains(q)
+                        || "sf".contains(q)
+                        || "express".contains(q)
+                        || "kuaidi".contains(q)
 
-                    if showTencentMap || showWeather || showMcDonalds || showICost {
+                    if showTencentMap || showWeather || showMcDonalds || showICost || showSFExpress {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("生活出行")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(NomiTheme.inkSecondary)
                                 .padding(.leading, 4)
+
+                            if showSFExpress {
+                                NavigationLink {
+                                    SFExpressIntegrationDetailView(state: state)
+                                } label: {
+                                    sfExpressIntegrationRow
+                                }
+                                .buttonStyle(.plain)
+                            }
 
                             if showICost {
                                 NavigationLink {
@@ -638,6 +652,10 @@ struct IntegrationsHubView: View {
         "查找地点，规划路线和出行"
     }
 
+    private var sfExpressSubtitle: String {
+        "查物流轨迹、预计派送与运费时效"
+    }
+
     private var mcdonaldsSubtitle: String {
         "查积分和优惠券，点餐下单"
     }
@@ -777,6 +795,44 @@ struct IntegrationsHubView: View {
             Spacer()
 
             if state.tencentMapConfig.isConnected && state.tencentMapConfig.isEnabled {
+                Image(systemName: "checkmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color.green)
+                    .frame(width: 32, height: 32)
+                    .background(Color.green.opacity(0.16), in: Circle())
+            } else {
+                Image(systemName: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                    .frame(width: 32, height: 32)
+                    .background(NomiTheme.hairline.opacity(0.6), in: Circle())
+            }
+        }
+        .padding(14)
+        .background(integrationCardFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(integrationCardBorder, lineWidth: 0.65)
+        )
+    }
+
+    private var sfExpressIntegrationRow: some View {
+        HStack(spacing: 14) {
+            sfExpressBadge(size: 44, cornerRadius: 12)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("顺丰速运")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                Text(sfExpressSubtitle)
+                    .font(.caption)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if state.sfExpressConfig.isConnected && state.sfExpressConfig.isEnabled {
                 Image(systemName: "checkmark")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(Color.green)
@@ -9748,6 +9804,801 @@ private struct MusicPlatformManageSheet: View {
         testFeedback = nil
         defer { isTesting = false }
         let res = await state.testMusicPlatformConnection(spec.platform)
+        testIsError = !res.ok
+        testFeedback = res.message
+    }
+}
+
+// MARK: - SF Express Integration
+
+private func sfExpressBadge(size: CGFloat, cornerRadius: CGFloat) -> some View {
+    officialLogoBadge("LogoSFExpress", size: size, cornerRadius: cornerRadius)
+}
+
+private struct SFExpressPromptCard: Identifiable {
+    let id: String
+    let title: String
+    let description: String
+    let draftPrompt: String
+
+    static let presets: [SFExpressPromptCard] = [
+        SFExpressPromptCard(
+            id: "routes",
+            title: "查询物流轨迹",
+            description: "输入顺丰运单号查看最新中转、派送节点，并自动加入追踪列表。",
+            draftPrompt: "帮我查一下顺丰单号 SF 的最新物流进度。"
+        ),
+        SFExpressPromptCard(
+            id: "promise",
+            title: "查询预计派送时间",
+            description: "获取顺丰系统承诺的预计派送时段，安排收件时间。",
+            draftPrompt: "帮我查一下顺丰单号 SF 预计什么时候派送。"
+        ),
+        SFExpressPromptCard(
+            id: "freight",
+            title: "估算运费与时效",
+            description: "对比顺丰特快、标快等不同产品的预估价格与送达时间。",
+            draftPrompt: "帮我算一下从深圳寄 2kg 包裹到北京，顺丰特快和标快分别多少钱、几天能到。"
+        ),
+        SFExpressPromptCard(
+            id: "tracked",
+            title: "刷新在途快递",
+            description: "批量刷新已记录的未签收顺丰包裹，一次掌握全部最新状态。",
+            draftPrompt: "帮我刷新一下我最近追踪的所有顺丰快递状态。"
+        ),
+    ]
+}
+
+private struct SFExpressIntegrationDetailView: View {
+    @Bindable var state: NomiAppState
+    @State private var showConnectSheet: Bool = false
+    @State private var showManageSheet: Bool = false
+    @State private var isRefreshingParcels: Bool = false
+    @State private var pendingDraftAfterConnect: String?
+
+    private var config: SFExpressConfig {
+        state.sfExpressConfig
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Hero Card
+                VStack(spacing: 14) {
+                    sfExpressBadge(size: 64, cornerRadius: 16)
+
+                    VStack(spacing: 6) {
+                        Text("顺丰速运")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Text("查物流轨迹、预计派送与运费时效")
+                            .font(.subheadline)
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+
+                    if config.isConnected {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(config.isEnabled ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(connectedBadgeText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                showManageSheet = true
+                            } label: {
+                                Text("管理连接")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.hairline.opacity(0.75), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                showConnectSheet = true
+                            } label: {
+                                Text("编辑配置")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.canvas)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 10)
+                                    .background(NomiTheme.inkPrimary, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 2)
+
+                        if !config.lastError.isEmpty {
+                            Text(config.lastError)
+                                .font(.caption)
+                                .foregroundStyle(NomiTheme.accent)
+                                .multilineTextAlignment(.center)
+                                .padding(.top, 2)
+                        }
+                    } else {
+                        Button {
+                            pendingDraftAfterConnect = nil
+                            showConnectSheet = true
+                        } label: {
+                            Text("连接")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NomiTheme.canvas)
+                                .padding(.horizontal, 30)
+                                .padding(.vertical, 10)
+                                .background(NomiTheme.inkPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 20)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                )
+
+                // Tracked Parcels Section
+                if config.isConnected && !state.sfExpressParcels.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("追踪包裹（\(state.sfExpressParcels.count)）")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                                .padding(.leading, 6)
+
+                            Spacer()
+
+                            Button {
+                                Task {
+                                    isRefreshingParcels = true
+                                    defer { isRefreshingParcels = false }
+                                    _ = await state.refreshActiveSFExpressParcels()
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    if isRefreshingParcels {
+                                        ProgressView().controlSize(.mini)
+                                    } else {
+                                        Image(systemName: "arrow.clockwise")
+                                            .font(.caption.weight(.semibold))
+                                    }
+                                    Text("刷新在途")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .foregroundStyle(NomiTheme.inkPrimary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(NomiTheme.hairline.opacity(0.6), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isRefreshingParcels)
+                        }
+
+                        VStack(spacing: 10) {
+                            ForEach(state.sfExpressParcels) { parcel in
+                                trackedParcelRow(parcel)
+                            }
+                        }
+                    }
+                }
+
+                // "为你推荐" Prompt Cards Section
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("为你推荐")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .padding(.leading, 6)
+
+                    ForEach(SFExpressPromptCard.presets) { card in
+                        recommendedCardView(card)
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(NomiTheme.canvas)
+        .integrationDetailHeader(title: "顺丰速运")
+        .task {
+            await state.refreshSFExpressConfig()
+            if state.sfExpressConfig.isConnected {
+                await state.refreshSFExpressParcelList()
+            }
+        }
+        .sheet(isPresented: $showConnectSheet) {
+            SFExpressConnectSheet(state: state) {
+                if let draft = pendingDraftAfterConnect {
+                    pendingDraftAfterConnect = nil
+                    state.openStreamWithDraft(draft)
+                }
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showManageSheet) {
+            SFExpressManageSheet(state: state) {
+                showManageSheet = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    showConnectSheet = true
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var connectedBadgeText: String {
+        if !config.isEnabled {
+            return "已暂停"
+        }
+        return "\(config.environment.displayName) · 已连接"
+    }
+
+    private func parcelStatusColor(_ parcel: SFExpressParcel) -> Color {
+        if parcel.isDelivered { return .green }
+        if parcel.statusText == "派送中" || parcel.statusText == "待取件" { return .orange }
+        return NomiTheme.accent
+    }
+
+    private func trackedParcelRow(_ parcel: SFExpressParcel) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(parcel.label.isEmpty ? parcel.waybillNo : parcel.label)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                    if !parcel.label.isEmpty {
+                        Text(parcel.waybillNo)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(NomiTheme.inkSecondary)
+                    }
+                }
+
+                Spacer()
+
+                Text(parcel.statusText)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(parcelStatusColor(parcel))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(parcelStatusColor(parcel).opacity(0.14), in: Capsule())
+
+                Button {
+                    Task { await state.deleteSFExpressParcel(waybillNo: parcel.waybillNo) }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+                        .frame(width: 24, height: 24)
+                        .background(NomiTheme.hairline.opacity(0.5), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("移除追踪 \(parcel.waybillNo)")
+            }
+
+            if !parcel.lastRemark.isEmpty {
+                Text(parcel.lastRemark)
+                    .font(.caption)
+                    .foregroundStyle(NomiTheme.inkSecondary)
+                    .lineLimit(2)
+            }
+
+            HStack(spacing: 12) {
+                if !parcel.lastAcceptTime.isEmpty {
+                    Text(parcel.lastAcceptTime)
+                        .font(.caption2)
+                        .foregroundStyle(NomiTheme.inkSecondary.opacity(0.85))
+                }
+                if !parcel.promiseTime.isEmpty && !parcel.isDelivered {
+                    Text("预计派送 \(parcel.promiseTime)")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(NomiTheme.accent)
+                }
+                Spacer()
+                Button {
+                    state.openStreamWithDraft("帮我查一下顺丰单号 \(parcel.waybillNo) 的最新物流和预计派送时间。")
+                } label: {
+                    Text("追问")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(14)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+        )
+    }
+
+    private func recommendedCardView(_ card: SFExpressPromptCard) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                sfExpressBadge(size: 22, cornerRadius: 6)
+                Text("顺丰速运")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(NomiTheme.inkSecondary)
+            }
+
+            Text(card.title)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(NomiTheme.inkPrimary)
+
+            Text(card.description)
+                .font(.subheadline)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                if config.isConnected && config.isEnabled {
+                    state.openStreamWithDraft(card.draftPrompt)
+                } else if config.isConnected && !config.isEnabled {
+                    showManageSheet = true
+                } else {
+                    pendingDraftAfterConnect = card.draftPrompt
+                    showConnectSheet = true
+                }
+            } label: {
+                Text("试试看")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NomiTheme.canvas)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 9)
+                    .background(NomiTheme.inkPrimary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+        )
+    }
+}
+
+private struct SFExpressConnectSheet: View {
+    @Bindable var state: NomiAppState
+    var onConnected: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @State private var partnerId: String = ""
+    @State private var checkWord: String = ""
+    @State private var environment: SFExpressEnvironment = .production
+    @State private var defaultCheckPhone: String = ""
+    @State private var monthlyCard: String = ""
+    @State private var isSecretVisible: Bool = false
+    @State private var isSubmitting: Bool = false
+    @State private var isTesting: Bool = false
+    @State private var feedbackMessage: String?
+    @State private var feedbackIsError: Bool = false
+
+    private var isEditingExisting: Bool {
+        state.sfExpressConfig.isConnected
+    }
+
+    private var canSubmit: Bool {
+        let hasPartner = !partnerId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasWord = !checkWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isEditingExisting
+        return hasPartner && hasWord && !isSubmitting && !isTesting
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                // Header
+                HStack(alignment: .center) {
+                    IntegrationSheetCloseButton { dismiss() }
+
+                    Spacer()
+
+                    if let url = URL(string: state.sfExpressConfig.consoleURL) {
+                        Button {
+                            openURL(url)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("丰桥控制台")
+                                    .font(.caption.weight(.semibold))
+                                Image(systemName: "arrow.up.right")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(NomiTheme.inkPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(NomiTheme.elevated, in: Capsule())
+                            .overlay(Capsule().stroke(NomiTheme.hairline.opacity(0.6), lineWidth: 0.6))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 12) {
+                    sfExpressBadge(size: 44, cornerRadius: 12)
+                    Text(isEditingExisting ? "编辑顺丰速运配置" : "连接顺丰速运")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                }
+
+                // Environment Picker
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("接口环境")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(NomiTheme.inkSecondary)
+
+                    Picker("接口环境", selection: $environment) {
+                        ForEach(SFExpressEnvironment.allCases) { env in
+                            Text(env.displayName).tag(env)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                // Required Credentials
+                VStack(alignment: .leading, spacing: 14) {
+                    fieldGroup(label: "顾客编码（Partner ID）") {
+                        TextField("例如 YXKJ_TEST", text: $partnerId)
+                            .textFieldStyle(.plain)
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            #endif
+                    }
+
+                    fieldGroup(label: "校验码（CheckWord）") {
+                        HStack(spacing: 8) {
+                            Group {
+                                if isSecretVisible {
+                                    TextField(
+                                        isEditingExisting ? "留空保持当前校验码" : "输入开放平台 CheckWord",
+                                        text: $checkWord
+                                    )
+                                } else {
+                                    SecureField(
+                                        isEditingExisting ? "留空保持当前校验码" : "输入开放平台 CheckWord",
+                                        text: $checkWord
+                                    )
+                                }
+                            }
+                            .textFieldStyle(.plain)
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            #endif
+
+                            Button {
+                                isSecretVisible.toggle()
+                            } label: {
+                                Image(systemName: isSecretVisible ? "eye.slash" : "eye")
+                                    .font(.caption)
+                                    .foregroundStyle(NomiTheme.inkSecondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(isSecretVisible ? "隐藏校验码" : "显示校验码")
+                        }
+                    }
+                }
+
+                // Optional Defaults
+                VStack(alignment: .leading, spacing: 14) {
+                    fieldGroup(label: "默认手机尾号（选填，4 位数字，多个逗号分隔）") {
+                        TextField("例如 1234,5678", text: $defaultCheckPhone)
+                            .textFieldStyle(.plain)
+                            #if os(iOS)
+                            .keyboardType(.numbersAndPunctuation)
+                            .autocorrectionDisabled()
+                            #endif
+                    }
+
+                    fieldGroup(label: "月结卡号（选填）") {
+                        TextField(
+                            state.sfExpressConfig.hasMonthlyCard
+                                ? "已配置 \(state.sfExpressConfig.monthlyCardMasked)，重新填写将覆盖"
+                                : "无月结卡号可留空",
+                            text: $monthlyCard
+                        )
+                        .textFieldStyle(.plain)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
+                    }
+                }
+
+                if let feedbackMessage {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: feedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(feedbackIsError ? NomiTheme.accent : Color.green)
+                            .padding(.top, 2)
+                        Text(feedbackMessage)
+                            .font(.caption)
+                            .foregroundStyle(feedbackIsError ? NomiTheme.accent : Color.green)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        (feedbackIsError ? NomiTheme.accent : Color.green).opacity(0.1),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                }
+            }
+            .padding(20)
+        }
+        .background(NomiTheme.canvas)
+        .safeAreaInset(edge: .bottom) {
+            HStack(spacing: 10) {
+                Button {
+                    Task { await runTest() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isTesting {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text("测试连接")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(NomiTheme.inkPrimary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .background(NomiTheme.hairline.opacity(0.7), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSubmit)
+
+                Button {
+                    Task { await submitConnect() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isSubmitting {
+                            ProgressView().controlSize(.small)
+                                .tint(NomiTheme.canvas)
+                        }
+                        Text("验证并保存")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(NomiTheme.canvas)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .background(
+                        canSubmit ? NomiTheme.inkPrimary : NomiTheme.inkSecondary.opacity(0.35),
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSubmit)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(NomiTheme.canvas.opacity(0.96))
+        }
+        .onAppear {
+            let cfg = state.sfExpressConfig
+            partnerId = cfg.partnerId
+            environment = cfg.environment
+            defaultCheckPhone = cfg.defaultCheckPhone
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 540)
+        #endif
+    }
+
+    private func fieldGroup<Content: View>(label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(NomiTheme.inkSecondary)
+
+            content()
+                .font(.body)
+                .foregroundStyle(NomiTheme.inkPrimary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(NomiTheme.hairline.opacity(0.8), lineWidth: 0.7)
+                )
+        }
+    }
+
+    private func runTest() async {
+        isTesting = true
+        feedbackMessage = nil
+        defer { isTesting = false }
+        let res = await state.testSFExpressConnection(
+            partnerId: partnerId.trimmingCharacters(in: .whitespacesAndNewlines),
+            checkWord: checkWord.trimmingCharacters(in: .whitespacesAndNewlines),
+            environment: environment
+        )
+        feedbackIsError = !res.ok
+        feedbackMessage = res.message
+    }
+
+    private func submitConnect() async {
+        isSubmitting = true
+        feedbackMessage = nil
+        defer { isSubmitting = false }
+        let res = await state.connectSFExpress(
+            partnerId: partnerId.trimmingCharacters(in: .whitespacesAndNewlines),
+            checkWord: checkWord.trimmingCharacters(in: .whitespacesAndNewlines),
+            environment: environment,
+            defaultCheckPhone: defaultCheckPhone.trimmingCharacters(in: .whitespacesAndNewlines),
+            monthlyCard: monthlyCard.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        if res.ok {
+            dismiss()
+            onConnected?()
+        } else {
+            feedbackIsError = true
+            feedbackMessage = res.message
+        }
+    }
+}
+
+private struct SFExpressManageSheet: View {
+    @Bindable var state: NomiAppState
+    var onEditConfig: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var isTesting: Bool = false
+    @State private var testFeedback: String?
+    @State private var testIsError: Bool = false
+    @State private var showDisconnectConfirm: Bool = false
+
+    private var config: SFExpressConfig {
+        state.sfExpressConfig
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 12) {
+                        sfExpressBadge(size: 40, cornerRadius: 10)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("顺丰速运")
+                                .font(.headline)
+                            Text(config.partnerId)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(NomiTheme.inkSecondary)
+                        }
+                        Spacer()
+                        Text(config.isEnabled ? "已开启" : "已暂停")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(config.isEnabled ? Color.green : Color.orange)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                (config.isEnabled ? Color.green : Color.orange).opacity(0.14),
+                                in: Capsule()
+                            )
+                    }
+                    .padding(.vertical, 4)
+
+                    Toggle("在对话中启用顺丰速运", isOn: Binding(
+                        get: { config.isEnabled },
+                        set: { newValue in
+                            Task { await state.setSFExpressEnabled(newValue) }
+                        }
+                    ))
+                    .tint(NomiTheme.accent)
+
+                    Picker("接口环境", selection: Binding(
+                        get: { config.environment },
+                        set: { newEnv in
+                            Task { await state.updateSFExpressEnvironment(newEnv) }
+                        }
+                    )) {
+                        ForEach(SFExpressEnvironment.allCases) { env in
+                            Text(env.displayName).tag(env)
+                        }
+                    }
+                }
+
+                Section("配置信息") {
+                    LabeledContent("默认手机尾号", value: config.defaultCheckPhone.isEmpty ? "未设置" : config.defaultCheckPhone)
+                    LabeledContent("月结卡号", value: config.hasMonthlyCard ? config.monthlyCardMasked : "未设置")
+                    LabeledContent("追踪包裹", value: "\(config.trackedParcelCount) 件（在途 \(config.activeParcelCount)）")
+                }
+
+                if let testFeedback {
+                    Section {
+                        Text(testFeedback)
+                            .font(.caption)
+                            .foregroundStyle(testIsError ? NomiTheme.accent : Color.green)
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await runTest() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if isTesting {
+                                ProgressView().controlSize(.small)
+                                Text("正在测试连接...")
+                            } else {
+                                Text("测试连接")
+                            }
+                            Spacer()
+                        }
+                    }
+                    .disabled(isTesting)
+
+                    Button {
+                        onEditConfig()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("编辑配置")
+                            Spacer()
+                        }
+                    }
+
+                    Button(role: .destructive) {
+                        showDisconnectConfirm = true
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("断开连接")
+                            Spacer()
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("管理顺丰速运")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .confirmationDialog(
+                "确认断开顺丰速运连接？",
+                isPresented: $showDisconnectConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("断开连接", role: .destructive) {
+                    Task {
+                        await state.deleteSFExpressConfig()
+                        dismiss()
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("断开后将立即删除已加密保存的校验码与月结卡号。")
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 480)
+        #endif
+    }
+
+    private func runTest() async {
+        isTesting = true
+        testFeedback = nil
+        defer { isTesting = false }
+        let res = await state.testSFExpressConnection()
         testIsError = !res.ok
         testFeedback = res.message
     }

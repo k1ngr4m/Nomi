@@ -39,9 +39,16 @@ from app.services.memory_service import (
 from app.services.settings_service import get_preferences, resolve_provider_spec
 from app.services.location_service import format_location_for_prompt, get_latest_location
 from app.services.mcdonalds_service import fetch_mcdonalds_context_for_chat
+from app.services.sf_express_service import fetch_sf_express_context_for_chat
 from app.services.baidu_netdisk_service import fetch_baidu_netdisk_context_for_chat
-from app.services.music_service import fetch_music_context_for_chat
-from app.services.vod_service import fetch_vod_context_for_chat
+from app.services.music_service import (
+    fetch_music_context_for_chat,
+    has_explicit_music_intent,
+)
+from app.services.vod_service import (
+    fetch_vod_context_for_chat,
+    has_explicit_vod_intent,
+)
 from app.services.icost_service import fetch_icost_context_for_chat
 from app.services.tencent_docs_service import fetch_tencent_docs_context_for_chat
 from app.services.tencent_map_service import fetch_tencent_map_context_for_chat
@@ -591,6 +598,7 @@ async def _stream_user_turn_body(
         last_turn_used_tencent_map = False
         last_turn_used_wecom = False
         last_turn_used_mcdonalds = False
+        last_turn_used_sf_express = False
         last_turn_used_baidu_netdisk = False
         last_turn_used_music = False
         last_turn_used_vod = False
@@ -611,6 +619,8 @@ async def _stream_user_turn_body(
                             last_turn_used_wecom = True
                         if prev_meta.get("mcdonalds_used"):
                             last_turn_used_mcdonalds = True
+                        if prev_meta.get("sf_express_used"):
+                            last_turn_used_sf_express = True
                         if prev_meta.get("baidu_netdisk_used"):
                             last_turn_used_baidu_netdisk = True
                         if prev_meta.get("music_used"):
@@ -635,6 +645,7 @@ async def _stream_user_turn_body(
                 (tencent_docs_text, tencent_docs_used),
                 (wecom_text, wecom_used),
                 (mcdonalds_text, mcdonalds_used),
+                (sf_express_text, sf_express_used),
                 (baidu_netdisk_text, baidu_netdisk_used),
                 (vod_text, vod_used, vod_cards),
                 (icost_text, icost_used),
@@ -702,6 +713,21 @@ async def _stream_user_turn_body(
                     ("", False),
                 ),
                 _run_connector_isolated(
+                    "sf_express",
+                    None,
+                    lambda cdb: fetch_sf_express_context_for_chat(
+                        db=cdb,
+                        user_id=user_id,
+                        user_text=trimmed_content,
+                        now_local=now_local,
+                        recent_messages=recent_pairs,
+                        last_turn_used_sf=last_turn_used_sf_express,
+                        provider=provider,
+                        router=router,
+                    ),
+                    ("", []),
+                ),
+                _run_connector_isolated(
                     "baidu_netdisk",
                     None,
                     lambda cdb: fetch_baidu_netdisk_context_for_chat(
@@ -725,6 +751,8 @@ async def _stream_user_turn_body(
                         user_text=trimmed_content,
                         recent_messages=recent_pairs,
                         last_turn_used_vod=last_turn_used_vod,
+                        provider=provider,
+                        router=router,
                     ),
                     ("", False, []),
                 ),
@@ -742,6 +770,24 @@ async def _stream_user_turn_body(
                     ),
                     ("", False),
                 ),
+            )
+            non_media_connector_claimed = any(
+                (
+                    weather_queried,
+                    tencent_docs_used,
+                    wecom_used,
+                    mcdonalds_used,
+                    sf_express_used,
+                    baidu_netdisk_used,
+                    icost_used,
+                )
+            )
+            if non_media_connector_claimed and not has_explicit_vod_intent(trimmed_content):
+                vod_text, vod_used, vod_cards = "", False, []
+
+            skip_music_connector = bool(vod_cards) or (
+                non_media_connector_claimed
+                and not has_explicit_music_intent(trimmed_content)
             )
             (
                 (tencent_map_text, tencent_map_used),
@@ -766,7 +812,7 @@ async def _stream_user_turn_body(
                 ),
                 (
                     asyncio.sleep(0, result=("", False, []))
-                    if vod_cards
+                    if skip_music_connector
                     else _run_connector_isolated(
                         "music",
                         None,
@@ -784,6 +830,11 @@ async def _stream_user_turn_body(
                     )
                 ),
             )
+            if tencent_map_used:
+                if not has_explicit_vod_intent(trimmed_content):
+                    vod_text, vod_used, vod_cards = "", False, []
+                if not has_explicit_music_intent(trimmed_content):
+                    music_text, music_used, music_track_cards = "", False, []
         else:
             weather_text, weather_queried = await _run_connector_isolated(
                 "weather",
@@ -864,6 +915,21 @@ async def _stream_user_turn_body(
                 ),
                 ("", False),
             )
+            sf_express_text, sf_express_used = await _run_connector_isolated(
+                "sf_express",
+                prep_db,
+                lambda cdb: fetch_sf_express_context_for_chat(
+                    db=cdb,
+                    user_id=user_id,
+                    user_text=trimmed_content,
+                    now_local=now_local,
+                    recent_messages=recent_pairs,
+                    last_turn_used_sf=last_turn_used_sf_express,
+                    provider=provider,
+                    router=router,
+                ),
+                ("", []),
+            )
             baidu_netdisk_text, baidu_netdisk_used = await _run_connector_isolated(
                 "baidu_netdisk",
                 prep_db,
@@ -879,19 +945,53 @@ async def _stream_user_turn_body(
                 ),
                 ("", False),
             )
-            vod_text, vod_used, vod_cards = await _run_connector_isolated(
-                "vod",
+            icost_text, icost_used = await _run_connector_isolated(
+                "icost",
                 prep_db,
-                lambda cdb: fetch_vod_context_for_chat(
+                lambda cdb: fetch_icost_context_for_chat(
                     db=cdb,
                     user_id=user_id,
                     user_text=trimmed_content,
+                    now_local=now_local,
+                    tz_name=tz_name,
                     recent_messages=recent_pairs,
-                    last_turn_used_vod=last_turn_used_vod,
+                    last_turn_used_icost=last_turn_used_icost,
                 ),
-                ("", False, []),
+                ("", False),
             )
-            if vod_cards:
+            non_media_connector_claimed = any(
+                (
+                    weather_queried,
+                    tencent_docs_used,
+                    tencent_map_used,
+                    wecom_used,
+                    mcdonalds_used,
+                    sf_express_used,
+                    baidu_netdisk_used,
+                    icost_used,
+                )
+            )
+            if non_media_connector_claimed and not has_explicit_vod_intent(trimmed_content):
+                vod_text, vod_used, vod_cards = "", False, []
+            else:
+                vod_text, vod_used, vod_cards = await _run_connector_isolated(
+                    "vod",
+                    prep_db,
+                    lambda cdb: fetch_vod_context_for_chat(
+                        db=cdb,
+                        user_id=user_id,
+                        user_text=trimmed_content,
+                        recent_messages=recent_pairs,
+                        last_turn_used_vod=last_turn_used_vod,
+                        provider=provider,
+                        router=router,
+                    ),
+                    ("", False, []),
+                )
+            if vod_cards or (
+                non_media_connector_claimed
+                and not has_explicit_music_intent(trimmed_content)
+            ):
                 music_text, music_used, music_track_cards = "", False, []
             else:
                 music_text, music_used, music_track_cards = await _run_connector_isolated(
@@ -909,20 +1009,6 @@ async def _stream_user_turn_body(
                     ),
                     ("", False, []),
                 )
-            icost_text, icost_used = await _run_connector_isolated(
-                "icost",
-                prep_db,
-                lambda cdb: fetch_icost_context_for_chat(
-                    db=cdb,
-                    user_id=user_id,
-                    user_text=trimmed_content,
-                    now_local=now_local,
-                    tz_name=tz_name,
-                    recent_messages=recent_pairs,
-                    last_turn_used_icost=last_turn_used_icost,
-                ),
-                ("", False),
-            )
 
         vod_item_dicts = [card.model_dump(mode="json") for card in vod_cards]
         if vod_item_dicts:
@@ -954,6 +1040,7 @@ async def _stream_user_turn_body(
                 tencent_map_used,
                 wecom_used,
                 mcdonalds_used,
+                sf_express_used,
                 baidu_netdisk_used,
                 vod_used,
                 music_used,
@@ -1043,6 +1130,7 @@ async def _stream_user_turn_body(
             tencent_map_text=tencent_map_text,
             wecom_text=wecom_text,
             mcdonalds_text=mcdonalds_text,
+            sf_express_text=sf_express_text,
             baidu_netdisk_text=baidu_netdisk_text,
             music_text=music_text,
             vod_text=vod_text,
@@ -1108,6 +1196,8 @@ async def _stream_user_turn_body(
         metadata["wecom_used"] = wecom_used
     if mcdonalds_used:
         metadata["mcdonalds_used"] = mcdonalds_used
+    if sf_express_used:
+        metadata["sf_express_used"] = sf_express_used
     if baidu_netdisk_used:
         metadata["baidu_netdisk_used"] = baidu_netdisk_used
     if music_used:

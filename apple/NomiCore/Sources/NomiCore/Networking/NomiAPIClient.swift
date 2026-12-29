@@ -1334,6 +1334,125 @@ public actor NomiAPIClient {
         }
     }
 
+    // MARK: - SF Express (OpenAPI)
+
+    public func fetchSFExpressConfig() async throws -> SFExpressConfig {
+        let req = try makeRequest(path: "/api/sf-express/config")
+        return try await send(req)
+    }
+
+    public func connectSFExpress(
+        partnerId: String,
+        checkWord: String,
+        environment: SFExpressEnvironment,
+        defaultCheckPhone: String,
+        monthlyCard: String
+    ) async throws -> SFExpressConnectResult {
+        struct Body: Encodable {
+            let partner_id: String
+            let check_word: String
+            let environment: String
+            let default_check_phone: String
+            let monthly_card: String
+        }
+        let body = Body(
+            partner_id: partnerId,
+            check_word: checkWord,
+            environment: environment.rawValue,
+            default_check_phone: defaultCheckPhone,
+            monthly_card: monthlyCard
+        )
+        let data = try NomiJSON.makeEncoder().encode(body)
+        let req = try makeRequest(path: "/api/sf-express/connect", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func updateSFExpressConfig(
+        isEnabled: Bool? = nil,
+        environment: SFExpressEnvironment? = nil,
+        defaultCheckPhone: String? = nil,
+        monthlyCard: String? = nil
+    ) async throws -> SFExpressConfig {
+        struct Body: Encodable {
+            let is_enabled: Bool?
+            let environment: String?
+            let default_check_phone: String?
+            let monthly_card: String?
+        }
+        let body = Body(
+            is_enabled: isEnabled,
+            environment: environment?.rawValue,
+            default_check_phone: defaultCheckPhone,
+            monthly_card: monthlyCard
+        )
+        let data = try NomiJSON.makeEncoder().encode(body)
+        let req = try makeRequest(path: "/api/sf-express/config", method: "PUT", body: data)
+        return try await send(req)
+    }
+
+    public func testSFExpressConnection(
+        partnerId: String = "",
+        checkWord: String = "",
+        environment: SFExpressEnvironment? = nil
+    ) async throws -> SFExpressTestResult {
+        struct Body: Encodable {
+            let partner_id: String
+            let check_word: String
+            let environment: String?
+        }
+        let body = Body(
+            partner_id: partnerId,
+            check_word: checkWord,
+            environment: environment?.rawValue
+        )
+        let data = try NomiJSON.makeEncoder().encode(body)
+        let req = try makeRequest(path: "/api/sf-express/test", method: "POST", body: data)
+        return try await send(req)
+    }
+
+    public func deleteSFExpressConfig() async throws {
+        let req = try makeRequest(path: "/api/sf-express/config", method: "DELETE")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 {
+            throw NomiAPIError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+    }
+
+    public func fetchSFExpressParcels(includeDelivered: Bool = true) async throws -> [SFExpressParcel] {
+        let flag = includeDelivered ? "true" : "false"
+        let req = try makeRequest(path: "/api/sf-express/parcels?include_delivered=\(flag)")
+        let resp: SFExpressParcelListResponse = try await send(req)
+        return resp.parcels
+    }
+
+    public func refreshSFExpressParcels() async throws -> SFExpressParcelRefreshResult {
+        let req = try makeRequest(path: "/api/sf-express/parcels/refresh", method: "POST")
+        return try await send(req)
+    }
+
+    public func deleteSFExpressParcel(waybillNo: String) async throws {
+        let encoded = waybillNo.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? waybillNo
+        let req = try makeRequest(path: "/api/sf-express/parcels/\(encoded)", method: "DELETE")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 {
+            throw NomiAPIError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+    }
+
     // MARK: - Apple Health
 
     public func fetchAppleHealthSummary() async throws -> AppleHealthState {

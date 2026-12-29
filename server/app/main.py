@@ -32,6 +32,7 @@ from app.routers import (
     music,
     photos,
     settings,
+    sf_express,
     skills,
     stream,
     tencent_docs,
@@ -187,6 +188,7 @@ def create_app() -> FastAPI:
     app.include_router(weather.router)
     app.include_router(tencent_docs.router)
     app.include_router(tencent_map.router)
+    app.include_router(sf_express.router)
     app.include_router(mcdonalds.router)
     app.include_router(baidu_netdisk.router)
     app.include_router(music.router)

@@ -16,6 +16,7 @@ def build_stream_system_prompt(
     tencent_map_text: str = "",
     wecom_text: str = "",
     mcdonalds_text: str = "",
+    sf_express_text: str = "",
     baidu_netdisk_text: str = "",
     music_text: str = "",
     vod_text: str = "",
@@ -82,6 +83,14 @@ def build_stream_system_prompt(
         "- 除非上述工具结果已实际完成下单、取消订单、领券或积分兑换，否则不得声称已执行该操作；下单前务必请用户确认商品、数量、取餐方式或配送地址及价格。\n"
         "- 如已生成待支付订单且返回了支付链接（如 `payH5Url`），请清晰呈现订单号、实付金额与可点击支付链接，提醒用户在麦当劳官方页面完成支付。\n"
         if mcdonalds_text
+        else ""
+    )
+    sf_express_section = (
+        f"\n## 顺丰速运实时查询结果（丰桥 OpenAPI）\n{sf_express_text}\n"
+        "- 请严格基于以上顺丰接口实际返回的物流轨迹、预计派送时间、预估运费与时效或本地追踪列表回答用户，切勿编造运单号、节点时间、派送时间或运费价格。\n"
+        "- 展示物流进度时优先给出当前状态（如已签收/派送中/运输中/待取件）与最新节点，再按时间倒序列出关键轨迹；若因缺少手机号后 4 位（checkPhoneNo）导致未查到轨迹，请简洁提醒用户补充收/寄件人手机尾号后 4 位。\n"
+        "- 若当前处于沙箱环境，请如实说明返回的是顺丰沙箱模拟数据。\n"
+        if sf_express_text
         else ""
     )
     baidu_netdisk_section = (
@@ -161,7 +170,7 @@ def build_stream_system_prompt(
 
 ## 当前位置
 {location_text or "暂无上报的位置信息。"}
-{weather_section}{health_section}{photos_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}{baidu_netdisk_section}{music_section}{vod_section}{icost_section}{skills_section}{skill_tools_section}
+{weather_section}{health_section}{photos_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}{sf_express_section}{baidu_netdisk_section}{music_section}{vod_section}{icost_section}{skills_section}{skill_tools_section}
 ## 今日简报摘要
 {briefing_text or "今日尚未生成简报。"}
 """

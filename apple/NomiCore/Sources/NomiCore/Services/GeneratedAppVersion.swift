@@ -3,9 +3,9 @@ import Foundation
 
 public enum NomiVersionConstants {
     public static let baseVersion = "0.3.2"
-    public static let serverVersion = "0.3.2.0013"
-    public static let iosVersion = "0.3.2.0018"
-    public static let macosVersion = "0.3.2.0022"
+    public static let serverVersion = "0.3.2.0015"
+    public static let iosVersion = "0.3.2.0019"
+    public static let macosVersion = "0.3.2.0023"
 
     public static var currentPlatformDisplayVersion: String {
         #if os(iOS)

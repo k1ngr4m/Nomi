@@ -1111,4 +1111,85 @@ struct NomiCoreTests {
         #expect(store.isIntegrationEnabled(.appleHealth) == false)
         #expect(store.isIntegrationEnabled(.photos) == false)
     }
+
+    @Test("NomiJSON decodes SFExpressConfig, SFExpressParcel, ConnectResult, TestResult, and RefreshResult")
+    func testSFExpressModelsDecoding() throws {
+        let configJSON = """
+        {
+          "is_connected": true,
+          "is_enabled": true,
+          "has_check_word": true,
+          "partner_id": "YXKJ_DEMO_01",
+          "environment": "sandbox",
+          "default_check_phone": "1234,5678",
+          "has_monthly_card": true,
+          "monthly_card_masked": "755****4567",
+          "tracked_parcel_count": 2,
+          "active_parcel_count": 1,
+          "connected_at": "2026-12-29T07:00:00Z",
+          "last_verified_at": "2026-12-29T07:05:00Z",
+          "last_error": "",
+          "console_url": "https://open.sf-express.com/",
+          "doc_url": "https://open.sf-express.com/developSupport/734349"
+        }
+        """
+        let config = try NomiJSON.makeDecoder().decode(
+            SFExpressConfig.self,
+            from: #require(configJSON.data(using: .utf8))
+        )
+        #expect(config.isConnected == true)
+        #expect(config.environment == .sandbox)
+        #expect(config.partnerId == "YXKJ_DEMO_01")
+        #expect(config.defaultCheckPhone == "1234,5678")
+        #expect(config.monthlyCardMasked == "755****4567")
+        #expect(config.activeParcelCount == 1)
+
+        let refreshJSON = """
+        {
+          "ok": true,
+          "message": "已刷新 1 个在途包裹",
+          "refreshed_count": 1,
+          "parcels": [
+            {
+              "waybill_no": "SF1011603494291",
+              "label": "新耳机",
+              "status_text": "派送中",
+              "last_opcode": "44",
+              "last_remark": "正在派送途中",
+              "last_accept_address": "北京市",
+              "last_accept_time": "2026-12-29 09:30:00",
+              "promise_time": "2026-12-29 18:00:00",
+              "is_delivered": false,
+              "last_queried_at": "2026-12-29T07:05:00Z",
+              "updated_at": "2026-12-29T07:05:00Z"
+            }
+          ]
+        }
+        """
+        let refresh = try NomiJSON.makeDecoder().decode(
+            SFExpressParcelRefreshResult.self,
+            from: #require(refreshJSON.data(using: .utf8))
+        )
+        #expect(refresh.ok == true)
+        #expect(refresh.refreshedCount == 1)
+        #expect(refresh.parcels.first?.waybillNo == "SF1011603494291")
+        #expect(refresh.parcels.first?.label == "新耳机")
+        #expect(refresh.parcels.first?.isDelivered == false)
+
+        let testJSON = """
+        {
+          "ok": true,
+          "message": "连接正常",
+          "environment": "production",
+          "auth_mode": "oauth2"
+        }
+        """
+        let testRes = try NomiJSON.makeDecoder().decode(
+            SFExpressTestResult.self,
+            from: #require(testJSON.data(using: .utf8))
+        )
+        #expect(testRes.ok == true)
+        #expect(testRes.environment == .production)
+        #expect(testRes.authMode == "oauth2")
+    }
 }

@@ -2115,6 +2115,217 @@ public struct TencentMapTestResult: Codable, Sendable, Equatable {
     }
 }
 
+public enum SFExpressEnvironment: String, Codable, Sendable, CaseIterable, Identifiable {
+    case production
+    case sandbox
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .production: return "生产环境"
+        case .sandbox: return "沙箱环境"
+        }
+    }
+}
+
+public struct SFExpressParcel: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { waybillNo }
+    public var waybillNo: String
+    public var label: String
+    public var statusText: String
+    public var lastOpcode: String
+    public var lastRemark: String
+    public var lastAcceptAddress: String
+    public var lastAcceptTime: String
+    public var promiseTime: String
+    public var isDelivered: Bool
+    public var lastQueriedAt: Date?
+    public var updatedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case waybillNo = "waybill_no"
+        case label
+        case statusText = "status_text"
+        case lastOpcode = "last_opcode"
+        case lastRemark = "last_remark"
+        case lastAcceptAddress = "last_accept_address"
+        case lastAcceptTime = "last_accept_time"
+        case promiseTime = "promise_time"
+        case isDelivered = "is_delivered"
+        case lastQueriedAt = "last_queried_at"
+        case updatedAt = "updated_at"
+    }
+
+    public init(
+        waybillNo: String,
+        label: String = "",
+        statusText: String = "暂无轨迹",
+        lastOpcode: String = "",
+        lastRemark: String = "",
+        lastAcceptAddress: String = "",
+        lastAcceptTime: String = "",
+        promiseTime: String = "",
+        isDelivered: Bool = false,
+        lastQueriedAt: Date? = nil,
+        updatedAt: Date? = nil
+    ) {
+        self.waybillNo = waybillNo
+        self.label = label
+        self.statusText = statusText
+        self.lastOpcode = lastOpcode
+        self.lastRemark = lastRemark
+        self.lastAcceptAddress = lastAcceptAddress
+        self.lastAcceptTime = lastAcceptTime
+        self.promiseTime = promiseTime
+        self.isDelivered = isDelivered
+        self.lastQueriedAt = lastQueriedAt
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct SFExpressConfig: Codable, Sendable, Equatable {
+    public var isConnected: Bool
+    public var isEnabled: Bool
+    public var hasCheckWord: Bool
+    public var partnerId: String
+    public var environment: SFExpressEnvironment
+    public var defaultCheckPhone: String
+    public var hasMonthlyCard: Bool
+    public var monthlyCardMasked: String
+    public var trackedParcelCount: Int
+    public var activeParcelCount: Int
+    public var connectedAt: Date?
+    public var lastVerifiedAt: Date?
+    public var lastError: String
+    public var consoleURL: String
+    public var docURL: String
+
+    enum CodingKeys: String, CodingKey {
+        case isConnected = "is_connected"
+        case isEnabled = "is_enabled"
+        case hasCheckWord = "has_check_word"
+        case partnerId = "partner_id"
+        case environment
+        case defaultCheckPhone = "default_check_phone"
+        case hasMonthlyCard = "has_monthly_card"
+        case monthlyCardMasked = "monthly_card_masked"
+        case trackedParcelCount = "tracked_parcel_count"
+        case activeParcelCount = "active_parcel_count"
+        case connectedAt = "connected_at"
+        case lastVerifiedAt = "last_verified_at"
+        case lastError = "last_error"
+        case consoleURL = "console_url"
+        case docURL = "doc_url"
+    }
+
+    public init(
+        isConnected: Bool = false,
+        isEnabled: Bool = false,
+        hasCheckWord: Bool = false,
+        partnerId: String = "",
+        environment: SFExpressEnvironment = .production,
+        defaultCheckPhone: String = "",
+        hasMonthlyCard: Bool = false,
+        monthlyCardMasked: String = "",
+        trackedParcelCount: Int = 0,
+        activeParcelCount: Int = 0,
+        connectedAt: Date? = nil,
+        lastVerifiedAt: Date? = nil,
+        lastError: String = "",
+        consoleURL: String = "https://open.sf-express.com/",
+        docURL: String = "https://open.sf-express.com/developSupport/734349"
+    ) {
+        self.isConnected = isConnected
+        self.isEnabled = isEnabled
+        self.hasCheckWord = hasCheckWord
+        self.partnerId = partnerId
+        self.environment = environment
+        self.defaultCheckPhone = defaultCheckPhone
+        self.hasMonthlyCard = hasMonthlyCard
+        self.monthlyCardMasked = monthlyCardMasked
+        self.trackedParcelCount = trackedParcelCount
+        self.activeParcelCount = activeParcelCount
+        self.connectedAt = connectedAt
+        self.lastVerifiedAt = lastVerifiedAt
+        self.lastError = lastError
+        self.consoleURL = consoleURL
+        self.docURL = docURL
+    }
+}
+
+public struct SFExpressConnectResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let config: SFExpressConfig
+
+    public init(ok: Bool, message: String, config: SFExpressConfig = SFExpressConfig()) {
+        self.ok = ok
+        self.message = message
+        self.config = config
+    }
+}
+
+public struct SFExpressTestResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let environment: SFExpressEnvironment
+    public let authMode: String
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case message
+        case environment
+        case authMode = "auth_mode"
+    }
+
+    public init(
+        ok: Bool,
+        message: String,
+        environment: SFExpressEnvironment = .production,
+        authMode: String = "oauth2"
+    ) {
+        self.ok = ok
+        self.message = message
+        self.environment = environment
+        self.authMode = authMode
+    }
+}
+
+public struct SFExpressParcelListResponse: Codable, Sendable, Equatable {
+    public let parcels: [SFExpressParcel]
+
+    public init(parcels: [SFExpressParcel] = []) {
+        self.parcels = parcels
+    }
+}
+
+public struct SFExpressParcelRefreshResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let refreshedCount: Int
+    public let parcels: [SFExpressParcel]
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case message
+        case refreshedCount = "refreshed_count"
+        case parcels
+    }
+
+    public init(
+        ok: Bool,
+        message: String,
+        refreshedCount: Int = 0,
+        parcels: [SFExpressParcel] = []
+    ) {
+        self.ok = ok
+        self.message = message
+        self.refreshedCount = refreshedCount
+        self.parcels = parcels
+    }
+}
+
 public struct AppleHealthProfile: Codable, Sendable, Equatable {
     public var biologicalSex: String
     public var age: Int?

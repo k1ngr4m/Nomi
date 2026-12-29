@@ -1932,6 +1932,20 @@ _NON_MUSIC_PLAY_NOUNS: tuple[str, ...] = (
     "ppt",
     "幻灯片",
     "动画",
+    "快递",
+    "包裹",
+    "门口",
+    "手机",
+    "文件",
+    "资料",
+    "语音",
+    "消息",
+    "想法",
+    "意见",
+    "建议",
+    "代码",
+    "教程",
+    "新闻",
 )
 
 _MUSIC_CONTEXT_CUES: tuple[str, ...] = (
@@ -1990,19 +2004,104 @@ _MUSIC_SOFT_NOUNS: tuple[str, ...] = (
     "乐队",
 )
 
+_MUSIC_FALSE_NOUN_SUBSTRS: tuple[str, ...] = (
+    "谷歌",
+    "歌剧院",
+    "歌舞厅",
+    "歌舞",
+    "歌颂",
+    "诗歌",
+    "国歌",
+)
+
 _NON_MUSIC_OVERRIDE_KEYWORDS: tuple[str, ...] = (
     "天气",
+    "气温",
+    "下雨",
     "日程",
     "日历",
+    "提醒",
+    "待办",
+    "会议",
     "邮件",
+    "邮箱",
     "网盘",
     "百度云",
+    "百度网盘",
     "麦当劳",
+    "优惠券",
+    "汉堡",
+    "外卖",
+    "点餐",
     "记账",
     "账单",
+    "消费",
+    "支出",
+    "预算",
     "企微",
     "企业微信",
     "腾讯文档",
+    "文档",
+    "表格",
+    "excel",
+    "csv",
+    "pdf",
+    "ppt",
+    "快递",
+    "顺丰",
+    "物流",
+    "运单",
+    "单号",
+    "包裹",
+    "寄件",
+    "派送",
+    "签收",
+    "运费",
+    "中通",
+    "圆通",
+    "韵达",
+    "申通",
+    "邮政",
+    "ems",
+    "极兔",
+    "地图",
+    "导航",
+    "路线",
+    "怎么去",
+    "打车",
+    "地铁",
+    "公交",
+    "周边",
+    "附近",
+    "航班",
+    "机票",
+    "高铁",
+    "火车",
+    "酒店",
+    "医院",
+    "挂号",
+    "健康",
+    "睡眠",
+    "步数",
+    "心率",
+    "体重",
+    "血压",
+    "相册",
+    "照片",
+    "截图",
+    "股票",
+    "基金",
+    "汇率",
+    "新闻",
+    "翻译",
+    "代码",
+    "报错",
+    "bug",
+    "合同",
+    "发票",
+    "报销",
+    "密码",
+    "账号",
     "电影",
     "电视剧",
     "剧集",
@@ -2021,6 +2120,111 @@ _NON_MUSIC_OVERRIDE_KEYWORDS: tuple[str, ...] = (
     "第六季",
 )
 
+_NON_MUSIC_CODE_RE = re.compile(r"(?:[A-Za-z]{1,4}\d{6,}|\d{8,})")
+
+_MUSIC_FOLLOWUP_CUES: tuple[str, ...] = (
+    "第一首",
+    "第二首",
+    "第三首",
+    "这首",
+    "那首",
+    "换一首",
+    "下一首",
+    "上一首",
+    "再来一首",
+    "再找",
+    "再搜",
+    "换个版本",
+    "其他版本",
+    "live",
+    "纯音乐",
+    "伴奏",
+    "试听",
+    "播放",
+    "放一下",
+    "播一下",
+    "听一下",
+    "歌词",
+    "词",
+    "谁唱的",
+    "哪张专辑",
+    "换个歌手",
+    "换个平台",
+    "还有吗",
+)
+
+_NON_MUSIC_FOLLOWUP_STARTS: tuple[str, ...] = (
+    "帮我查",
+    "查一下",
+    "查询",
+    "帮我写",
+    "帮我算",
+    "帮我翻",
+    "帮我总结",
+    "帮我分析",
+    "帮我看看",
+    "今天",
+    "明天",
+    "昨天",
+    "为什么",
+    "怎么",
+    "如何",
+    "什么是",
+    "多少",
+    "哪里",
+    "几点",
+    "断开",
+    "删除",
+    "设置",
+    "配置",
+)
+
+
+def _strip_music_false_nouns(low: str) -> str:
+    cleaned = low
+    for token in _MUSIC_FALSE_NOUN_SUBSTRS:
+        cleaned = cleaned.replace(token, "")
+    return cleaned
+
+
+def has_explicit_music_intent(user_text: str) -> bool:
+    """Return True when user_text explicitly requests music/song lookup or playback."""
+    low = (user_text or "").strip().lower()
+    if not low:
+        return False
+
+    if any(kw in low for kw in _MUSIC_STRONG_KEYWORDS):
+        return True
+
+    if any(kw in low for kw in _NON_MUSIC_OVERRIDE_KEYWORDS) or _NON_MUSIC_CODE_RE.search(low):
+        return False
+
+    cleaned = _strip_music_false_nouns(low)
+    if any(v in cleaned for v in _MUSIC_SOFT_VERBS) and any(n in cleaned for n in _MUSIC_SOFT_NOUNS):
+        return True
+
+    if "《" in low and "》" in low and any(
+        cue in low for cue in ("听", "唱", "词", "曲", "歌", "专", "放", "播")
+    ):
+        return True
+
+    return False
+
+
+def _looks_like_short_music_reply(low: str) -> bool:
+    """True when a short follow-up looks like a bare song/artist title rather than a new task."""
+    if not low or len(low) > 16:
+        return False
+    if _NON_MUSIC_CODE_RE.search(low):
+        return False
+    if any(kw in low for kw in _NON_MUSIC_OVERRIDE_KEYWORDS):
+        return False
+    if any(prefix in low for prefix in _NON_MUSIC_FOLLOWUP_STARTS):
+        return False
+    if any(p in low for p in ("？", "?", "。", "！", "!", "，", ",")):
+        return False
+    return True
+
 
 def should_attempt_music_for_chat(
     user_text: str,
@@ -2032,43 +2236,30 @@ def should_attempt_music_for_chat(
     if not low:
         return False
 
-    if any(kw in low for kw in _MUSIC_STRONG_KEYWORDS):
+    if has_explicit_music_intent(low):
         return True
 
-    if any(v in low for v in _MUSIC_SOFT_VERBS) and any(n in low for n in _MUSIC_SOFT_NOUNS):
-        return True
+    # Clearly non-music domain request or tracking/order ID -> block unless explicit music keyword matched above
+    if any(kw in low for kw in _NON_MUSIC_OVERRIDE_KEYWORDS) or _NON_MUSIC_CODE_RE.search(low):
+        return False
 
-    # Direct play/preview request (e.g. "你能播放一下吗", "放一下听听") unless about video/etc.
+    in_recent_music_context = False
+    if recent_messages:
+        tail = " ".join(text.lower() for _, text in recent_messages[-2:])
+        in_recent_music_context = any(cue in tail for cue in _MUSIC_CONTEXT_CUES)
+
+    # Direct play/preview request (e.g. "你能播放一下吗", "放一下听听") unless about video/non-music
     if any(trigger in low for trigger in _MUSIC_PLAY_TRIGGERS) and not any(
         non_music in low for non_music in _NON_MUSIC_PLAY_NOUNS
     ):
-        return True
-
-    # e.g. 《晴天》 / 《我怀念的》 with play/lyric/singer cues
-    if "《" in low and "》" in low and any(
-        cue in low for cue in ("听", "唱", "词", "曲", "歌", "专", "放", "播")
-    ):
-        return True
-
-    if last_turn_used_music:
-        if not any(kw in low for kw in _NON_MUSIC_OVERRIDE_KEYWORDS):
+        if last_turn_used_music or in_recent_music_context or len(low) <= 24:
             return True
 
-    if recent_messages:
-        tail = " ".join(text.lower() for _, text in recent_messages[-4:])
-        in_music_context = any(cue in tail for cue in _MUSIC_CONTEXT_CUES)
-        if in_music_context and not any(kw in low for kw in _NON_MUSIC_OVERRIDE_KEYWORDS):
-            # Follow-up selection or playback cue
-            if any(
-                cue in low
-                for cue in ("第一首", "第二首", "第三首", "这首", "那首", "换", "试听", "播放", "放", "听", "词")
-            ):
-                return True
-            # Short song/artist reply right after assistant asked which song to search (e.g. "我不配")
-            if len(low) <= 28 and not any(
-                q in low for q in ("为什么", "怎么设置", "如何配置", "断开", "删除")
-            ):
-                return True
+    if last_turn_used_music or in_recent_music_context:
+        if any(cue in low for cue in _MUSIC_FOLLOWUP_CUES):
+            return True
+        if _looks_like_short_music_reply(low):
+            return True
 
     return False
 
@@ -2104,6 +2295,7 @@ def _build_music_planner_prompt(
 当前时间：{now_local.strftime('%Y-%m-%d %H:%M')}
 
 硬性规则：
+0. **意图门控（最高优先级）**：先判断「用户本轮消息」是否真的在请求搜索、播放、试听、推荐歌曲/音乐/专辑/歌手/歌单或查询歌词。如果用户本轮已切换到其他话题（如查快递/顺丰物流、查天气、查路线、日程/邮件/文档/记账、查电影电视剧、技术问答或普通闲聊），**严禁调用任何工具，严禁复用历史歌曲**，必须立即返回 `{{"done": true, "calls": [], "select_tracks": []}}`！
 1. `platform` 参数【只能】从 `{allowed_codes}` 中选择，严禁调用未在上方列出的平台。
 2. 支持的 `operation` 及参数：
    - `search`: `{{"platform": "...", "keyword": "关键词", "limit": 8, "page": 1, "type": 1}}`

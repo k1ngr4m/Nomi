@@ -74,6 +74,117 @@ def test_extract_vod_search_query() -> None:
     assert extract_vod_search_query("放一首周杰伦的晴天") is None
     assert extract_vod_search_query("今天天气怎么样") is None
 
+    # Regression: non-VOD queries with generic verbs ("查一下/帮我找/搜一下") must never trigger VOD
+    assert (
+        extract_vod_search_query("帮我查一下我的顺丰单号 SF1583550484706 的最新物流进度。")
+        is None
+    )
+    assert extract_vod_search_query("查一下我的快递到哪了") is None
+    assert extract_vod_search_query("帮我查一下明天的高铁票") is None
+    assert extract_vod_search_query("帮我找一下上周的会议纪要") is None
+    assert extract_vod_search_query("搜一下这个报错怎么解决") is None
+    assert extract_vod_search_query("我想看我的日程安排") is None
+    assert extract_vod_search_query("帮我找一下最近的工作进度信息") is None
+
+
+def test_vod_card_relevance_filters_unrelated_maccms_results() -> None:
+    from app.schemas import VodMediaCard
+
+    unrelated = VodMediaCard(
+        id="bfzy:999",
+        source_id="src-1",
+        source_name="bfzy",
+        vod_id="999",
+        title="狭路相逢 2007",
+        year="2007",
+        type_name="国产剧",
+        remarks="已完结",
+        episode_count=25,
+    )
+    related = VodMediaCard(
+        id="bfzy:100",
+        source_id="src-1",
+        source_name="bfzy",
+        vod_id="100",
+        title="流浪地球2",
+        year="2023",
+        type_name="科幻片",
+        remarks="HD",
+        episode_count=1,
+    )
+    assert vod_service._is_vod_card_relevant("SF1583550484706", unrelated) is False
+    assert vod_service._is_vod_card_relevant("顺丰单号物流进度", unrelated) is False
+    assert vod_service._is_vod_card_relevant("流浪地球", related) is True
+    assert vod_service._is_vod_card_relevant("喜人奇妙夜第三季", related) is False
+
+
+@pytest.mark.asyncio
+async def test_fetch_vod_context_blocks_sf_express_and_unrelated_cards(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy import select
+    from app.db.database import get_session_factory
+    from app.db.models import User
+
+    await client.post(
+        "/api/vod/sources",
+        json={"name": "bfzy", "base_url": "https://bfzyapi.com/api.php/provide/vod"},
+    )
+
+    called_queries: list[str] = []
+
+    async def fake_fetch(
+        base_url: str,
+        params: dict[str, str],
+        custom_headers: dict[str, str] | None = None,
+        timeout: float = 10.0,
+    ) -> dict[str, Any]:
+        del base_url, custom_headers, timeout
+        called_queries.append(params.get("wd", ""))
+        return {
+            "code": 1,
+            "total": 1,
+            "list": [
+                {
+                    "vod_id": "999",
+                    "vod_name": "狭路相逢 2007",
+                    "type_name": "国产剧",
+                    "vod_year": "2007",
+                    "vod_remarks": "已完结",
+                    "vod_play_from": "bfzym3u8",
+                    "vod_play_url": "第1集$https://v.bf.example/1/index.m3u8",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(vod_service, "_fetch_maccms_json", fake_fetch)
+
+    factory = get_session_factory()
+    async with factory() as db:
+        user = (await db.execute(select(User))).scalars().first()
+        assert user is not None
+
+        # 1. SF Express query must never even call VOD sources
+        ctx, used, cards = await vod_service.fetch_vod_context_for_chat(
+            db=db,
+            user_id=user.id,
+            user_text="帮我查一下我的顺丰单号 SF1583550484706 的最新物流进度。",
+        )
+        assert used is False
+        assert ctx == ""
+        assert cards == []
+        assert called_queries == []
+
+        # 2. Even if an explicit VOD query gets unrelated fallback results, cards are filtered out
+        ctx2, used2, cards2 = await vod_service.fetch_vod_context_for_chat(
+            db=db,
+            user_id=user.id,
+            user_text="我想看电影星际穿越",
+        )
+        assert used2 is True
+        assert cards2 == []
+        assert "未搜索到" in ctx2
+
 
 @pytest.mark.asyncio
 async def test_vod_sources_crud_search_and_history(
