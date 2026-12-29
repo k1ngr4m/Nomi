@@ -239,11 +239,10 @@ class McDonaldsStoredConfig:
 # ============================================================================
 
 
-def _get_fernet() -> Fernet:
-    secret = get_settings().access_token or "nomi-dev-token"
-    digest = hashlib.sha256(f"nomi-mcdonalds-token-v1:{secret}".encode("utf-8")).digest()
-    key = base64.urlsafe_b64encode(digest)
-    return Fernet(key)
+def _get_fernet():
+    from app.services.crypto import build_multi_fernet
+
+    return build_multi_fernet("nomi-mcdonalds-token-v1")
 
 
 def encrypt_token(plain: str) -> str:
@@ -1199,7 +1198,14 @@ async def fetch_mcdonalds_context_for_chat(
                 if not isinstance(raw_calls, list) or not raw_calls:
                     break
 
-                executed_any = False
+                from app.services.connector_common import (
+                    classify_high_risk_tool,
+                    execute_concurrent_calls,
+                    is_high_risk_action_confirmed,
+                )
+
+                pending_calls: list[tuple[str, dict[str, Any]]] = []
+                blocked_entries: list[dict[str, Any]] = []
                 for call in raw_calls[:MAX_CALLS_PER_ROUND]:
                     if not isinstance(call, dict):
                         continue
@@ -1210,11 +1216,28 @@ async def fetch_mcdonalds_context_for_chat(
                     if not isinstance(args, dict):
                         args = {}
 
-                    # Code-level safety guard: block order/redemption writes when user forbade direct ordering
-                    if forbid_direct_order and _is_strict_write_tool(tool_name):
+                    # Code-level safety guard: require explicit user confirmation for order/redemption writes
+                    risk_cat = classify_high_risk_tool(tool_name)
+                    if (forbid_direct_order and _is_strict_write_tool(tool_name)) or (
+                        (_is_strict_write_tool(tool_name) or risk_cat == "order")
+                        and not is_high_risk_action_confirmed("order", user_text, recent_messages)
+                    ):
                         logger.info(
-                            "Blocked McDonald's write tool %s because user forbade direct ordering",
+                            "Blocked unconfirmed McDonald's write tool %s for user %s",
                             tool_name,
+                            user_id,
+                        )
+                        blocked_entries.append(
+                            {
+                                "tool": tool_name,
+                                "arguments": args,
+                                "is_error": True,
+                                "elapsed_ms": 0,
+                                "output": (
+                                    f"安全保护：麦当劳下单/兑换工具 {tool_name} 需要用户的明确确认，"
+                                    "已拦截自动执行。请先向用户核对门店、餐品与价格并请用户确认下单。"
+                                ),
+                            }
                         )
                         continue
 
@@ -1222,11 +1245,20 @@ async def fetch_mcdonalds_context_for_chat(
                     if dedup_key in seen_calls:
                         continue
                     seen_calls.add(dedup_key)
-                    executed_any = True
+                    pending_calls.append((tool_name, args))
 
+                trace_entries.extend(blocked_entries)
+                executed_any = bool(pending_calls)
+                if not executed_any:
+                    break
+
+                async def _exec_mcd_call(
+                    item: tuple[str, dict[str, Any]]
+                ) -> dict[str, Any]:
+                    t_name, t_args = item
                     started = time.monotonic()
                     try:
-                        output_text, is_err = await client.call_tool(tool_name, args)
+                        output_text, is_err = await client.call_tool(t_name, t_args)
                     except McDonaldsError as exc:
                         if exc.is_auth_error:
                             raise
@@ -1235,20 +1267,19 @@ async def fetch_mcdonalds_context_for_chat(
                     except Exception as exc:
                         output_text = f"工具调用异常：{exc}"
                         is_err = True
-
                     elapsed_ms = int((time.monotonic() - started) * 1000)
-                    trace_entries.append(
-                        {
-                            "tool": tool_name,
-                            "arguments": args,
-                            "is_error": is_err,
-                            "elapsed_ms": elapsed_ms,
-                            "output": output_text,
-                        }
-                    )
+                    return {
+                        "tool": t_name,
+                        "arguments": t_args,
+                        "is_error": is_err,
+                        "elapsed_ms": elapsed_ms,
+                        "output": output_text,
+                    }
 
-                if not executed_any:
-                    break
+                round_results = await execute_concurrent_calls(
+                    pending_calls, _exec_mcd_call, max_concurrency=MAX_CALLS_PER_ROUND
+                )
+                trace_entries.extend(round_results)
 
     except McDonaldsError as exc:
         logger.warning("McDonald's MCP error for user %s: %s", user_id, exc)

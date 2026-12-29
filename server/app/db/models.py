@@ -370,3 +370,56 @@ class GeneratedArtifact(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
+
+
+class VodSource(Base):
+    """User-configured VOD API source (e.g. MacCMS v10 JSON endpoint)."""
+
+    __tablename__ = "vod_sources"
+    __table_args__ = (
+        UniqueConstraint("user_id", "base_url", name="uq_vod_source_user_url"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    base_url: Mapped[str] = mapped_column(String(500))
+    protocol: Mapped[str] = mapped_column(String(32), default="maccms_json")
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    custom_headers_json: Mapped[str] = mapped_column(Text, default="{}")
+    last_tested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    last_test_message: Mapped[str] = mapped_column(String(240), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class VodWatchHistory(Base):
+    """Per-user VOD playback progress and recent watch history."""
+
+    __tablename__ = "vod_watch_history"
+    __table_args__ = (
+        UniqueConstraint("user_id", "source_id", "vod_id", name="uq_vod_history_user_item"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    source_id: Mapped[str] = mapped_column(String(36), index=True)
+    source_name: Mapped[str] = mapped_column(String(80), default="")
+    vod_id: Mapped[str] = mapped_column(String(80))
+    vod_name: Mapped[str] = mapped_column(String(200))
+    vod_pic: Mapped[str] = mapped_column(Text, default="")
+    line_name: Mapped[str] = mapped_column(String(80), default="")
+    episode_name: Mapped[str] = mapped_column(String(120), default="")
+    episode_index: Mapped[int] = mapped_column(Integer, default=0)
+    episode_url: Mapped[str] = mapped_column(Text, default="")
+    position_seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    duration_seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, index=True
+    )

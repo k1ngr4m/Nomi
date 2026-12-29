@@ -25,12 +25,14 @@ public enum StreamSSEChunk: Sendable {
     case skillActivated([UsedSkillSummary])
     case artifactCreated(GeneratedArtifact)
     case musicTracks([MusicTrackCard])
+    case vodItems([VodMediaCard])
     case delta(String)
     case memoriesExtracted([MemoryItem])
     case done(StreamMessage)
 }
 
 public enum StreamSyncEvent: Sendable {
+    case connected
     case userMessage(StreamMessage)
     case assistantStart(turnID: String, createdAt: Date)
     case turnSnapshot(
@@ -39,22 +41,25 @@ public enum StreamSyncEvent: Sendable {
         usedSkills: [UsedSkillSummary],
         artifacts: [GeneratedArtifact],
         musicTracks: [MusicTrackCard],
+        vodItems: [VodMediaCard],
         createdAt: Date
     )
     case skillActivated(turnID: String, skills: [UsedSkillSummary])
     case artifactCreated(turnID: String, artifact: GeneratedArtifact)
     case musicTracks(turnID: String, tracks: [MusicTrackCard])
+    case vodItems(turnID: String, items: [VodMediaCard])
     case delta(turnID: String, text: String)
     case done(turnID: String, message: StreamMessage)
     case messageDeleted(id: String)
     case memoriesExtracted([MemoryItem])
+    case resyncRequired
 }
 
 public actor NomiAPIClient {
     private var baseURL: String
     private var accessToken: String
     private let session: URLSession
-    private let eventStreamSession: URLSession
+    private var _eventStreamSession: URLSession?
     private let clientSyncID: String
 
     public init(
@@ -66,11 +71,24 @@ public actor NomiAPIClient {
         self.accessToken = accessToken
         self.session = session
         self.clientSyncID = UUID().uuidString
+    }
+
+    private func getEventStreamSession() -> URLSession {
+        if let existing = _eventStreamSession {
+            return existing
+        }
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 3600
         config.timeoutIntervalForResource = 0
         config.waitsForConnectivity = true
-        self.eventStreamSession = URLSession(configuration: config)
+        let created = URLSession(configuration: config)
+        _eventStreamSession = created
+        return created
+    }
+
+    public func invalidate() {
+        _eventStreamSession?.invalidateAndCancel()
+        _eventStreamSession = nil
     }
 
     public func updateCredentials(baseURL: String, accessToken: String) {
@@ -94,6 +112,31 @@ public actor NomiAPIClient {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         return request
+    }
+
+    private func sendEmpty(_ request: URLRequest, fallbackMessage: String = "Request failed") async throws {
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 {
+            throw NomiAPIError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(
+                statusCode: http.statusCode,
+                message: msg.isEmpty ? fallbackMessage : msg
+            )
+        }
+    }
+
+    private func makePathWithQuery(_ basePath: String, items: [URLQueryItem]) -> String {
+        guard !items.isEmpty else { return basePath }
+        var comps = URLComponents()
+        comps.path = basePath
+        comps.queryItems = items
+        return comps.string ?? basePath
     }
 
     private static func extractServerErrorMessage(data: Data, statusCode: Int) -> String {
@@ -434,6 +477,11 @@ public actor NomiAPIClient {
             if let payload = try? decoder.decode(MusicPayload.self, from: data) {
                 continuation.yield(.musicTracks(payload.tracks))
             }
+        case "vod_items":
+            struct VodPayload: Decodable { let items: [VodMediaCard] }
+            if let payload = try? decoder.decode(VodPayload.self, from: data) {
+                continuation.yield(.vodItems(payload.items))
+            }
         case "delta":
             struct DeltaPayload: Decodable { let text: String }
             if let delta = try? decoder.decode(DeltaPayload.self, from: data) {
@@ -456,7 +504,7 @@ public actor NomiAPIClient {
     public func subscribeStreamEvents() -> AsyncThrowingStream<StreamSyncEvent, Error> {
         let baseURLSnapshot = baseURL
         let tokenSnapshot = accessToken
-        let sessionSnapshot = eventStreamSession
+        let sessionSnapshot = getEventStreamSession()
         let clientIDSnapshot = clientSyncID
 
         return AsyncThrowingStream { continuation in
@@ -488,6 +536,8 @@ public actor NomiAPIClient {
                         throw NomiAPIError.serverError(statusCode: http.statusCode, message: "Event stream failed")
                     }
 
+                    continuation.yield(.connected)
+
                     let decoder = NomiJSON.makeDecoder()
                     var parser = SSELineParser()
                     var lineBuffer: [UInt8] = []
@@ -502,6 +552,15 @@ public actor NomiAPIClient {
                         } else if byte != 0x0D {
                             lineBuffer.append(byte)
                         }
+                    }
+                    if !lineBuffer.isEmpty {
+                        let line = String(decoding: lineBuffer, as: UTF8.self)
+                        if let event = parser.feed(line: line) {
+                            Self.dispatchSyncSSE(event: event, decoder: decoder, continuation: continuation)
+                        }
+                    }
+                    if let trailing = parser.feed(line: "") {
+                        Self.dispatchSyncSSE(event: trailing, decoder: decoder, continuation: continuation)
                     }
                     continuation.finish()
                 } catch {
@@ -540,6 +599,7 @@ public actor NomiAPIClient {
                 let used_skills: [UsedSkillSummary]?
                 let artifacts: [GeneratedArtifact]?
                 let music_tracks: [MusicTrackCard]?
+                let vod_items: [VodMediaCard]?
                 let created_at: Date?
             }
             if let payload = try? decoder.decode(SnapshotPayload.self, from: data) {
@@ -550,6 +610,7 @@ public actor NomiAPIClient {
                         usedSkills: payload.used_skills ?? [],
                         artifacts: payload.artifacts ?? [],
                         musicTracks: payload.music_tracks ?? [],
+                        vodItems: payload.vod_items ?? [],
                         createdAt: payload.created_at ?? Date()
                     )
                 )
@@ -577,6 +638,14 @@ public actor NomiAPIClient {
             }
             if let payload = try? decoder.decode(MusicSyncPayload.self, from: data) {
                 continuation.yield(.musicTracks(turnID: payload.turn_id, tracks: payload.tracks))
+            }
+        case "vod_items":
+            struct VodSyncPayload: Decodable {
+                let turn_id: String
+                let items: [VodMediaCard]
+            }
+            if let payload = try? decoder.decode(VodSyncPayload.self, from: data) {
+                continuation.yield(.vodItems(turnID: payload.turn_id, items: payload.items))
             }
         case "delta":
             struct DeltaPayload: Decodable {
@@ -608,6 +677,8 @@ public actor NomiAPIClient {
             if let payload = try? decoder.decode(MemPayload.self, from: data) {
                 continuation.yield(.memoriesExtracted(payload.memories))
             }
+        case "resync_required":
+            continuation.yield(.resyncRequired)
         default:
             break
         }
@@ -626,6 +697,10 @@ public actor NomiAPIClient {
             throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
         }
         if http.statusCode == 401 { throw NomiAPIError.unauthorized }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
         let trimmed = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if trimmed == "null" || trimmed.isEmpty {
             return nil
@@ -718,19 +793,17 @@ public actor NomiAPIClient {
         folderID: String? = nil,
         limit: Int = 200
     ) async throws -> [MemoryItem] {
-        var params: [String] = ["limit=\(limit)"]
-        if let query, !query.trimmingCharacters(in: .whitespaces).isEmpty,
-           let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            params.append("q=\(encoded)")
+        var items: [URLQueryItem] = [URLQueryItem(name: "limit", value: String(limit))]
+        if let query, !query.trimmingCharacters(in: .whitespaces).isEmpty {
+            items.append(URLQueryItem(name: "q", value: query))
         }
         if let category {
-            params.append("category=\(category.rawValue)")
+            items.append(URLQueryItem(name: "category", value: category.rawValue))
         }
-        if let folderID, !folderID.isEmpty,
-           let encoded = folderID.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            params.append("folder_id=\(encoded)")
+        if let folderID, !folderID.isEmpty {
+            items.append(URLQueryItem(name: "folder_id", value: folderID))
         }
-        let path = "/api/memories?" + params.joined(separator: "&")
+        let path = makePathWithQuery("/api/memories", items: items)
         let req = try makeRequest(path: path)
         return try await send(req)
     }
@@ -795,10 +868,7 @@ public actor NomiAPIClient {
 
     public func deleteMemory(id: String) async throws {
         let req = try makeRequest(path: "/api/memories/\(id)", method: "DELETE")
-        let (_, response) = try await session.data(for: req)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw NomiAPIError.serverError(statusCode: 500, message: "Failed to delete memory")
-        }
+        try await sendEmpty(req, fallbackMessage: "Failed to delete memory")
     }
 
     public func synthesizeMemories(
@@ -821,11 +891,12 @@ public actor NomiAPIClient {
 
     // MARK: - Calendar
 
+    @discardableResult
     public func syncCalendarEvents(
         _ events: [SyncedEventPayload],
         replaceMissing: Bool = true,
         metadata: CalendarStructureMetaPayload? = nil
-    ) async throws {
+    ) async throws -> CalendarSyncResult {
         struct Body: Encodable {
             let events: [SyncedEventPayload]
             let replace_missing: Bool
@@ -835,8 +906,7 @@ public actor NomiAPIClient {
             Body(events: events, replace_missing: replaceMissing, metadata: metadata)
         )
         let req = try makeRequest(path: "/api/calendar/sync", method: "POST", body: data)
-        struct Resp: Decodable { let synced_count: Int }
-        let _: Resp = try await send(req)
+        return try await send(req)
     }
 
     // MARK: - Settings
@@ -885,10 +955,7 @@ public actor NomiAPIClient {
 
     public func deleteProvider(id: String) async throws {
         let req = try makeRequest(path: "/api/settings/providers/\(id)", method: "DELETE")
-        let (_, response) = try await session.data(for: req)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw NomiAPIError.serverError(statusCode: 500, message: "Failed to delete provider")
-        }
+        try await sendEmpty(req, fallbackMessage: "Failed to delete provider")
     }
 
     public func fetchPreferences() async throws -> UserPreferences {
@@ -923,10 +990,7 @@ public actor NomiAPIClient {
 
     public func deleteEmailAccount(id: String) async throws {
         let req = try makeRequest(path: "/api/emails/accounts/\(id)", method: "DELETE")
-        let (_, response) = try await session.data(for: req)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw NomiAPIError.serverError(statusCode: 500, message: "Failed to delete email account")
-        }
+        try await sendEmpty(req, fallbackMessage: "Failed to delete email account")
     }
 
     public func testEmailAccount(id: String) async throws -> EmailTestResult {
@@ -986,10 +1050,7 @@ public actor NomiAPIClient {
 
     public func deleteLocationSnapshot(id: String) async throws {
         let req = try makeRequest(path: "/api/location/\(id)", method: "DELETE")
-        let (_, response) = try await session.data(for: req)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw NomiAPIError.serverError(statusCode: 500, message: "Failed to delete location snapshot")
-        }
+        try await sendEmpty(req, fallbackMessage: "Failed to delete location snapshot")
     }
 
     // MARK: - Weather (QWeather)
@@ -1007,10 +1068,7 @@ public actor NomiAPIClient {
 
     public func deleteQWeatherConfig() async throws {
         let req = try makeRequest(path: "/api/weather/config", method: "DELETE")
-        let (_, response) = try await session.data(for: req)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw NomiAPIError.serverError(statusCode: 500, message: "断开和风天气失败")
-        }
+        try await sendEmpty(req, fallbackMessage: "断开和风天气失败")
     }
 
     public func testQWeatherConnection(apiHost: String, apiKey: String) async throws -> QWeatherTestResult {
@@ -1036,8 +1094,8 @@ public actor NomiAPIClient {
     }
 
     public func pollWeComQr(scode: String) async throws -> WeComQrPollResult {
-        let encoded = scode.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? scode
-        let req = try makeRequest(path: "/api/wecom/qr/poll?scode=\(encoded)")
+        let path = makePathWithQuery("/api/wecom/qr/poll", items: [URLQueryItem(name: "scode", value: scode)])
+        let req = try makeRequest(path: path)
         return try await send(req)
     }
 
@@ -1638,6 +1696,23 @@ public actor NomiAPIClient {
         return data
     }
 
+    public func downloadStreamAttachment(attachmentID: String) async throws -> Data {
+        let encoded = attachmentID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? attachmentID
+        let req = try makeRequest(path: "/api/stream/attachments/\(encoded)")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 {
+            throw NomiAPIError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerErrorMessage(data: data, statusCode: http.statusCode)
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+        return data
+    }
+
     // MARK: - Music Connectors (4 Platforms)
 
     public func fetchMusicConfigs() async throws -> MusicConnectorsState {
@@ -1755,5 +1830,145 @@ public actor NomiAPIClient {
         let encoded = lyricID.addingPercentEncoding(withAllowedCharacters: allowed) ?? lyricID
         let req = try makeRequest(path: "/api/music/\(platform.rawValue)/lyric?lyric_id=\(encoded)")
         return try await send(req)
+    }
+
+    // MARK: - VOD Sources, Search & History
+
+    public func fetchVodSources() async throws -> VodSourcesState {
+        let req = try makeRequest(path: "/api/vod/sources")
+        return try await send(req)
+    }
+
+    public func createVodSource(
+        name: String,
+        baseURL: String,
+        isEnabled: Bool = true
+    ) async throws -> VodSourceConfig {
+        struct Body: Encodable {
+            let name: String
+            let base_url: String
+            let is_enabled: Bool
+        }
+        let body = try NomiJSON.makeEncoder().encode(
+            Body(name: name, base_url: baseURL, is_enabled: isEnabled)
+        )
+        let req = try makeRequest(path: "/api/vod/sources", method: "POST", body: body)
+        return try await send(req)
+    }
+
+    public func updateVodSource(
+        id: String,
+        name: String? = nil,
+        baseURL: String? = nil,
+        isEnabled: Bool? = nil
+    ) async throws -> VodSourceConfig {
+        struct Body: Encodable {
+            let name: String?
+            let base_url: String?
+            let is_enabled: Bool?
+        }
+        let body = try NomiJSON.makeEncoder().encode(
+            Body(name: name, base_url: baseURL, is_enabled: isEnabled)
+        )
+        let req = try makeRequest(path: "/api/vod/sources/\(id)", method: "PUT", body: body)
+        return try await send(req)
+    }
+
+    private func sendEmpty(_ request: URLRequest) async throws {
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")
+        }
+        if http.statusCode == 401 {
+            throw NomiAPIError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+            throw NomiAPIError.serverError(statusCode: http.statusCode, message: msg)
+        }
+    }
+
+    public func deleteVodSource(id: String) async throws {
+        let req = try makeRequest(path: "/api/vod/sources/\(id)", method: "DELETE")
+        try await sendEmpty(req)
+    }
+
+    public func testVodSource(
+        baseURL: String,
+        sourceID: String? = nil
+    ) async throws -> VodSourceTestResult {
+        struct Body: Encodable {
+            let base_url: String
+            let source_id: String?
+        }
+        let body = try NomiJSON.makeEncoder().encode(
+            Body(base_url: baseURL, source_id: sourceID)
+        )
+        let req = try makeRequest(path: "/api/vod/sources/test", method: "POST", body: body)
+        return try await send(req)
+    }
+
+    public func searchVod(
+        query: String,
+        sourceID: String? = nil,
+        limit: Int = 20
+    ) async throws -> VodSearchResult {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?")
+        let qEnc = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query
+        var path = "/api/vod/search?q=\(qEnc)&limit=\(limit)"
+        if let sourceID, !sourceID.isEmpty {
+            let sEnc = sourceID.addingPercentEncoding(withAllowedCharacters: allowed) ?? sourceID
+            path += "&source_id=\(sEnc)"
+        }
+        let req = try makeRequest(path: path)
+        return try await send(req)
+    }
+
+    public func fetchVodDetail(
+        sourceID: String,
+        vodID: String
+    ) async throws -> VodDetailResult {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?")
+        let sEnc = sourceID.addingPercentEncoding(withAllowedCharacters: allowed) ?? sourceID
+        let vEnc = vodID.addingPercentEncoding(withAllowedCharacters: allowed) ?? vodID
+        let req = try makeRequest(path: "/api/vod/detail?source_id=\(sEnc)&vod_id=\(vEnc)")
+        return try await send(req)
+    }
+
+    public func fetchVodHistory(limit: Int = 30) async throws -> [VodWatchHistoryItem] {
+        let req = try makeRequest(path: "/api/vod/history?limit=\(limit)")
+        return try await send(req)
+    }
+
+    public func saveVodHistory(_ payload: VodWatchHistoryUpsertPayload) async throws -> VodWatchHistoryItem {
+        let body = try NomiJSON.makeEncoder().encode(payload)
+        let req = try makeRequest(path: "/api/vod/history", method: "PUT", body: body)
+        return try await send(req)
+    }
+
+    public func deleteVodHistory(id: String) async throws {
+        let req = try makeRequest(path: "/api/vod/history/\(id)", method: "DELETE")
+        try await sendEmpty(req)
+    }
+
+    public func vodProxyM3U8RequestInfo(
+        for originalURL: String,
+        stripAds: Bool = true
+    ) -> (url: URL, headers: [String: String])? {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?")
+        guard let encoded = originalURL.addingPercentEncoding(withAllowedCharacters: allowed) else {
+            return nil
+        }
+        let cleanBase = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let full = "\(cleanBase)/api/vod/proxy/m3u8?url=\(encoded)&strip_ads=\(stripAds ? "true" : "false")"
+        guard let url = URL(string: full) else { return nil }
+        var headers: [String: String] = [:]
+        if !accessToken.isEmpty {
+            headers["Authorization"] = "Bearer \(accessToken)"
+        }
+        return (url, headers)
     }
 }

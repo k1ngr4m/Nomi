@@ -70,10 +70,24 @@ from app.services.settings_service import get_preferences, resolve_provider_spec
 
 logger = logging.getLogger(__name__)
 
-# In-memory synthesis state per user (debounce + UI status)
+# In-memory synthesis state per user (debounce + UI status + concurrency locks)
 _running_users: set[str] = set()
+_user_synthesis_locks: dict[str, asyncio.Lock] = {}
+_background_synthesis_tasks: set[asyncio.Task[None]] = set()
 _last_auto_trigger_ts: dict[tuple[str, str], float] = {}
 AUTO_TRIGGER_COOLDOWN_SECONDS = 30 * 60
+
+
+def _get_user_synthesis_lock(user_id: str) -> asyncio.Lock:
+    if len(_user_synthesis_locks) > 512:
+        for uid in list(_user_synthesis_locks.keys()):
+            if not _user_synthesis_locks[uid].locked():
+                _user_synthesis_locks.pop(uid, None)
+    lock = _user_synthesis_locks.get(user_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _user_synthesis_locks[user_id] = lock
+    return lock
 
 SOURCE_SPECS: list[tuple[str, str, str, str]] = [
     # (doc_slug, default_title, category, source_label)
@@ -664,19 +678,36 @@ async def _extract_devices_and_footprints_facts(
     )
     locations = list(loc_res.scalars().all())
 
-    # Check connected ecosystem services
-    ecosystem: list[str] = []
-    for key, label in (
+    # Check connected ecosystem services in a single batch query
+    ecosystem_specs = (
         ("qweather_config", "和风天气"),
         ("tencent_map_config", "腾讯地图"),
         ("tencent_docs_config", "腾讯文档"),
         ("wecom_config", "企业微信"),
         ("mcdonalds_config", "麦当劳中国"),
+        ("baidu_netdisk_config", "百度网盘"),
+        ("music_connectors_config", "音乐服务"),
         ("icost_config", "iCost 记账"),
         ("apple_health_config", "Apple 健康"),
-    ):
-        cfg = await _load_app_setting(db, user_id, key)
-        if cfg.get("is_enabled") or cfg.get("api_key") or cfg.get("token_encrypted"):
+    )
+    eco_res = await db.execute(
+        select(AppSetting).where(
+            AppSetting.user_id == user_id,
+            AppSetting.key.in_([k for k, _ in ecosystem_specs]),
+        )
+    )
+    eco_map: dict[str, dict[str, Any]] = {}
+    for row in eco_res.scalars().all():
+        try:
+            parsed = json.loads(row.value_json)
+            if isinstance(parsed, dict):
+                eco_map[row.key] = parsed
+        except Exception:
+            pass
+    ecosystem: list[str] = []
+    for key, label in ecosystem_specs:
+        cfg = eco_map.get(key) or {}
+        if cfg.get("is_enabled"):
             ecosystem.append(label)
 
     if not devices and not locations and not ecosystem:
@@ -773,8 +804,24 @@ async def _extract_work_tools_facts(
     )
     work_notes = list(work_mem_res.scalars().all())
 
-    wecom_connected = bool(wecom.get("is_enabled") and (wecom.get("bot_id") or wecom.get("corp_id") or wecom.get("access_token_encrypted")))
+    wecom_connected = bool(
+        wecom.get("is_enabled")
+        and (
+            wecom.get("bot_id_encrypted")
+            or wecom.get("secret_encrypted")
+            or wecom.get("token_encrypted")
+            or wecom.get("bot_id")
+            or wecom.get("corp_id")
+            or wecom.get("access_token_encrypted")
+        )
+    )
     tdocs_connected = bool(tdocs.get("is_enabled") and tdocs.get("token_encrypted"))
+    tdocs_tools = tdocs.get("tools")
+    tdocs_tool_count = (
+        len(tdocs_tools)
+        if isinstance(tdocs_tools, list)
+        else int(tdocs.get("tool_count") or 0)
+    )
 
     if not wecom_connected and not tdocs_connected and not work_notes:
         return _SourceFactBundle(
@@ -800,7 +847,7 @@ async def _extract_work_tools_facts(
         "wecom_connected": wecom_connected,
         "wecom_services": wecom.get("service_names") or [],
         "tencent_docs_connected": tdocs_connected,
-        "tencent_docs_tool_count": int(tdocs.get("tool_count") or 0),
+        "tencent_docs_tool_count": tdocs_tool_count,
         "work_and_project_notes": [
             {"title": m.title, "category": m.category, "content": m.content[:220]}
             for m in work_notes
@@ -1067,115 +1114,219 @@ async def synthesize_user_memories(
     router: LLMRouter = llm_router,
 ) -> MemorySynthesisResponse:
     """Run deterministic extraction + LLM synthesis for requested scope ('all' | 'profile' | <doc_slug>)."""
-    _running_users.add(user_id)
-    try:
-        prefs = await get_preferences(db, user_id=user_id)
-        user_res = await db.execute(select(User).where(User.id == user_id))
-        user_row = user_res.scalar_one_or_none()
-        user_name = (prefs.user_name or (user_row.display_name if user_row else "") or "朋友").strip()
-        tz_name = prefs.timezone or "Asia/Shanghai"
+    lock = _get_user_synthesis_lock(user_id)
+    async with lock:
+        _running_users.add(user_id)
         try:
-            tz = ZoneInfo(tz_name)
-        except Exception:
-            tz = timezone.utc
-        now_local = datetime.now(tz)
-        reading_date = now_local.strftime("%Y-%m-%d")
+            prefs = await get_preferences(db, user_id=user_id)
+            user_res = await db.execute(select(User).where(User.id == user_id))
+            user_row = user_res.scalar_one_or_none()
+            user_name = (prefs.user_name or (user_row.display_name if user_row else "") or "朋友").strip()
+            tz_name = prefs.timezone or "Asia/Shanghai"
+            try:
+                tz = ZoneInfo(tz_name)
+            except Exception:
+                tz = timezone.utc
+            now_local = datetime.now(tz)
+            reading_date = now_local.strftime("%Y-%m-%d")
 
-        if provider is None:
-            provider = await resolve_provider_spec(db, user_id=user_id)
+            if provider is None:
+                provider = await resolve_provider_spec(db, user_id=user_id)
 
-        cleaned_scope = (scope or "all").strip().lower()
-        updated_count = 0
-        skipped_count = 0
-        generated_slugs: list[str] = []
+            cleaned_scope = (scope or "all").strip().lower()
+            updated_count = 0
+            skipped_count = 0
+            generated_slugs: list[str] = []
 
-        if cleaned_scope != "profile":
-            bundles = await _collect_all_bundles(db, user_id, now_local, tz, tz_name)
-            target_slugs = (
-                list(bundles.keys())
-                if cleaned_scope == "all"
-                else ([cleaned_scope] if cleaned_scope in bundles else [])
-            )
-            for slug in target_slugs:
-                bundle = bundles[slug]
-                if not bundle.has_data:
-                    continue
-                saved, was_updated = await _synthesize_single_source_doc(
+            if cleaned_scope != "profile":
+                bundles = await _collect_all_bundles(db, user_id, now_local, tz, tz_name)
+                target_slugs = (
+                    list(bundles.keys())
+                    if cleaned_scope == "all"
+                    else ([cleaned_scope] if cleaned_scope in bundles else [])
+                )
+                for slug in target_slugs:
+                    bundle = bundles[slug]
+                    if not bundle.has_data:
+                        continue
+                    saved, was_updated = await _synthesize_single_source_doc(
+                        db=db,
+                        user_id=user_id,
+                        user_name=user_name,
+                        reading_date=reading_date,
+                        bundle=bundle,
+                        force=force,
+                        provider=provider,
+                        router=router,
+                    )
+                    if was_updated and saved is not None:
+                        updated_count += 1
+                        generated_slugs.append(slug)
+                    else:
+                        skipped_count += 1
+
+            # Refresh master profile whenever scope is 'all' or 'profile', or when a source doc updated
+            if cleaned_scope in ("all", "profile") or updated_count > 0:
+                saved_profile, profile_updated = await _synthesize_master_profile(
                     db=db,
                     user_id=user_id,
                     user_name=user_name,
+                    tz_name=tz_name,
                     reading_date=reading_date,
-                    bundle=bundle,
-                    force=force,
+                    force=(force if cleaned_scope in ("all", "profile") else False),
                     provider=provider,
                     router=router,
                 )
-                if was_updated and saved is not None:
+                if profile_updated and saved_profile is not None:
                     updated_count += 1
-                    generated_slugs.append(slug)
-                else:
+                    generated_slugs.append("profile")
+                elif cleaned_scope == "profile":
                     skipped_count += 1
 
-        # Refresh master profile whenever scope is 'all' or 'profile', or when a source doc updated
-        if cleaned_scope in ("all", "profile") or updated_count > 0:
-            saved_profile, profile_updated = await _synthesize_master_profile(
-                db=db,
-                user_id=user_id,
-                user_name=user_name,
-                tz_name=tz_name,
-                reading_date=reading_date,
-                force=(force if cleaned_scope in ("all", "profile") else False),
-                provider=provider,
-                router=router,
+            all_memories = await list_memories(db, user_id=user_id, limit=200)
+            return MemorySynthesisResponse(
+                updated_count=updated_count,
+                skipped_count=skipped_count,
+                generated_slugs=generated_slugs,
+                memories=all_memories,
+                synthesized_at=datetime.now(timezone.utc),
             )
-            if profile_updated and saved_profile is not None:
-                updated_count += 1
-                generated_slugs.append("profile")
-            elif cleaned_scope == "profile":
-                skipped_count += 1
+        finally:
+            _running_users.discard(user_id)
 
-        all_memories = await list_memories(db, user_id=user_id, limit=200)
-        return MemorySynthesisResponse(
-            updated_count=updated_count,
-            skipped_count=skipped_count,
-            generated_slugs=generated_slugs,
-            memories=all_memories,
-            synthesized_at=datetime.now(timezone.utc),
-        )
-    finally:
-        _running_users.discard(user_id)
+
+async def _exists_for_user(db: AsyncSession, model: Any, user_id: str, *extra_clauses: Any) -> bool:
+    res = await db.execute(
+        select(model.id).where(model.user_id == user_id, *extra_clauses).limit(1)
+    )
+    return res.scalar_one_or_none() is not None
 
 
 async def get_memory_synthesis_status(
     db: AsyncSession, user_id: str
 ) -> MemorySynthesisStatusOut:
-    prefs = await get_preferences(db, user_id=user_id)
-    tz_name = prefs.timezone or "Asia/Shanghai"
-    try:
-        tz = ZoneInfo(tz_name)
-    except Exception:
-        tz = timezone.utc
-    now_local = datetime.now(tz)
+    """Lightweight synthesis status check using LIMIT 1 existence probes and batch queries."""
+    setting_keys = [
+        "calendar_structure_meta",
+        "apple_health_snapshot",
+        "qweather_config",
+        "tencent_map_config",
+        "tencent_docs_config",
+        "wecom_config",
+        "mcdonalds_config",
+        "baidu_netdisk_config",
+        "music_connectors_config",
+        "icost_config",
+        "apple_health_config",
+    ]
+    settings_res = await db.execute(
+        select(AppSetting).where(
+            AppSetting.user_id == user_id,
+            AppSetting.key.in_(setting_keys),
+        )
+    )
+    settings_map: dict[str, dict[str, Any]] = {}
+    for row in settings_res.scalars().all():
+        try:
+            parsed = json.loads(row.value_json)
+            if isinstance(parsed, dict):
+                settings_map[row.key] = parsed
+        except Exception:
+            pass
 
-    bundles = await _collect_all_bundles(db, user_id, now_local, tz, tz_name)
+    has_calendar = await _exists_for_user(db, SyncedEvent, user_id) or bool(
+        settings_map.get("calendar_structure_meta")
+    )
+    health_snap = settings_map.get("apple_health_snapshot") or {}
+    has_health = bool(
+        health_snap.get("daily_summaries")
+        or health_snap.get("recent_workouts")
+        or health_snap.get("workouts")
+    )
+    has_finance = await _exists_for_user(db, ICostRecord, user_id)
+    has_email = await _exists_for_user(db, SyncedEmail, user_id)
+    has_devices = (
+        await _exists_for_user(db, UserDevice, user_id)
+        or await _exists_for_user(db, LocationSnapshot, user_id)
+        or any(
+            bool((settings_map.get(k) or {}).get("is_enabled"))
+            for k in (
+                "qweather_config",
+                "tencent_map_config",
+                "tencent_docs_config",
+                "wecom_config",
+                "mcdonalds_config",
+                "baidu_netdisk_config",
+                "music_connectors_config",
+                "icost_config",
+                "apple_health_config",
+            )
+        )
+    )
+    wecom = settings_map.get("wecom_config") or {}
+    tdocs = settings_map.get("tencent_docs_config") or {}
+    wecom_connected = bool(
+        wecom.get("is_enabled")
+        and (
+            wecom.get("bot_id_encrypted")
+            or wecom.get("secret_encrypted")
+            or wecom.get("token_encrypted")
+            or wecom.get("bot_id")
+            or wecom.get("corp_id")
+            or wecom.get("access_token_encrypted")
+        )
+    )
+    tdocs_connected = bool(tdocs.get("is_enabled") and tdocs.get("token_encrypted"))
+    has_work_tools = (
+        wecom_connected
+        or tdocs_connected
+        or await _exists_for_user(
+            db,
+            MemoryItem,
+            user_id,
+            MemoryItem.is_active.is_(True),
+            MemoryItem.memory_kind == "note",
+            MemoryItem.category.in_(("work", "project")),
+        )
+    )
+
+    has_data_by_slug = {
+        "calendar-and-reminders": has_calendar,
+        "health-and-rhythm": has_health,
+        "finance-and-lifestyle": has_finance,
+        "email-and-work": has_email,
+        "devices-and-footprints": has_devices,
+        "work-tools": has_work_tools,
+    }
+
+    target_slugs = ["profile", *[slug for slug, _, _, _ in SOURCE_SPECS]]
+    mem_res = await db.execute(
+        select(MemoryItem).where(
+            MemoryItem.user_id == user_id,
+            MemoryItem.is_active.is_(True),
+            MemoryItem.doc_slug.in_(target_slugs),
+        )
+    )
+    mem_by_slug = {m.doc_slug: m for m in mem_res.scalars().all() if m.doc_slug}
+
     sources_out: list[MemorySynthesisSourceStatus] = []
     latest_run: datetime | None = None
 
-    profile_item = await get_memory_by_slug(db, user_id=user_id, doc_slug="profile")
+    profile_item = mem_by_slug.get("profile")
     if profile_item and profile_item.last_synthesized_at:
         latest_run = profile_item.last_synthesized_at
     sources_out.append(
         MemorySynthesisSourceStatus(
             doc_slug="profile",
             title=profile_item.title if profile_item else "关于我（核心档案）",
-            has_data=any(b.has_data for b in bundles.values()),
+            has_data=any(has_data_by_slug.values()),
             exists=profile_item is not None,
             last_synthesized_at=profile_item.last_synthesized_at if profile_item else None,
         )
     )
 
     for slug, default_title, _, _ in SOURCE_SPECS:
-        item = await get_memory_by_slug(db, user_id=user_id, doc_slug=slug)
+        item = mem_by_slug.get(slug)
         synth_at = item.last_synthesized_at if item else None
         if synth_at and (latest_run is None or synth_at > latest_run):
             latest_run = synth_at
@@ -1183,7 +1334,7 @@ async def get_memory_synthesis_status(
             MemorySynthesisSourceStatus(
                 doc_slug=slug,
                 title=item.title if item else default_title,
-                has_data=bundles[slug].has_data,
+                has_data=has_data_by_slug.get(slug, False),
                 exists=item is not None,
                 last_synthesized_at=synth_at,
             )
@@ -1205,6 +1356,13 @@ def schedule_background_source_synthesis(user_id: str, scope: str) -> None:
         return
 
     now_mono = time.monotonic()
+    # Periodically prune stale cooldown timestamps to prevent unbounded dict growth
+    if len(_last_auto_trigger_ts) > 512:
+        cutoff = now_mono - AUTO_TRIGGER_COOLDOWN_SECONDS * 2
+        for k, ts in list(_last_auto_trigger_ts.items()):
+            if ts < cutoff:
+                _last_auto_trigger_ts.pop(k, None)
+
     key = (user_id, scope)
     last_ts = _last_auto_trigger_ts.get(key, 0.0)
     if (now_mono - last_ts) < AUTO_TRIGGER_COOLDOWN_SECONDS or user_id in _running_users:
@@ -1222,6 +1380,8 @@ def schedule_background_source_synthesis(user_id: str, scope: str) -> None:
             logger.debug("Background memory synthesis (%s) skipped: %s", scope, exc)
 
     try:
-        asyncio.get_running_loop().create_task(_runner())
+        task = asyncio.get_running_loop().create_task(_runner())
+        _background_synthesis_tasks.add(task)
+        task.add_done_callback(_background_synthesis_tasks.discard)
     except RuntimeError:
         pass

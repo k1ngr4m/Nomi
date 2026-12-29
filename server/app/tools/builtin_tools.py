@@ -14,17 +14,14 @@ import asyncio
 import base64
 import csv
 import io
-import ipaddress
 import json
 import logging
 import re
-import socket
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
-import httpx
 from bs4 import BeautifulSoup
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -39,6 +36,7 @@ from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas import GeneratedArtifactOut, StreamAttachmentIn
+from app.services.http_client import safe_http_get, validate_public_url
 from app.tools.artifact_service import artifact_to_out, sanitize_filename, save_artifact
 
 logger = logging.getLogger(__name__)
@@ -111,14 +109,6 @@ BUILTIN_TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
 }
 
-_BLOCKED_HOSTNAMES = {
-    "localhost",
-    "localhost.localdomain",
-    "host.docker.internal",
-    "gateway.docker.internal",
-    "metadata.google.internal",
-}
-
 _PDF_FONT_REGISTERED = False
 _PDF_FONT_NAME = "STSong-Light"
 
@@ -129,110 +119,6 @@ def _ensure_pdf_cjk_font() -> str:
         pdfmetrics.registerFont(UnicodeCIDFont(_PDF_FONT_NAME))
         _PDF_FONT_REGISTERED = True
     return _PDF_FONT_NAME
-
-
-def _is_forbidden_ip(ip_str: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(ip_str)
-    except ValueError:
-        return True
-    return bool(
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
-
-
-async def validate_public_url(raw_url: str) -> str:
-    """Validate that URL is http/https and resolves strictly to public IP addresses (SSRF guard)."""
-    url = (raw_url or "").strip()
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError("仅支持 http:// 或 https:// 公开链接")
-    if not parsed.hostname:
-        raise ValueError("链接缺少有效域名")
-
-    host = parsed.hostname.strip().lower().rstrip(".")
-    if host in _BLOCKED_HOSTNAMES or host.endswith(".local") or host.endswith(".internal"):
-        raise ValueError("不允许访问本地或内网地址")
-
-    # Direct IP literal check
-    try:
-        ip = ipaddress.ip_address(host)
-        if _is_forbidden_ip(str(ip)):
-            raise ValueError("不允许访问内网或保留 IP 地址")
-        return url
-    except ValueError as exc:
-        if "不允许" in str(exc):
-            raise
-
-    # Resolve DNS off the event loop and check all returned IPs
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    try:
-        addr_info = await asyncio.to_thread(
-            socket.getaddrinfo, host, port, type=socket.SOCK_STREAM
-        )
-    except socket.gaierror as exc:
-        raise ValueError(f"无法解析目标域名：{host}") from exc
-
-    if not addr_info:
-        raise ValueError(f"无法解析目标域名：{host}")
-
-    for info in addr_info:
-        sockaddr = info[4]
-        ip_str = sockaddr[0]
-        if _is_forbidden_ip(ip_str):
-            raise ValueError(f"目标地址 {host} 解析到受限内网 IP，已拒绝访问")
-
-    return url
-
-
-async def safe_http_get(
-    raw_url: str,
-    *,
-    timeout: float = 15.0,
-    max_bytes: int = 2 * 1024 * 1024,
-    max_redirects: int = 3,
-    headers: dict[str, str] | None = None,
-) -> tuple[str, str, bytes]:
-    """Fetch a public URL with SSRF validation on every redirect hop and strict size caps."""
-    current_url = await validate_public_url(raw_url)
-    req_headers = {
-        "User-Agent": "NomiPersonalAgent/1.0 (+https://nomi.local)",
-        "Accept": "text/html,application/xhtml+xml,text/plain,text/markdown,application/json,*/*;q=0.8",
-    }
-    if headers:
-        req_headers.update(headers)
-
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-        for _ in range(max_redirects + 1):
-            async with client.stream("GET", current_url, headers=req_headers) as resp:
-                if resp.status_code in (301, 302, 303, 307, 308):
-                    location = resp.headers.get("location")
-                    if not location:
-                        raise ValueError("目标链接重定向地址为空")
-                    next_url = urljoin(current_url, location)
-                    current_url = await validate_public_url(next_url)
-                    continue
-
-                if resp.status_code >= 400:
-                    raise ValueError(f"请求失败（HTTP {resp.status_code}）")
-
-                chunks: list[bytes] = []
-                total = 0
-                async for chunk in resp.aiter_bytes():
-                    total += len(chunk)
-                    if total > max_bytes:
-                        raise ValueError(f"响应内容超过 {max_bytes // (1024 * 1024)} MB 上限")
-                    chunks.append(chunk)
-
-                content_type = resp.headers.get("content-type", "application/octet-stream")
-                return current_url, content_type, b"".join(chunks)
-
-    raise ValueError("重定向次数过多，已中止请求")
 
 
 def _attachment_bytes(att: StreamAttachmentIn) -> bytes:
@@ -662,6 +548,20 @@ async def _run_table_export(
     )
 
 
+def _parse_html_text(body: bytes, max_chars: int) -> tuple[str, str]:
+    soup = BeautifulSoup(body.decode("utf-8", errors="replace"), "html.parser")
+    title = (soup.title.string or "").strip() if soup.title and soup.title.string else ""
+    for tag in soup(["script", "style", "noscript", "svg", "nav", "footer", "aside", "form", "iframe"]):
+        tag.decompose()
+    root = soup.find("article") or soup.find("main") or soup.body or soup
+    text = root.get_text("\n", strip=True)
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    cleaned = "\n".join(lines)
+    if len(cleaned) > max_chars:
+        cleaned = cleaned[:max_chars] + "\n...(正文过长已截断)"
+    return title, cleaned
+
+
 async def _run_web_fetch(args: dict[str, Any]) -> str:
     url = str(args.get("url") or "").strip()
     if not url:
@@ -675,17 +575,7 @@ async def _run_web_fetch(args: dict[str, Any]) -> str:
 
     lower_ct = content_type.lower()
     if "html" in lower_ct or body.lstrip().startswith((b"<!", b"<html", b"<HTML")):
-        soup = BeautifulSoup(body.decode("utf-8", errors="replace"), "html.parser")
-        title = (soup.title.string or "").strip() if soup.title and soup.title.string else ""
-        for tag in soup(["script", "style", "noscript", "svg", "nav", "footer", "aside", "form", "iframe"]):
-            tag.decompose()
-        root = soup.find("article") or soup.find("main") or soup.body or soup
-        text = root.get_text("\n", strip=True)
-        # Collapse blank lines
-        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-        cleaned = "\n".join(lines)
-        if len(cleaned) > max_chars:
-            cleaned = cleaned[:max_chars] + "\n...(正文过长已截断)"
+        title, cleaned = await asyncio.to_thread(_parse_html_text, body, max_chars)
         return f"网页标题：{title or '(无标题)'}\n链接：{final_url}\n\n{cleaned}"
 
     if "text/" in lower_ct or "json" in lower_ct or "xml" in lower_ct:
@@ -753,7 +643,7 @@ async def execute_builtin_tool(
         if tool_name == "pdf_read":
             return BuiltinToolExecutionResult(
                 tool_name=tool_name,
-                output_text=_run_pdf_read(attachments, arguments),
+                output_text=await asyncio.to_thread(_run_pdf_read, attachments, arguments),
             )
         if tool_name == "pdf_create":
             text, art = await _run_pdf_create(
@@ -763,7 +653,7 @@ async def execute_builtin_tool(
         if tool_name == "table_read":
             return BuiltinToolExecutionResult(
                 tool_name=tool_name,
-                output_text=_run_table_read(attachments, arguments),
+                output_text=await asyncio.to_thread(_run_table_read, attachments, arguments),
             )
         if tool_name == "table_export":
             text, art = await _run_table_export(

@@ -1,4 +1,5 @@
 from collections.abc import AsyncGenerator
+from datetime import datetime, timedelta
 import json
 from typing import Any
 
@@ -9,7 +10,11 @@ from app.llm.router import ProviderSpec, llm_router
 from app.services import weather_service
 
 
-def _make_mock_qw_fetcher(calls: list[str], fail_v1: bool = False):
+def _make_mock_qw_fetcher(
+    calls: list[str],
+    fail_v1: bool = False,
+    historical_error_status: int | None = None,
+):
     async def fake_qw_fetch(
         config: weather_service.QWeatherStoredConfig,
         path_with_query: str,
@@ -188,6 +193,11 @@ def _make_mock_qw_fetcher(calls: list[str], fail_v1: bool = False):
             }
 
         if path_with_query.startswith("/v7/historical/weather"):
+            if historical_error_status is not None:
+                code = str(historical_error_status)
+                raise weather_service.QWeatherError(
+                    "historical unavailable", historical_error_status, code
+                )
             return {
                 "code": "200",
                 "weatherDaily": {
@@ -451,3 +461,118 @@ async def test_stream_injects_lightweight_weather_for_planning_turns(
     assert "12.5°C" in sys_prompt
     assert "35 分钟后开始下小雨" in sys_prompt
     assert "大风蓝色预警" in sys_prompt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "deprecated_host",
+    [
+        "api.qweather.com",
+        "https://devapi.qweather.com/",
+        "http://GEOAPI.QWEATHER.COM/v2",
+    ],
+)
+async def test_weather_rejects_deprecated_public_hosts(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    deprecated_host: str,
+) -> None:
+    weather_service.clear_qweather_cache()
+    calls: list[str] = []
+    monkeypatch.setattr(weather_service, "_qw_fetch_json", _make_mock_qw_fetcher(calls))
+
+    test_res = await client.post(
+        "/api/weather/test",
+        json={"api_host": deprecated_host, "api_key": "qw-key-123456"},
+    )
+    assert test_res.status_code == 200
+    t_body = test_res.json()
+    assert t_body["ok"] is False
+    assert "2027 年 3 月 31 日停服" in t_body["message"]
+    assert "专属 API Host" in t_body["message"]
+    assert calls == []
+
+    put_res = await client.put(
+        "/api/weather/config",
+        json={
+            "is_enabled": True,
+            "api_host": deprecated_host,
+            "api_key": "qw-key-123456",
+        },
+    )
+    assert put_res.status_code == 400
+    assert "2027 年 3 月 31 日停服" in put_res.json()["detail"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_status", [403, 404])
+async def test_stream_historical_weather_403_404_graceful_notice(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    error_status: int,
+) -> None:
+    weather_service.clear_qweather_cache()
+    qw_calls: list[str] = []
+    captured_prompts: list[str] = []
+
+    monkeypatch.setattr(
+        weather_service,
+        "_qw_fetch_json",
+        _make_mock_qw_fetcher(qw_calls, historical_error_status=error_status),
+    )
+
+    await client.post(
+        "/api/settings/providers",
+        json={
+            "name": "MockLLM",
+            "provider_type": "openai_compatible",
+            "base_url": "https://mock.local/v1",
+            "api_key": "sk-mock-key",
+            "chat_model": "gpt-4o-mini",
+            "is_default": True,
+        },
+    )
+    await client.put(
+        "/api/weather/config",
+        json={
+            "is_enabled": True,
+            "api_host": "demo.re.qweatherapi.com",
+            "api_key": "qw-key-123456789",
+            "default_city": "上海",
+        },
+    )
+
+    async def fake_stream_chat(
+        self, provider: ProviderSpec | None, messages: list[dict], temperature: float = 0.6
+    ) -> AsyncGenerator[str, None]:
+        captured_prompts.append(str(messages[0]["content"]))
+        yield "上海昨天的历史天气暂不可用，因为和风已停止向新用户开放时光机 v7 接口。"
+
+    async def fake_complete_chat(
+        self, provider: ProviderSpec | None, messages: list[dict], temperature: float = 0.3
+    ) -> str:
+        prompt_text = str(messages[0]["content"])
+        if "判断用户的最新消息是否需要查询真实天气数据" in prompt_text:
+            return json.dumps(
+                {
+                    "needs_weather": True,
+                    "locations": ["上海"],
+                    "modules": ["now", "historical"],
+                    "historical_dates": [(datetime.now() - timedelta(days=1)).strftime("%Y%m%d")],
+                }
+            )
+        return "[]"
+
+    monkeypatch.setattr(type(llm_router), "stream_chat", fake_stream_chat)
+    monkeypatch.setattr(type(llm_router), "complete_chat", fake_complete_chat)
+
+    res = await client.post(
+        "/api/stream/send",
+        json={"content": "上海昨天天气怎么样？"},
+    )
+    assert res.status_code == 200
+    assert any(p.startswith("/v7/historical/weather") for p in qw_calls)
+    sys_prompt = captured_prompts[-1]
+    assert "12.5°C" in sys_prompt
+    assert "停止向新用户开放时光机 v7 接口" in sys_prompt
+    assert "2027 年 6 月 30 日停服" in sys_prompt

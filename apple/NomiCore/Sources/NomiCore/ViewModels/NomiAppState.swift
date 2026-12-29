@@ -36,7 +36,9 @@ public final class NomiAppState {
     public var messages: [StreamMessage] = []
     public var composerText: String = ""
     public var isStreaming: Bool = false
-    public var executedActionIDs: Set<String> = []
+    public var executedActionIDs: Set<String> = Set(
+        UserDefaults.standard.stringArray(forKey: "nomi.executed_client_action_ids") ?? []
+    )
 
     // Briefing & Schedule
     public var todayBriefing: Briefing?
@@ -55,6 +57,9 @@ public final class NomiAppState {
     }
     public var calendarAuthStatus: DeviceSystemAuthStatus = .notDetermined
     public var remindersAuthStatus: DeviceSystemAuthStatus = .notDetermined
+    public var writableSystemCalendars: [WritableSystemCalendar] = []
+    public var defaultWriteCalendarID: String = UserDefaults.standard.string(forKey: "nomi.default_write_calendar_id") ?? ""
+    public var defaultWriteCalendarTitle: String = UserDefaults.standard.string(forKey: "nomi.default_write_calendar_title") ?? ""
     public var isSyncingCalendar: Bool = false
 
     // Memories
@@ -95,6 +100,10 @@ public final class NomiAppState {
     // Music Connectors (NetEase, QQ Music, KuGou, Kuwo)
     public var musicConfigs: [MusicPlatform: MusicPlatformConfig] = [:]
 
+    // VOD Media Sources & Watch History
+    public var vodSources: [VodSourceConfig] = []
+    public var vodWatchHistory: [VodWatchHistoryItem] = []
+
     // WeCom (企业微信)
     public var wecomConfig: WeComConfig = WeComConfig()
 
@@ -109,6 +118,8 @@ public final class NomiAppState {
     public var isPhotosSupportedOnDevice: Bool { photoLibrary.isAvailable }
     public var pendingStreamAttachments: [StreamAttachmentInput] = []
     private var recentSentImages: [(filename: String, data: Data)] = []
+    private var attachmentImageCache: [String: Data] = [:]
+    private var missingAttachmentImageIDs: Set<String> = []
 
     public var isPhotosConnectedOnCurrentDevice: Bool {
         #if os(iOS)
@@ -193,10 +204,11 @@ public final class NomiAppState {
     private let sessionStore: AuthSessionStore
     private let deviceIdentityStore: DeviceIdentityStore
     private let api: NomiAPIClient
-    private let eventKit = EventKitManager()
-    private let locationManager = LocationManager()
-    private let healthKit = HealthKitManager()
-    private let photoLibrary = PhotoLibraryManager()
+    private let backgroundSync: BackgroundSyncCoordinator
+    private let eventKit: EventKitManager
+    private let locationManager: LocationManager
+    private let healthKit: HealthKitManager
+    private let photoLibrary: PhotoLibraryManager
     private let notifications = LocalNotificationManager()
     private var lastAutoHealthSyncAt: Date?
     private var heartbeatTask: Task<Void, Never>?
@@ -205,13 +217,56 @@ public final class NomiAppState {
     public init(
         sessionStore: AuthSessionStore = AuthSessionStore(),
         deviceIdentityStore: DeviceIdentityStore = DeviceIdentityStore(),
-        serverURL: String = NomiServerDefaults.serverURL
+        serverURL: String = NomiServerDefaults.serverURL,
+        backgroundSync: BackgroundSyncCoordinator = .shared
     ) {
         self.sessionStore = sessionStore
         self.deviceIdentityStore = deviceIdentityStore
+        self.backgroundSync = backgroundSync
+        self.eventKit = backgroundSync.eventKit
+        self.locationManager = backgroundSync.locationManager
+        self.healthKit = backgroundSync.healthKit
+        self.photoLibrary = backgroundSync.photoLibrary
         let token = sessionStore.loadToken() ?? ""
         self.currentUser = token.isEmpty ? nil : sessionStore.loadCachedUser()
         self.api = NomiAPIClient(baseURL: serverURL, accessToken: token)
+
+        self.backgroundSync.attachCallbacks(
+            BackgroundSyncCallbacks(
+                onHealthSynced: { [weak self] synced in
+                    self?.appleHealth = synced
+                    self?.lastAutoHealthSyncAt = Date()
+                },
+                onLocationSynced: { [weak self] saved in
+                    guard let self else { return }
+                    self.locationHistory.removeAll { $0.id == saved.id }
+                    self.locationHistory.insert(saved, at: 0)
+                },
+                onCalendarSynced: { [weak self] upcoming in
+                    self?.upcomingEvents = upcoming
+                },
+                onPhotosSynced: { [weak self] synced in
+                    self?.photosState = synced
+                }
+            )
+        )
+    }
+
+    public var isLocationAlwaysAuthorized: Bool {
+        locationManager.isAlwaysAuthorized
+    }
+
+    private func persistLocalSyncPreferencesAndRefreshBackgroundSync() {
+        if let current = currentDevice {
+            for key in DevicePermissionKey.allCases {
+                if let perm = current.permission(for: key) {
+                    deviceIdentityStore.setLocalSharingEnabled(perm.sharingEnabled, for: key)
+                }
+            }
+        }
+        deviceIdentityStore.setIntegrationEnabled(appleHealth.isEnabled, for: .appleHealth)
+        deviceIdentityStore.setIntegrationEnabled(photosState.isEnabled, for: .photos)
+        backgroundSync.configureAndStartObservers()
     }
 
     private var currentDeviceProfile: DeviceProfile {
@@ -248,16 +303,16 @@ public final class NomiAppState {
         }
     }
 
+    private var lastWorkspaceLoadedAt: Date?
+    private var toastDismissTask: Task<Void, Never>?
+    private var attachmentCacheOrder: [String] = []
+
     private func loadAuthenticatedWorkspace() async {
         isLoadingInitial = true
-        defer { isLoadingInitial = false }
 
         do {
-            let health = try await api.checkHealth()
-            isConnected = true
-            serverVersion = health.version
-            errorBanner = nil
-
+            // Stage 1 (Critical above-the-fold data): unlock UI immediately once fetched
+            async let healthTask = api.checkHealth()
             async let msgsTask = api.fetchMessages(limit: 80)
             async let dayBriefingsTask = api.fetchDayBriefings()
             async let briefingHistoryTask = api.fetchBriefingHistory(limit: 40)
@@ -265,21 +320,12 @@ public final class NomiAppState {
             async let memoryFoldersTask = api.fetchMemoryFolders()
             async let providersTask = api.fetchProviders()
             async let prefsTask = api.fetchPreferences()
-            async let emailAccTask = api.fetchEmailAccounts()
-            async let recentEmailTask = api.fetchRecentEmails(limit: 20)
-            async let locationHistoryTask = api.fetchLocationHistory(limit: 20)
-            async let qweatherTask = api.fetchQWeatherConfig()
-            async let tencentDocsTask = api.fetchTencentDocsConfig()
-            async let tencentMapTask = api.fetchTencentMapConfig()
-            async let mcdonaldsTask = api.fetchMcDonaldsConfig()
-            async let baiduNetdiskTask = api.fetchBaiduNetdiskConfig()
-            async let musicConfigsTask = api.fetchMusicConfigs()
-            async let wecomTask = api.fetchWeComConfig()
-            async let appleHealthTask = api.fetchAppleHealthSummary()
-            async let healthWeeklyTask = api.fetchAppleHealthWeeklyReport()
-            async let photosTask = api.fetchPhotosSummary()
-            async let icostTask = api.fetchICostSummary()
             async let skillsTask = api.fetchSkills()
+
+            let health = try await healthTask
+            isConnected = true
+            serverVersion = health.version
+            errorBanner = nil
 
             self.messages = try await msgsTask
             let dayBundle = (try? await dayBriefingsTask) ?? DayBriefings()
@@ -292,57 +338,85 @@ public final class NomiAppState {
             self.memoryFolders = (try? await memoryFoldersTask) ?? []
             self.providers = try await providersTask
             self.preferences = try await prefsTask
-            self.emailAccounts = (try? await emailAccTask) ?? []
-            self.recentEmails = (try? await recentEmailTask) ?? []
-            self.locationHistory = (try? await locationHistoryTask) ?? []
-            self.qweatherConfig = (try? await qweatherTask) ?? QWeatherConfig()
-            self.tencentDocsConfig = (try? await tencentDocsTask) ?? TencentDocsConfig()
-            self.tencentMapConfig = (try? await tencentMapTask) ?? TencentMapConfig()
-            self.mcdonaldsConfig = (try? await mcdonaldsTask) ?? McDonaldsConfig()
-            self.baiduNetdiskConfig = (try? await baiduNetdiskTask) ?? BaiduNetdiskConfig()
-            if let musicState = try? await musicConfigsTask {
-                self.applyMusicConnectorsState(musicState)
-            }
-            self.wecomConfig = (try? await wecomTask) ?? WeComConfig()
-            self.appleHealth = (try? await appleHealthTask) ?? AppleHealthState()
-            self.appleHealthWeeklyReport = (try? await healthWeeklyTask) ?? nil
-            self.photosState = (try? await photosTask) ?? PhotosState()
-            self.icostState = (try? await icostTask) ?? ICostState()
             self.skills = (try? await skillsTask) ?? []
             self.locationAuthState = locationManager.authorizationState
             self.photosAuthState = photoLibrary.currentAuthorizationState()
 
-            await sendDeviceHeartbeatNow()
-            if let fetchedDevices = try? await api.fetchConnectedDevices() {
-                self.connectedDevices = fetchedDevices
-            }
+            self.lastWorkspaceLoadedAt = Date()
+            self.isLoadingInitial = false
+
             startDeviceHeartbeatLoop()
             startStreamSyncLoop()
 
-            await notifications.scheduleDailyBriefingReminders(
-                morningEnabled: preferences.morningBriefingEnabled,
-                morningHour: preferences.briefingHour,
-                morningMinute: preferences.briefingMinute,
-                eveningEnabled: preferences.eveningBriefingEnabled,
-                eveningHour: preferences.eveningBriefingHour,
-                eveningMinute: preferences.eveningBriefingMinute
-            )
-            if isLocalSharingEnabled(.calendar) || isLocalSharingEnabled(.reminders) {
-                await syncSystemCalendar(requestPermissionIfNeeded: true)
-            }
-            if appleHealth.isEnabled && healthKit.isAvailable && isLocalSharingEnabled(.appleHealth) {
-                await syncAppleHealth(requestPermissionIfNeeded: false, silent: true)
-            }
-            if photosState.isEnabled && photoLibrary.isAvailable && photosAuthState.isConnected && isLocalSharingEnabled(.photos) {
-                Task { [weak self] in
-                    await self?.syncPhotosSummary(silent: true)
+            // Stage 2 (Secondary integration configs & background syncs): load asynchronously without blocking first paint
+            Task { @MainActor [weak self] in
+                guard let self, self.isAuthenticated else { return }
+                async let emailAccTask = self.api.fetchEmailAccounts()
+                async let recentEmailTask = self.api.fetchRecentEmails(limit: 20)
+                async let locationHistoryTask = self.api.fetchLocationHistory(limit: 20)
+                async let qweatherTask = self.api.fetchQWeatherConfig()
+                async let tencentDocsTask = self.api.fetchTencentDocsConfig()
+                async let tencentMapTask = self.api.fetchTencentMapConfig()
+                async let mcdonaldsTask = self.api.fetchMcDonaldsConfig()
+                async let baiduNetdiskTask = self.api.fetchBaiduNetdiskConfig()
+                async let musicConfigsTask = self.api.fetchMusicConfigs()
+                async let vodSourcesTask = self.api.fetchVodSources()
+                async let vodHistoryTask = self.api.fetchVodHistory(limit: 30)
+                async let wecomTask = self.api.fetchWeComConfig()
+                async let appleHealthTask = self.api.fetchAppleHealthSummary()
+                async let healthWeeklyTask = self.api.fetchAppleHealthWeeklyReport()
+                async let photosTask = self.api.fetchPhotosSummary()
+                async let icostTask = self.api.fetchICostSummary()
+
+                self.emailAccounts = (try? await emailAccTask) ?? []
+                self.recentEmails = (try? await recentEmailTask) ?? []
+                self.locationHistory = (try? await locationHistoryTask) ?? []
+                self.qweatherConfig = (try? await qweatherTask) ?? QWeatherConfig()
+                self.tencentDocsConfig = (try? await tencentDocsTask) ?? TencentDocsConfig()
+                self.tencentMapConfig = (try? await tencentMapTask) ?? TencentMapConfig()
+                self.mcdonaldsConfig = (try? await mcdonaldsTask) ?? McDonaldsConfig()
+                self.baiduNetdiskConfig = (try? await baiduNetdiskTask) ?? BaiduNetdiskConfig()
+                if let musicState = try? await musicConfigsTask {
+                    self.applyMusicConnectorsState(musicState)
                 }
-            }
-            if isLocalSharingEnabled(.location) {
-                refreshLocationAuthState()
-                if locationAuthState == .authorized && shouldRefreshLocationNow(minInterval: 15 * 60) {
-                    Task { [weak self] in
-                        await self?.syncCurrentLocation(
+                if let vodState = try? await vodSourcesTask {
+                    self.vodSources = vodState.sources
+                }
+                self.vodWatchHistory = (try? await vodHistoryTask) ?? []
+                self.wecomConfig = (try? await wecomTask) ?? WeComConfig()
+                self.appleHealth = (try? await appleHealthTask) ?? AppleHealthState()
+                self.appleHealthWeeklyReport = (try? await healthWeeklyTask) ?? nil
+                self.photosState = (try? await photosTask) ?? PhotosState()
+                self.icostState = (try? await icostTask) ?? ICostState()
+
+                await self.sendDeviceHeartbeatNow()
+                if let fetchedDevices = try? await self.api.fetchConnectedDevices() {
+                    self.connectedDevices = fetchedDevices
+                }
+                self.persistLocalSyncPreferencesAndRefreshBackgroundSync()
+
+                await self.notifications.scheduleDailyBriefingReminders(
+                    morningEnabled: self.preferences.morningBriefingEnabled,
+                    morningHour: self.preferences.briefingHour,
+                    morningMinute: self.preferences.briefingMinute,
+                    eveningEnabled: self.preferences.eveningBriefingEnabled,
+                    eveningHour: self.preferences.eveningBriefingHour,
+                    eveningMinute: self.preferences.eveningBriefingMinute
+                )
+                if self.isLocalSharingEnabled(.calendar) || self.isLocalSharingEnabled(.reminders) {
+                    await self.syncSystemCalendar(requestPermissionIfNeeded: true, isManual: false)
+                }
+                if self.appleHealth.isEnabled && self.healthKit.isAvailable && self.isLocalSharingEnabled(.appleHealth) {
+                    self.lastAutoHealthSyncAt = Date()
+                    await self.syncAppleHealth(requestPermissionIfNeeded: false, silent: true)
+                }
+                if self.photosState.isEnabled && self.photoLibrary.isAvailable && self.photosAuthState.isConnected && self.isLocalSharingEnabled(.photos) {
+                    await self.syncPhotosSummary(silent: true)
+                }
+                if self.isLocalSharingEnabled(.location) {
+                    self.refreshLocationAuthState()
+                    if self.locationAuthState == .authorized && self.shouldRefreshLocationNow(minInterval: 15 * 60) {
+                        await self.syncCurrentLocation(
                             requestPermissionIfNeeded: false,
                             timeoutSeconds: 10,
                             silent: true
@@ -351,9 +425,11 @@ public final class NomiAppState {
                 }
             }
         } catch NomiAPIError.unauthorized {
+            isLoadingInitial = false
             await clearLocalSession()
             authError = "登录状态已过期，请重新登录。"
         } catch {
+            isLoadingInitial = false
             isConnected = false
             errorBanner = error.localizedDescription
         }
@@ -476,11 +552,21 @@ public final class NomiAppState {
     private func clearLocalSession() async {
         stopDeviceHeartbeatLoop()
         stopStreamSyncLoop()
+        toastDismissTask?.cancel()
+        toastDismissTask = nil
+        backgroundSync.stopAllObserversAndTasks()
+        deviceIdentityStore.clearCachedSyncPreferences()
+        deviceIdentityStore.clearUploadTimestamps()
+        clearAttachmentImageDiskCache()
         sessionStore.clearAll()
         await api.updateCredentials(baseURL: NomiServerDefaults.serverURL, accessToken: "")
         currentUser = nil
         isConnected = false
+        serverVersion = ""
+        toastMessage = nil
         errorBanner = nil
+        lastWorkspaceLoadedAt = nil
+        attachmentCacheOrder = []
         messages = []
         composerText = ""
         isStreaming = false
@@ -488,6 +574,7 @@ public final class NomiAppState {
         skills = []
         marketplaceSkills = []
         executedActionIDs = []
+        UserDefaults.standard.removeObject(forKey: "nomi.executed_client_action_ids")
         todayBriefing = nil
         todayMorningBriefing = nil
         todayEveningBriefing = nil
@@ -511,12 +598,16 @@ public final class NomiAppState {
         mcdonaldsConfig = McDonaldsConfig()
         baiduNetdiskConfig = BaiduNetdiskConfig()
         musicConfigs = [:]
+        vodSources = []
+        vodWatchHistory = []
         wecomConfig = WeComConfig()
         appleHealth = AppleHealthState()
         photosState = PhotosState()
         photosAuthState = photoLibrary.currentAuthorizationState()
         pendingStreamAttachments = []
         recentSentImages = []
+        attachmentImageCache = [:]
+        missingAttachmentImageIDs = []
         icostState = ICostState()
         connectedDevices = []
         updatingDevicePermissionKeys = []
@@ -589,8 +680,11 @@ public final class NomiAppState {
         messages.append(optimisticUser)
         messages.append(placeholderAssistant)
 
-        for att in attachments where att.kind == .image {
+        var optimisticImageDataByIndex: [Int: Data] = [:]
+        for (idx, att) in attachments.enumerated() where att.kind == .image {
             if let data = att.previewData ?? Data(base64Encoded: att.dataBase64), !data.isEmpty {
+                optimisticImageDataByIndex[idx] = data
+                attachmentImageCache[att.id] = data
                 recentSentImages.append((filename: att.filename, data: data))
                 if recentSentImages.count > 8 {
                     recentSentImages.removeFirst(recentSentImages.count - 8)
@@ -630,6 +724,13 @@ public final class NomiAppState {
             for try await chunk in stream {
                 switch chunk {
                 case let .userMessage(confirmedUser):
+                    if let confirmedAttachments = confirmedUser.metadata.attachments {
+                        for (idx, confirmedAtt) in confirmedAttachments.enumerated() where confirmedAtt.kind == .image {
+                            if let data = optimisticImageDataByIndex[idx] {
+                                storeAttachmentImageInCache(attachmentID: confirmedAtt.id, data: data)
+                            }
+                        }
+                    }
                     if let idx = messages.firstIndex(where: { $0.id == optimisticUser.id }) {
                         messages[idx] = confirmedUser
                     }
@@ -663,6 +764,10 @@ public final class NomiAppState {
                     if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
                         messages[idx].metadata.musicTracks = tracks
                     }
+                case let .vodItems(items):
+                    if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
+                        messages[idx].metadata.vodItems = items
+                    }
                 case let .delta(text):
                     if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
                         messages[idx].content += text
@@ -681,6 +786,9 @@ public final class NomiAppState {
                     activeStreamingSkills = []
                     if let idx = messages.firstIndex(where: { $0.id == placeholderAssistantID }) {
                         messages[idx] = finalAssistant
+                    }
+                    if let actions = finalAssistant.metadata.clientActions, !actions.isEmpty {
+                        await autoExecuteSystemScheduleActions(actions)
                     }
                 }
             }
@@ -823,13 +931,79 @@ public final class NomiAppState {
 
     // MARK: - EventKit Calendar & Reminders
 
+    public enum CalendarSyncToastScope: Sendable {
+        case all
+        case calendar
+        case reminders
+    }
+
+    public static func calendarSyncToastMessage(
+        result: CalendarSyncResult,
+        scope: CalendarSyncToastScope,
+        isManual: Bool,
+        silent: Bool = false
+    ) -> String? {
+        guard !silent else { return nil }
+        let delta: Int
+        let deltaLabel: String
+        let upToDateLabel: String
+        switch scope {
+        case .all:
+            delta = result.changedCount
+            deltaLabel = "已增量同步 \(delta) 条系统日程与提醒"
+            upToDateLabel = "系统日程与提醒已是最新"
+        case .calendar:
+            delta = result.calendarChangedCount
+            deltaLabel = "已增量同步 \(delta) 条日历日程"
+            upToDateLabel = "日历已是最新"
+        case .reminders:
+            delta = result.reminderChangedCount
+            deltaLabel = "已增量同步 \(delta) 条待办提醒"
+            upToDateLabel = "待办提醒已是最新"
+        }
+        if delta > 0 {
+            return deltaLabel
+        }
+        return isManual ? upToDateLabel : nil
+    }
+
     public func refreshEventKitAuthStatuses() async {
         let ekAuth = await eventKit.authorizationStates()
         calendarAuthStatus = ekAuth.calendar
         remindersAuthStatus = ekAuth.reminders
+        await refreshWritableSystemCalendars()
     }
 
-    public func syncCalendarOnly(requestPermissionIfNeeded: Bool = true) async {
+    public func refreshWritableSystemCalendars() async {
+        let calendars = await eventKit.fetchWritableCalendars()
+        writableSystemCalendars = calendars
+        if !defaultWriteCalendarID.isEmpty,
+           !calendars.contains(where: { $0.id == defaultWriteCalendarID }),
+           let matchedByTitle = calendars.first(where: { $0.title == defaultWriteCalendarTitle }) {
+            setDefaultWriteCalendar(id: matchedByTitle.id)
+        }
+    }
+
+    public func setDefaultWriteCalendar(id: String) {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        defaultWriteCalendarID = trimmed
+        if trimmed.isEmpty {
+            defaultWriteCalendarTitle = ""
+            UserDefaults.standard.removeObject(forKey: "nomi.default_write_calendar_id")
+            UserDefaults.standard.removeObject(forKey: "nomi.default_write_calendar_title")
+        } else {
+            let title = writableSystemCalendars.first(where: { $0.id == trimmed })?.title ?? defaultWriteCalendarTitle
+            defaultWriteCalendarTitle = title
+            UserDefaults.standard.set(trimmed, forKey: "nomi.default_write_calendar_id")
+            UserDefaults.standard.set(title, forKey: "nomi.default_write_calendar_title")
+        }
+    }
+
+    public func syncCalendarOnly(
+        requestPermissionIfNeeded: Bool = true,
+        isManual: Bool = true,
+        silent: Bool = false
+    ) async {
         isSyncingCalendar = true
         defer { isSyncingCalendar = false }
 
@@ -841,13 +1015,13 @@ public final class NomiAppState {
         remindersAuthStatus = ekAuth.reminders
 
         if !ekAuth.calendar.isAuthorized {
-            if requestPermissionIfNeeded {
+            if requestPermissionIfNeeded && !silent {
                 showToast("未获得日历权限，请在系统设置中允许 Nomi 访问日历")
             }
             return
         }
 
-        let includeReminders = isLocalSharingEnabled(.reminders)
+        let includeReminders = isLocalSharingEnabled(.reminders) && ekAuth.reminders.isAuthorized
         let devName = deviceIdentityStore.currentProfile().modelName.isEmpty
             ? deviceIdentityStore.currentProfile().deviceName
             : deviceIdentityStore.currentProfile().modelName
@@ -861,7 +1035,11 @@ public final class NomiAppState {
         upcomingEvents = snapshot.upcoming
         guard isConnected else { return }
         do {
-            try await api.syncCalendarEvents(snapshot.events, replaceMissing: true, metadata: snapshot.metadata)
+            let syncResult = try await api.syncCalendarEvents(
+                snapshot.events,
+                replaceMissing: includeReminders,
+                metadata: snapshot.metadata
+            )
             let now = Date()
             deviceIdentityStore.recordUpload(for: .calendar, at: now)
             if let updated = try? await api.updateDevicePermissions(
@@ -877,16 +1055,24 @@ public final class NomiAppState {
             ) {
                 mergeDevice(updated)
             }
-            if requestPermissionIfNeeded {
-                let calCount = snapshot.events.filter { $0.kind == "calendar" }.count
-                showToast("已同步 \(calCount) 条日历与结构数据")
+            if let message = Self.calendarSyncToastMessage(
+                result: syncResult,
+                scope: .calendar,
+                isManual: isManual,
+                silent: silent
+            ) {
+                showToast(message)
             }
         } catch {
             errorBanner = error.localizedDescription
         }
     }
 
-    public func syncRemindersOnly(requestPermissionIfNeeded: Bool = true) async {
+    public func syncRemindersOnly(
+        requestPermissionIfNeeded: Bool = true,
+        isManual: Bool = true,
+        silent: Bool = false
+    ) async {
         isSyncingCalendar = true
         defer { isSyncingCalendar = false }
 
@@ -898,13 +1084,13 @@ public final class NomiAppState {
         remindersAuthStatus = ekAuth.reminders
 
         if !ekAuth.reminders.isAuthorized {
-            if requestPermissionIfNeeded {
+            if requestPermissionIfNeeded && !silent {
                 showToast("未获得提醒事项权限，请在系统设置中允许 Nomi 访问提醒事项")
             }
             return
         }
 
-        let includeCalendar = isLocalSharingEnabled(.calendar)
+        let includeCalendar = isLocalSharingEnabled(.calendar) && ekAuth.calendar.isAuthorized
         let devName = deviceIdentityStore.currentProfile().modelName.isEmpty
             ? deviceIdentityStore.currentProfile().deviceName
             : deviceIdentityStore.currentProfile().modelName
@@ -918,7 +1104,11 @@ public final class NomiAppState {
         upcomingEvents = snapshot.upcoming
         guard isConnected else { return }
         do {
-            try await api.syncCalendarEvents(snapshot.events, replaceMissing: true, metadata: snapshot.metadata)
+            let syncResult = try await api.syncCalendarEvents(
+                snapshot.events,
+                replaceMissing: includeCalendar,
+                metadata: snapshot.metadata
+            )
             let now = Date()
             deviceIdentityStore.recordUpload(for: .reminders, at: now)
             if let updated = try? await api.updateDevicePermissions(
@@ -934,9 +1124,13 @@ public final class NomiAppState {
             ) {
                 mergeDevice(updated)
             }
-            if requestPermissionIfNeeded {
-                let remCount = snapshot.events.filter { $0.kind == "reminder" }.count
-                showToast("已同步 \(remCount) 条待办提醒")
+            if let message = Self.calendarSyncToastMessage(
+                result: syncResult,
+                scope: .reminders,
+                isManual: isManual,
+                silent: silent
+            ) {
+                showToast(message)
             }
         } catch {
             errorBanner = error.localizedDescription
@@ -946,7 +1140,9 @@ public final class NomiAppState {
     public func syncSystemCalendar(
         requestPermissionIfNeeded: Bool = true,
         includeCalendar: Bool? = nil,
-        includeReminders: Bool? = nil
+        includeReminders: Bool? = nil,
+        isManual: Bool = true,
+        silent: Bool = false
     ) async {
         isSyncingCalendar = true
         defer { isSyncingCalendar = false }
@@ -967,20 +1163,30 @@ public final class NomiAppState {
         calendarAuthStatus = ekAuth.calendar
         remindersAuthStatus = ekAuth.reminders
 
+        let canReadCalendar = shouldIncludeCalendar && ekAuth.calendar.isAuthorized
+        let canReadReminders = shouldIncludeReminders && ekAuth.reminders.isAuthorized
+        guard canReadCalendar || canReadReminders else {
+            return
+        }
+
         let devName = deviceIdentityStore.currentProfile().modelName.isEmpty
             ? deviceIdentityStore.currentProfile().deviceName
             : deviceIdentityStore.currentProfile().modelName
         let snapshot = await eventKit.fetchRichCalendarSnapshot(
             pastDays: 90,
             futureDays: 14,
-            includeCalendar: shouldIncludeCalendar,
-            includeReminders: shouldIncludeReminders,
+            includeCalendar: canReadCalendar,
+            includeReminders: canReadReminders,
             deviceName: devName
         )
         upcomingEvents = snapshot.upcoming
         guard isConnected else { return }
         do {
-            try await api.syncCalendarEvents(snapshot.events, replaceMissing: true, metadata: snapshot.metadata)
+            let syncResult = try await api.syncCalendarEvents(
+                snapshot.events,
+                replaceMissing: canReadCalendar && canReadReminders,
+                metadata: snapshot.metadata
+            )
             let now = Date()
             if shouldIncludeCalendar && ekAuth.calendar.isAuthorized {
                 deviceIdentityStore.recordUpload(for: .calendar, at: now)
@@ -989,8 +1195,13 @@ public final class NomiAppState {
                 deviceIdentityStore.recordUpload(for: .reminders, at: now)
             }
             await sendDeviceHeartbeatNow()
-            if requestPermissionIfNeeded {
-                showToast("已同步 \(snapshot.events.count) 条系统日程与提醒")
+            if let message = Self.calendarSyncToastMessage(
+                result: syncResult,
+                scope: .all,
+                isManual: isManual,
+                silent: silent
+            ) {
+                showToast(message)
             }
         } catch {
             errorBanner = error.localizedDescription
@@ -1003,12 +1214,78 @@ public final class NomiAppState {
             return
         }
         do {
-            try await eventKit.executeAction(action)
-            executedActionIDs.insert(action.id)
-            showToast("已写入系统：\(action.title)")
-            await syncSystemCalendar(requestPermissionIfNeeded: false)
+            let targetName = try await eventKit.executeAction(
+                action,
+                preferredCalendarID: defaultWriteCalendarID.isEmpty ? nil : defaultWriteCalendarID,
+                preferredCalendarTitle: defaultWriteCalendarTitle.isEmpty ? nil : defaultWriteCalendarTitle
+            )
+            markClientActionExecuted(action.id)
+            if let targetName, !targetName.isEmpty {
+                showToast("已写入「\(targetName)」：\(action.title)")
+            } else {
+                showToast("已写入系统：\(action.title)")
+            }
+            await syncSystemCalendar(requestPermissionIfNeeded: false, isManual: false, silent: true)
         } catch {
             errorBanner = error.localizedDescription
+        }
+    }
+
+    private func autoExecuteSystemScheduleActions(_ actions: [NomiClientAction]) async {
+        var seenIDs: Set<String> = []
+        let targets = actions.filter { action in
+            guard action.action == "create_calendar_event" || action.action == "create_reminder" else {
+                return false
+            }
+            return seenIDs.insert(action.id).inserted
+        }
+        guard !targets.isEmpty else { return }
+
+        let preferredID = defaultWriteCalendarID.isEmpty ? nil : defaultWriteCalendarID
+        let preferredTitle = defaultWriteCalendarTitle.isEmpty ? nil : defaultWriteCalendarTitle
+
+        let result = await eventKit.executeActionsBatch(
+            targets,
+            preferredCalendarID: preferredID,
+            preferredCalendarTitle: preferredTitle
+        )
+
+        for actionID in result.succeededActionIDs {
+            markClientActionExecuted(actionID)
+        }
+
+        if !result.succeededTitles.isEmpty {
+            if result.succeededTitles.count == 1 {
+                if let calName = result.targetCalendars.first {
+                    showToast("已自动写入「\(calName)」：\(result.succeededTitles[0])")
+                } else {
+                    showToast("已自动写入系统：\(result.succeededTitles[0])")
+                }
+            } else if result.targetCalendars.count == 1, let calName = result.targetCalendars.first {
+                showToast("已自动写入 \(result.succeededTitles.count) 项到「\(calName)」")
+            } else {
+                showToast("已自动写入 \(result.succeededTitles.count) 项到系统日历/提醒")
+            }
+            await syncSystemCalendar(requestPermissionIfNeeded: false, isManual: false, silent: true)
+        }
+
+        if let firstErrorMessage = result.firstErrorMessage {
+            let failedCount = targets.count - result.succeededTitles.count
+            if failedCount > 0 {
+                errorBanner = "有 \(failedCount) 项未能自动写入系统（\(firstErrorMessage)），可点击卡片重试"
+            }
+        }
+    }
+
+    private func markClientActionExecuted(_ id: String) {
+        executedActionIDs.insert(id)
+        var persisted = UserDefaults.standard.stringArray(forKey: "nomi.executed_client_action_ids") ?? []
+        if !persisted.contains(id) {
+            persisted.append(id)
+            if persisted.count > 500 {
+                persisted.removeFirst(persisted.count - 500)
+            }
+            UserDefaults.standard.set(persisted, forKey: "nomi.executed_client_action_ids")
         }
     }
 
@@ -1899,6 +2176,13 @@ public final class NomiAppState {
         guard isAuthenticated else { return }
         startDeviceHeartbeatLoop()
         startStreamSyncLoop()
+        refreshLocationAuthState()
+        refreshPhotosAuthState()
+        // Debounce duplicate refreshes right after cold-launch bootstrap
+        if let loadedAt = lastWorkspaceLoadedAt, Date().timeIntervalSince(loadedAt) < 10 {
+            return
+        }
+        persistLocalSyncPreferencesAndRefreshBackgroundSync()
         await sendDeviceHeartbeatNow()
         await syncLatestMessagesSilently()
         guard isConnected, appleHealth.isEnabled else { return }
@@ -1916,6 +2200,7 @@ public final class NomiAppState {
     public func handleAppEnteredBackground() {
         stopDeviceHeartbeatLoop()
         stopStreamSyncLoop()
+        backgroundSync.handleAppEnteredBackground()
     }
 
     public func startStreamSyncLoop() {
@@ -1928,24 +2213,31 @@ public final class NomiAppState {
             var hasConnectedOnce = false
             while !Task.isCancelled {
                 guard let self, self.isAuthenticated else { break }
-                if hasConnectedOnce {
-                    await self.syncLatestMessagesSilently()
-                }
                 do {
                     let events = await self.api.subscribeStreamEvents()
-                    hasConnectedOnce = true
-                    retryDelaySeconds = 2
                     for try await event in events {
                         if Task.isCancelled { break }
+                        if case .connected = event {
+                            let isReconnect = hasConnectedOnce
+                            hasConnectedOnce = true
+                            retryDelaySeconds = 2
+                            if isReconnect {
+                                await self.syncLatestMessagesSilently()
+                            }
+                            continue
+                        }
                         self.applyStreamSyncEvent(event)
                     }
                 } catch NomiAPIError.unauthorized {
+                    await self.clearLocalSession()
+                    self.authError = "登录已失效，请重新登录。"
                     break
                 } catch {
-                    // Transient network drop; fall through to reconnect with backoff.
+                    // Transient network drop; fall through to reconnect with exponential backoff.
                 }
                 if Task.isCancelled { break }
-                try? await Task.sleep(nanoseconds: retryDelaySeconds * 1_000_000_000)
+                let jitterMs = UInt64.random(in: 0...400)
+                try? await Task.sleep(nanoseconds: retryDelaySeconds * 1_000_000_000 + jitterMs * 1_000_000)
                 retryDelaySeconds = min(retryDelaySeconds * 2, 15)
             }
         }
@@ -1964,7 +2256,7 @@ public final class NomiAppState {
             var merged = latest
             for placeholder in remotePlaceholders {
                 let alreadyFinished = latest.contains {
-                    $0.role == .assistant && abs($0.createdAt.timeIntervalSince(placeholder.createdAt)) < 10
+                    $0.role == .assistant && abs($0.createdAt.timeIntervalSince(placeholder.createdAt)) < 120
                         && !$0.content.isEmpty
                         && (placeholder.content.isEmpty || $0.content.hasPrefix(String(placeholder.content.prefix(24))))
                 }
@@ -1982,6 +2274,12 @@ public final class NomiAppState {
 
     private func applyStreamSyncEvent(_ event: StreamSyncEvent) {
         switch event {
+        case .connected:
+            break
+        case .resyncRequired:
+            Task { [weak self] in
+                await self?.syncLatestMessagesSilently()
+            }
         case let .userMessage(msg):
             if let idx = messages.firstIndex(where: { $0.id == msg.id }) {
                 messages[idx] = msg
@@ -2000,12 +2298,13 @@ public final class NomiAppState {
                 )
                 messages.append(placeholder)
             }
-        case let .turnSnapshot(turnID, content, usedSkills, artifacts, musicTracks, createdAt):
+        case let .turnSnapshot(turnID, content, usedSkills, artifacts, musicTracks, vodItems, createdAt):
             let remoteID = "remote-\(turnID)"
             let meta = MessageMetadata(
                 usedSkills: usedSkills.isEmpty ? nil : usedSkills,
                 artifacts: artifacts.isEmpty ? nil : artifacts,
-                musicTracks: musicTracks.isEmpty ? nil : musicTracks
+                musicTracks: musicTracks.isEmpty ? nil : musicTracks,
+                vodItems: vodItems.isEmpty ? nil : vodItems
             )
             if let idx = messages.firstIndex(where: { $0.id == remoteID }) {
                 messages[idx].content = content
@@ -2039,6 +2338,11 @@ public final class NomiAppState {
             let remoteID = "remote-\(turnID)"
             if let idx = messages.firstIndex(where: { $0.id == remoteID }) {
                 messages[idx].metadata.musicTracks = tracks
+            }
+        case let .vodItems(turnID, items):
+            let remoteID = "remote-\(turnID)"
+            if let idx = messages.firstIndex(where: { $0.id == remoteID }) {
+                messages[idx].metadata.vodItems = items
             }
         case let .delta(turnID, text):
             let remoteID = "remote-\(turnID)"
@@ -2231,6 +2535,7 @@ public final class NomiAppState {
                 }
             }
             showToast(enabled ? "已开启 Apple 健康" : "已暂停 Apple 健康")
+            persistLocalSyncPreferencesAndRefreshBackgroundSync()
             if enabled && healthKit.isAvailable && !updated.hasData {
                 await syncAppleHealth(requestPermissionIfNeeded: true, silent: false)
             }
@@ -2364,6 +2669,7 @@ public final class NomiAppState {
                 }
             }
             showToast(enabled ? "已开启 Photos" : "已暂停 Photos")
+            persistLocalSyncPreferencesAndRefreshBackgroundSync()
         } catch {
             photosState.isEnabled = previous
             errorBanner = error.localizedDescription
@@ -2435,7 +2741,7 @@ public final class NomiAppState {
                 do {
                     let data = try await api.downloadArtifact(artifactID: imgArt.id)
                     if await saveImageDataToPhotos(data) {
-                        executedActionIDs.insert(action.id)
+                        markClientActionExecuted(action.id)
                     }
                     return
                 } catch {
@@ -2447,7 +2753,7 @@ public final class NomiAppState {
         // 2. Fallback to most recently sent image in current session
         if let latestImage = recentSentImages.last {
             if await saveImageDataToPhotos(latestImage.data) {
-                executedActionIDs.insert(action.id)
+                markClientActionExecuted(action.id)
             }
             return
         }
@@ -2460,8 +2766,15 @@ public final class NomiAppState {
         if let perm = currentDevice?.permission(for: key) {
             return perm.sharingEnabled
         }
-        // Fallback before initial device sync completes
-        return true
+        return deviceIdentityStore.isLocalSharingEnabled(key)
+    }
+
+    @discardableResult
+    public func upgradeLocationAuthorizationForBackground() async -> LocationAuthorizationState {
+        let updated = await locationManager.requestAlwaysAuthorizationIfNeeded()
+        locationAuthState = updated
+        persistLocalSyncPreferencesAndRefreshBackgroundSync()
+        return updated
     }
 
     public func startDeviceHeartbeatLoop() {
@@ -2469,7 +2782,7 @@ public final class NomiAppState {
         heartbeatTask?.cancel()
         heartbeatTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
+                try? await Task.sleep(for: .seconds(120))
                 guard !Task.isCancelled, let self, self.isAuthenticated else { break }
                 await self.sendDeviceHeartbeatNow()
             }
@@ -2617,7 +2930,9 @@ public final class NomiAppState {
                 await syncSystemCalendar(
                     requestPermissionIfNeeded: false,
                     includeCalendar: true,
-                    includeReminders: isLocalSharingEnabled(.reminders)
+                    includeReminders: isLocalSharingEnabled(.reminders),
+                    isManual: false,
+                    silent: true
                 )
                 reportedUploadAt = deviceIdentityStore.lastUploadDate(for: .calendar)
 
@@ -2637,7 +2952,9 @@ public final class NomiAppState {
                 await syncSystemCalendar(
                     requestPermissionIfNeeded: false,
                     includeCalendar: isLocalSharingEnabled(.calendar),
-                    includeReminders: true
+                    includeReminders: true,
+                    isManual: false,
+                    silent: true
                 )
                 reportedUploadAt = deviceIdentityStore.lastUploadDate(for: .reminders)
             }
@@ -2756,6 +3073,7 @@ public final class NomiAppState {
     }
 
     private func mergeDevice(_ device: ConnectedDevice) {
+        let previousLocal = connectedDevices.first(where: { $0.deviceID == localDeviceID })
         if let idx = connectedDevices.firstIndex(where: { $0.deviceID == device.deviceID }) {
             connectedDevices[idx] = device
         } else {
@@ -2765,6 +3083,19 @@ public final class NomiAppState {
             if lhs.isCurrent != rhs.isCurrent { return lhs.isCurrent }
             if lhs.isOnline != rhs.isOnline { return lhs.isOnline }
             return (lhs.lastSeenAt ?? lhs.updatedAt) > (rhs.lastSeenAt ?? rhs.updatedAt)
+        }
+        if device.deviceID == localDeviceID {
+            let previousPermissions = previousLocal?.permissions.map { ($0.key, $0.sharingEnabled, $0.systemStatus) }
+            let nextPermissions = device.permissions.map { ($0.key, $0.sharingEnabled, $0.systemStatus) }
+            let permissionsChanged: Bool = {
+                guard let prev = previousPermissions, prev.count == nextPermissions.count else { return true }
+                return zip(prev, nextPermissions).contains { lhs, rhs in
+                    lhs.0 != rhs.0 || lhs.1 != rhs.1 || lhs.2 != rhs.2
+                }
+            }()
+            if permissionsChanged {
+                persistLocalSyncPreferencesAndRefreshBackgroundSync()
+            }
         }
     }
 
@@ -2789,11 +3120,13 @@ public final class NomiAppState {
     }
 
     public func showToast(_ text: String) {
+        toastDismissTask?.cancel()
         toastMessage = text
-        Task {
+        toastDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2.5))
-            if toastMessage == text {
-                toastMessage = nil
+            guard !Task.isCancelled, let self else { return }
+            if self.toastMessage == text {
+                self.toastMessage = nil
             }
         }
     }
@@ -3073,5 +3406,197 @@ public final class NomiAppState {
         let fileURL = dir.appendingPathComponent(artifact.filename)
         try data.write(to: fileURL, options: .atomic)
         return fileURL
+    }
+
+    // MARK: - Stream Image Attachment Cache & Fetch
+
+    public func cachedAttachmentImageData(attachmentID: String) -> Data? {
+        if let data = attachmentImageCache[attachmentID] {
+            return data
+        }
+        if let diskData = readAttachmentImageFromDisk(attachmentID: attachmentID) {
+            attachmentImageCache[attachmentID] = diskData
+            return diskData
+        }
+        return nil
+    }
+
+    public func isAttachmentImageKnownMissing(attachmentID: String) -> Bool {
+        missingAttachmentImageIDs.contains(attachmentID)
+    }
+
+    public func loadAttachmentImageData(attachmentID: String) async -> Data? {
+        if let cached = cachedAttachmentImageData(attachmentID: attachmentID) {
+            return cached
+        }
+        if missingAttachmentImageIDs.contains(attachmentID) {
+            return nil
+        }
+        do {
+            let data = try await api.downloadStreamAttachment(attachmentID: attachmentID)
+            guard !data.isEmpty else {
+                missingAttachmentImageIDs.insert(attachmentID)
+                return nil
+            }
+            storeAttachmentImageInCache(attachmentID: attachmentID, data: data)
+            return data
+        } catch let NomiAPIError.serverError(statusCode, _) where statusCode == 404 {
+            missingAttachmentImageIDs.insert(attachmentID)
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
+    public func exportAttachmentImageToTempFile(attachment: MessageAttachmentSummary, data: Data) -> URL? {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nomi-attachment-previews", isDirectory: true)
+            .appendingPathComponent(attachment.id, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let safeFilename = attachment.filename.isEmpty ? "image-\(attachment.id).jpg" : attachment.filename
+            let fileURL = dir.appendingPathComponent(safeFilename)
+            try data.write(to: fileURL, options: .atomic)
+            return fileURL
+        } catch {
+            return nil
+        }
+    }
+
+    private func attachmentImageCacheDirectory() -> URL? {
+        guard let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = cachesDir.appendingPathComponent("nomi-attachment-images", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func readAttachmentImageFromDisk(attachmentID: String) -> Data? {
+        guard let dir = attachmentImageCacheDirectory() else { return nil }
+        let fileURL = dir.appendingPathComponent(attachmentID)
+        return try? Data(contentsOf: fileURL)
+    }
+
+    private func storeAttachmentImageInCache(attachmentID: String, data: Data) {
+        attachmentImageCache[attachmentID] = data
+        attachmentCacheOrder.removeAll { $0 == attachmentID }
+        attachmentCacheOrder.append(attachmentID)
+        // Cap in-memory image cache at 60 items to prevent iOS jetsam OOM
+        while attachmentCacheOrder.count > 60 {
+            let evicted = attachmentCacheOrder.removeFirst()
+            attachmentImageCache.removeValue(forKey: evicted)
+        }
+        missingAttachmentImageIDs.remove(attachmentID)
+        if let dir = attachmentImageCacheDirectory() {
+            let fileURL = dir.appendingPathComponent(attachmentID)
+            Task.detached(priority: .utility) {
+                try? data.write(to: fileURL, options: .atomic)
+            }
+        }
+    }
+
+    private func clearAttachmentImageDiskCache() {
+        if let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            let dir = cachesDir.appendingPathComponent("nomi-attachment-images", isDirectory: true)
+            Task.detached(priority: .utility) {
+                try? FileManager.default.removeItem(at: dir)
+            }
+        }
+    }
+
+    // MARK: - VOD Sources, Search & Watch History
+
+    public var enabledVodSourceCount: Int {
+        vodSources.filter { $0.isEnabled }.count
+    }
+
+    public func refreshVodSources() async {
+        do {
+            let state = try await api.fetchVodSources()
+            vodSources = state.sources
+        } catch {
+            // Keep existing cached sources on transient error
+        }
+    }
+
+    @discardableResult
+    public func addVodSource(name: String, baseURL: String) async throws -> VodSourceConfig {
+        let created = try await api.createVodSource(name: name, baseURL: baseURL, isEnabled: true)
+        vodSources.append(created)
+        showToast("已添加 VOD 源「\(created.name)」")
+        return created
+    }
+
+    public func toggleVodSource(_ source: VodSourceConfig, isEnabled: Bool) async {
+        if let idx = vodSources.firstIndex(where: { $0.id == source.id }) {
+            vodSources[idx].isEnabled = isEnabled
+        }
+        do {
+            let updated = try await api.updateVodSource(id: source.id, isEnabled: isEnabled)
+            if let idx = vodSources.firstIndex(where: { $0.id == updated.id }) {
+                vodSources[idx] = updated
+            }
+        } catch {
+            if let idx = vodSources.firstIndex(where: { $0.id == source.id }) {
+                vodSources[idx].isEnabled = !isEnabled
+            }
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func deleteVodSource(_ source: VodSourceConfig) async {
+        do {
+            try await api.deleteVodSource(id: source.id)
+            vodSources.removeAll { $0.id == source.id }
+            showToast("已移除 VOD 源「\(source.name)」")
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func testVodSource(baseURL: String, sourceID: String? = nil) async throws -> VodSourceTestResult {
+        let res = try await api.testVodSource(baseURL: baseURL, sourceID: sourceID)
+        if sourceID != nil {
+            await refreshVodSources()
+        }
+        return res
+    }
+
+    public func searchVod(query: String, sourceID: String? = nil, limit: Int = 20) async throws -> VodSearchResult {
+        try await api.searchVod(query: query, sourceID: sourceID, limit: limit)
+    }
+
+    public func fetchVodDetail(sourceID: String, vodID: String) async throws -> VodMediaCard {
+        try await api.fetchVodDetail(sourceID: sourceID, vodID: vodID).item
+    }
+
+    public func refreshVodHistory() async {
+        if let list = try? await api.fetchVodHistory(limit: 30) {
+            vodWatchHistory = list
+        }
+    }
+
+    public func saveVodProgress(_ payload: VodWatchHistoryUpsertPayload) async {
+        if let saved = try? await api.saveVodHistory(payload) {
+            vodWatchHistory.removeAll { $0.sourceID == saved.sourceID && $0.vodID == saved.vodID }
+            vodWatchHistory.insert(saved, at: 0)
+        }
+    }
+
+    public func deleteVodHistory(_ item: VodWatchHistoryItem) async {
+        do {
+            try await api.deleteVodHistory(id: item.id)
+            vodWatchHistory.removeAll { $0.id == item.id }
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func vodProxyM3U8RequestInfo(
+        for originalURL: String,
+        stripAds: Bool = true
+    ) async -> (url: URL, headers: [String: String])? {
+        await api.vodProxyM3U8RequestInfo(for: originalURL, stripAds: stripAds)
     }
 }

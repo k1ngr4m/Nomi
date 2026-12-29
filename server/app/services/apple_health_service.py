@@ -342,6 +342,7 @@ def _format_hours_hm(hours: float) -> str:
 
 def _compute_statistical_weekly_report(
     state: AppleHealthStateOut,
+    tz_name: str = "Asia/Shanghai",
 ) -> AppleHealthWeeklyReportOut | None:
     if not state.has_data or not state.daily_summaries:
         return None
@@ -429,9 +430,19 @@ def _compute_statistical_weekly_report(
     if active_kcal_avg is not None:
         md_lines.append(f"- **活动能量**：日均消耗 **{int(round(active_kcal_avg))} 千卡**")
 
-    # Workouts within this window
+    # Workouts within this window (convert UTC start_at to user's local timezone)
+    try:
+        local_tz = ZoneInfo(tz_name or "Asia/Shanghai")
+    except Exception:
+        local_tz = timezone.utc
+
+    def _workout_local_dt(dt: datetime) -> datetime:
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc).astimezone(local_tz)
+        return dt.astimezone(local_tz)
+
     recent_workouts = [
-        w for w in state.recent_workouts if w.start_at.strftime("%Y-%m-%d") >= start_date
+        w for w in state.recent_workouts if _workout_local_dt(w.start_at).strftime("%Y-%m-%d") >= start_date
     ]
     if recent_workouts:
         total_min = int(round(sum(w.duration_minutes for w in recent_workouts)))
@@ -447,7 +458,7 @@ def _compute_statistical_weekly_report(
         for w in recent_workouts[:6]:
             extra = f" · {int(round(w.energy_kcal))} 千卡" if w.energy_kcal is not None else ""
             md_lines.append(
-                f"- {w.start_at.strftime('%m-%d %H:%M')} · **{w.activity_type}**（{int(round(w.duration_minutes))} 分钟{extra}）"
+                f"- {_workout_local_dt(w.start_at).strftime('%m-%d %H:%M')} · **{w.activity_type}**（{int(round(w.duration_minutes))} 分钟{extra}）"
             )
 
     md_lines.extend(

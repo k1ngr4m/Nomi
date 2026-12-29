@@ -30,6 +30,7 @@ struct MacWorkspaceView: View {
     @State private var isRightPaneVisible: Bool = true
     @State private var splitRatio: CGFloat = 0.50
     @State private var dragStartRatio: CGFloat?
+    @State private var isHoveringDivider: Bool = false
 
     // Cross-pane briefing selection (when tapping an inline briefing pill in chat)
     @State private var briefingSelectionTrigger: Int = 0
@@ -148,9 +149,17 @@ struct MacWorkspaceView: View {
                 .frame(width: 8)
                 .contentShape(Rectangle())
                 .onHover { hovering in
-                    if hovering {
+                    if hovering && !isHoveringDivider {
+                        isHoveringDivider = true
                         NSCursor.resizeLeftRight.push()
-                    } else {
+                    } else if !hovering && isHoveringDivider {
+                        isHoveringDivider = false
+                        NSCursor.pop()
+                    }
+                }
+                .onDisappear {
+                    if isHoveringDivider {
+                        isHoveringDivider = false
                         NSCursor.pop()
                     }
                 }
@@ -201,6 +210,10 @@ private struct MacChatPaneView: View {
     @State private var forceShowSkillPopup: Bool = false
     @State private var dismissedSlashText: String? = nil
     @State private var inspectedSkill: UsedSkillSummary?
+    @State private var inspectedSkillMessageID: String?
+    @State private var replyingToMessage: StreamMessage?
+    @State private var isNearBottom: Bool = true
+    @State private var lastAutoScrollAt: Date = .distantPast
     @State private var downloadingArtifactID: String?
     @State private var previewArtifactURL: URL?
 
@@ -257,81 +270,10 @@ private struct MacChatPaneView: View {
     // MARK: - Body
 
     var body: some View {
-        ZStack {
+        let items = timelineItems
+        return ZStack {
             paneBackground.ignoresSafeArea()
-
-            // Main scrollable message stream
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        // Top breathing room beneath floating avatar & search bar
-                        Color.clear
-                            .frame(height: isSearchVisible ? 118 : 74)
-
-                        if let err = state.errorBanner {
-                            errorBannerView(err)
-                        }
-
-                        if timelineItems.isEmpty && !state.isLoadingInitial {
-                            if isSearching {
-                                emptySearchView
-                            } else {
-                                emptyWelcomeCard
-                            }
-                        } else {
-                            ForEach(Array(timelineItems.enumerated()), id: \.element.id) { index, item in
-                                if shouldShowTimestamp(at: index) {
-                                    Text(formattedTimestamp(item.timestamp))
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .foregroundStyle(secondaryInk.opacity(0.85))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.top, index == 0 ? 2 : 10)
-                                        .padding(.bottom, 2)
-                                }
-
-                                switch item.kind {
-                                case let .message(msg):
-                                    macMessageRow(msg)
-                                        .id(item.id)
-                                case let .briefing(briefing):
-                                    inlineBriefingChip(briefing)
-                                        .id(item.id)
-                                }
-                            }
-                        }
-
-                        // Bottom breathing room above floating composer bar
-                        Color.clear
-                            .frame(height: pendingAttachments.isEmpty ? 84 : 154)
-                            .id("mac-stream-bottom-anchor")
-                    }
-                    .padding(.horizontal, 18)
-                    .frame(maxWidth: isRightPaneVisible ? .infinity : 760)
-                    .frame(maxWidth: .infinity)
-                }
-                .onChange(of: state.messages.count) { _, _ in
-                    guard !isSearching else { return }
-                    withAnimation(.easeOut(duration: 0.22)) {
-                        proxy.scrollTo("mac-stream-bottom-anchor", anchor: .bottom)
-                    }
-                }
-                .onChange(of: state.messages.last?.content) { _, _ in
-                    guard !isSearching else { return }
-                    proxy.scrollTo("mac-stream-bottom-anchor", anchor: .bottom)
-                }
-                .onChange(of: state.navigateToStreamTrigger) { _, _ in
-                    isComposerFocused = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                        isComposerFocused = true
-                    }
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        proxy.scrollTo("mac-stream-bottom-anchor", anchor: .bottom)
-                    }
-                }
-                .onAppear {
-                    proxy.scrollTo("mac-stream-bottom-anchor", anchor: .bottom)
-                }
-            }
+            macStreamScrollView(items: items)
 
             // Top floating header overlay (Avatar + 3 floating circular buttons)
             VStack(spacing: 8) {
@@ -362,6 +304,16 @@ private struct MacChatPaneView: View {
                 Spacer()
                 floatingComposerBar
             }
+        }
+        .background(
+            MacComposerPasteMonitor(
+                isComposerFocused: isComposerFocused,
+                isSearchFocused: isSearchFocused,
+                onPaste: { handlePasteFromGeneralPasteboard() }
+            )
+        )
+        .onPasteCommand(of: [.fileURL, .image]) { _ in
+            _ = handlePasteFromGeneralPasteboard()
         }
         .animation(.spring(duration: 0.25), value: isSearchVisible)
         .animation(.spring(duration: 0.25), value: state.toastMessage)
@@ -659,10 +611,10 @@ private struct MacChatPaneView: View {
         }
     }
 
-    private func shouldShowTimestamp(at index: Int) -> Bool {
+    private func shouldShowTimestamp(at index: Int, in items: [TimelineItem]) -> Bool {
         if index == 0 { return true }
-        let prev = timelineItems[index - 1].timestamp
-        let curr = timelineItems[index].timestamp
+        let prev = items[index - 1].timestamp
+        let curr = items[index].timestamp
         if !Calendar.current.isDate(prev, inSameDayAs: curr) {
             return true
         }
@@ -682,6 +634,93 @@ private struct MacChatPaneView: View {
         }
     }
 
+    private func macStreamScrollView(items: [TimelineItem]) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    Color.clear
+                        .frame(height: isSearchVisible ? 118 : 74)
+
+                    if let err = state.errorBanner {
+                        errorBannerView(err)
+                    }
+
+                    if items.isEmpty && !state.isLoadingInitial {
+                        if isSearching {
+                            emptySearchView
+                        } else {
+                            emptyWelcomeCard
+                        }
+                    } else {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                            if shouldShowTimestamp(at: index, in: items) {
+                                Text(formattedTimestamp(item.timestamp))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(secondaryInk.opacity(0.85))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.top, index == 0 ? 2 : 10)
+                                    .padding(.bottom, 2)
+                            }
+
+                            switch item.kind {
+                            case let .message(msg):
+                                macMessageRow(msg)
+                                    .id(item.id)
+                            case let .briefing(briefing):
+                                inlineBriefingChip(briefing)
+                                    .id(item.id)
+                            }
+                        }
+                    }
+
+                    Color.clear
+                        .frame(height: pendingAttachments.isEmpty ? 84 : 154)
+                        .id("mac-stream-bottom-anchor")
+                        .onAppear { isNearBottom = true }
+                        .onDisappear { isNearBottom = false }
+                }
+                .padding(.horizontal, 18)
+                .frame(maxWidth: isRightPaneVisible ? .infinity : 760)
+                .frame(maxWidth: .infinity)
+            }
+            .onChange(of: state.messages.count) { _, _ in
+                guard !isSearching else { return }
+                isNearBottom = true
+                withAnimation(.easeOut(duration: 0.22)) {
+                    proxy.scrollTo("mac-stream-bottom-anchor", anchor: .bottom)
+                }
+            }
+            .onChange(of: state.messages.last?.content) { _, _ in
+                guard !isSearching, isNearBottom else { return }
+                let now = Date()
+                guard now.timeIntervalSince(lastAutoScrollAt) >= 0.12 else { return }
+                lastAutoScrollAt = now
+                proxy.scrollTo("mac-stream-bottom-anchor", anchor: .bottom)
+            }
+            .onChange(of: state.pendingStreamAttachments) { _, incoming in
+                guard !incoming.isEmpty else { return }
+                let remaining = max(0, maxAttachmentCount - pendingAttachments.count)
+                if remaining > 0 {
+                    pendingAttachments.append(contentsOf: incoming.prefix(remaining))
+                }
+                state.pendingStreamAttachments = []
+                isComposerFocused = true
+            }
+            .onChange(of: state.navigateToStreamTrigger) { _, _ in
+                isComposerFocused = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    isComposerFocused = true
+                }
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo("mac-stream-bottom-anchor", anchor: .bottom)
+                }
+            }
+            .onAppear {
+                proxy.scrollTo("mac-stream-bottom-anchor", anchor: .bottom)
+            }
+        }
+    }
+
     // MARK: - Message Bubbles (Matching Reference Card Style)
 
     @ViewBuilder
@@ -691,23 +730,63 @@ private struct MacChatPaneView: View {
                 Spacer(minLength: 56)
                 VStack(alignment: .trailing, spacing: 6) {
                     if let attachments = message.metadata.attachments, !attachments.isEmpty {
-                        VStack(alignment: .trailing, spacing: 5) {
-                            ForEach(attachments) { att in
-                                HStack(spacing: 6) {
-                                    Image(systemName: att.kind == .image ? "photo" : "doc.text")
-                                        .font(.caption)
-                                        .foregroundStyle(skyBlueAccent)
-                                    Text(att.filename)
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(primaryInk)
-                                        .lineLimit(1)
+                        let imageAttachments = attachments.filter { $0.kind == .image }
+                        let fileAttachments = attachments.filter { $0.kind != .image }
+
+                        if !imageAttachments.isEmpty {
+                            HStack(spacing: 6) {
+                                ForEach(imageAttachments) { att in
+                                    MacMessageImageAttachmentView(
+                                        attachment: att,
+                                        state: state,
+                                        isCompactGrid: imageAttachments.count > 1,
+                                        cardFill: assistantCardFill,
+                                        borderColor: floatingBorder,
+                                        primaryInk: primaryInk,
+                                        accent: skyBlueAccent
+                                    ) { data in
+                                        if let url = state.exportAttachmentImageToTempFile(attachment: att, data: data) {
+                                            previewArtifactURL = url
+                                        }
+                                    }
                                 }
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 6)
-                                .background(assistantCardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .shadow(color: Color.black.opacity(0.03), radius: 4, y: 1)
                             }
                         }
+
+                        if !fileAttachments.isEmpty {
+                            VStack(alignment: .trailing, spacing: 5) {
+                                ForEach(fileAttachments) { att in
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "doc.text")
+                                            .font(.caption)
+                                            .foregroundStyle(skyBlueAccent)
+                                        Text(att.filename)
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(primaryInk)
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 6)
+                                    .background(assistantCardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .shadow(color: Color.black.opacity(0.03), radius: 4, y: 1)
+                                }
+                            }
+                        }
+                    }
+
+                    if let reply = message.metadata.replyTo {
+                        HStack(spacing: 6) {
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(skyBlueAccent)
+                                .frame(width: 2.5, height: 14)
+                            Text("\(reply.role == .user ? "你" : "Nomi")：\(reply.content)")
+                                .font(.caption)
+                                .foregroundStyle(secondaryInk)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(assistantCardFill.opacity(0.85), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     }
 
                     if !message.content.isEmpty {
@@ -727,6 +806,29 @@ private struct MacChatPaneView: View {
                                 radius: 6,
                                 y: 2
                             )
+                            .contextMenu {
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(message.content, forType: .string)
+                                    state.showToast("已复制")
+                                } label: {
+                                    Label("复制", systemImage: "doc.on.doc")
+                                }
+                                Button {
+                                    replyingToMessage = message
+                                    isComposerFocused = true
+                                } label: {
+                                    Label("回复", systemImage: "arrowshape.turn.up.left")
+                                }
+                                if !message.id.hasPrefix("streaming-") && !message.id.hasPrefix("remote-") {
+                                    Divider()
+                                    Button(role: .destructive) {
+                                        Task { await state.deleteMessage(message) }
+                                    } label: {
+                                        Label("删除", systemImage: "trash")
+                                    }
+                                }
+                            }
                     }
                 }
             }
@@ -737,6 +839,7 @@ private struct MacChatPaneView: View {
                         HStack(spacing: 6) {
                             ForEach(usedSkills) { sk in
                                 Button {
+                                    inspectedSkillMessageID = message.id
                                     inspectedSkill = sk
                                 } label: {
                                     HStack(spacing: 4) {
@@ -754,7 +857,10 @@ private struct MacChatPaneView: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                        .popover(item: $inspectedSkill) { sk in
+                        .popover(item: Binding(
+                            get: { inspectedSkillMessageID == message.id ? inspectedSkill : nil },
+                            set: { if $0 == nil { inspectedSkill = nil; inspectedSkillMessageID = nil } }
+                        )) { sk in
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 6) {
                                     Image(systemName: "wand.and.stars")
@@ -809,6 +915,15 @@ private struct MacChatPaneView: View {
                         .padding(.top, 2)
                     }
 
+                    if let vodItems = message.metadata.vodItems, !vodItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(vodItems) { vodItem in
+                                VodMediaCardView(item: vodItem, state: state)
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
+
                     if let artifacts = message.metadata.artifacts, !artifacts.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(artifacts) { artifact in
@@ -821,7 +936,7 @@ private struct MacChatPaneView: View {
                     if let actions = message.metadata.clientActions, !actions.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(actions) { action in
-                                macActionCard(action)
+                                macActionCard(action, message: message)
                             }
                         }
                         .padding(.top, 2)
@@ -846,18 +961,50 @@ private struct MacChatPaneView: View {
                     y: 2
                 )
                 .frame(maxWidth: 520, alignment: .leading)
+                .contextMenu {
+                    if !message.content.isEmpty {
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(message.content, forType: .string)
+                            state.showToast("已复制")
+                        } label: {
+                            Label("复制", systemImage: "doc.on.doc")
+                        }
+                        Button {
+                            replyingToMessage = message
+                            isComposerFocused = true
+                        } label: {
+                            Label("回复", systemImage: "arrowshape.turn.up.left")
+                        }
+                    }
+                    if !message.id.hasPrefix("streaming-") && !message.id.hasPrefix("remote-") {
+                        Divider()
+                        Button(role: .destructive) {
+                            Task { await state.deleteMessage(message) }
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                    }
+                }
 
                 Spacer(minLength: 32)
             }
         }
     }
 
-    private func macActionCard(_ action: NomiClientAction) -> some View {
+    private func macActionCard(_ action: NomiClientAction, message: StreamMessage) -> some View {
         let isDone = state.executedActionIDs.contains(action.id)
         let isCalendar = action.action == "create_calendar_event"
+        let isPhotoAction = action.action == "search_photos" || action.action == "save_photo"
+        let iconName: String = {
+            if isCalendar { return "calendar.badge.plus" }
+            if action.action == "search_photos" { return "photo.on.rectangle.angled" }
+            if action.action == "save_photo" { return "square.and.arrow.down" }
+            return "checklist"
+        }()
 
         return HStack(spacing: 10) {
-            Image(systemName: isCalendar ? "calendar.badge.plus" : "checklist")
+            Image(systemName: iconName)
                 .font(.body.weight(.medium))
                 .foregroundStyle(skyBlueAccent)
 
@@ -865,30 +1012,42 @@ private struct MacChatPaneView: View {
                 Text(action.title)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(primaryInk)
-                if let start = action.startAt, !start.isEmpty {
-                    Text(start)
-                        .font(.caption.monospacedDigit())
+                if isPhotoAction {
+                    Text("请在 iPhone 端 Nomi 中操作本地相册")
+                        .font(.caption)
                         .foregroundStyle(secondaryInk)
+                } else {
+                    let subtitleParts = [
+                        action.startAt?.trimmingCharacters(in: .whitespacesAndNewlines),
+                        action.calendarName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                    ].compactMap { $0 }.filter { !$0.isEmpty }
+                    if !subtitleParts.isEmpty {
+                        Text(subtitleParts.joined(separator: " · "))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(secondaryInk)
+                    }
                 }
             }
 
             Spacer(minLength: 8)
 
-            Button {
-                Task { await state.executeClientAction(action) }
-            } label: {
-                Text(isDone ? "已写入" : "添加到系统")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(
-                        isDone ? Color.gray.opacity(0.2) : skyBlueAccent,
-                        in: Capsule()
-                    )
-                    .foregroundStyle(isDone ? secondaryInk : Color.white)
+            if !isPhotoAction {
+                Button {
+                    Task { await state.executeClientAction(action, message: message) }
+                } label: {
+                    Text(isDone ? "已写入" : "添加到系统")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            isDone ? Color.gray.opacity(0.2) : skyBlueAccent,
+                            in: Capsule()
+                        )
+                        .foregroundStyle(isDone ? secondaryInk : Color.white)
+                }
+                .buttonStyle(.plain)
+                .disabled(isDone)
             }
-            .buttonStyle(.plain)
-            .disabled(isDone)
         }
         .padding(11)
         .background(
@@ -1185,6 +1344,33 @@ private struct MacChatPaneView: View {
                     }
                 }
 
+                if let replying = replyingToMessage {
+                    HStack(spacing: 8) {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(skyBlueAccent)
+                            .frame(width: 3, height: 18)
+                        Text("\(replying.role == .user ? "你" : "Nomi")：\(replying.content)")
+                            .font(.caption)
+                            .foregroundStyle(secondaryInk)
+                            .lineLimit(1)
+                        Spacer()
+                        Button {
+                            replyingToMessage = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(secondaryInk)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("取消回复")
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(assistantCardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(floatingBorder, lineWidth: 0.6))
+                    .padding(.horizontal, 48)
+                }
+
                 if !pendingAttachments.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -1468,6 +1654,7 @@ private struct MacChatPaneView: View {
         let skillsToSend = overrideText == nil ? selectedSkillSlugs : []
         guard (!trimmed.isEmpty || !attachmentsToSend.isEmpty), !state.isStreaming else { return }
 
+        let replyTarget = overrideText == nil ? replyingToMessage : nil
         composerResetID = UUID()
         state.composerText = ""
         forceShowSkillPopup = false
@@ -1475,6 +1662,7 @@ private struct MacChatPaneView: View {
         if overrideText == nil {
             pendingAttachments = []
             selectedSkillSlugs = []
+            replyingToMessage = nil
         }
 
         Task { @MainActor in
@@ -1485,7 +1673,8 @@ private struct MacChatPaneView: View {
             await state.sendMessage(
                 trimmed,
                 attachments: attachmentsToSend,
-                explicitSkillSlugs: skillsToSend
+                explicitSkillSlugs: skillsToSend,
+                replyTo: replyTarget
             )
         }
     }
@@ -1595,60 +1784,177 @@ private struct MacChatPaneView: View {
             state.errorBanner = "选择文件失败：\(error.localizedDescription)"
         case let .success(urls):
             Task {
-                isProcessingAttachment = true
-                defer { isProcessingAttachment = false }
+                await importFileURLs(urls)
+            }
+        }
+    }
 
-                for url in urls {
-                    guard pendingAttachments.count < maxAttachmentCount else { break }
-                    let accessed = url.startAccessingSecurityScopedResource()
-                    defer {
-                        if accessed { url.stopAccessingSecurityScopedResource() }
+    @discardableResult
+    private func handlePasteFromGeneralPasteboard() -> Bool {
+        let pasteboard = NSPasteboard.general
+
+        // 1. Prioritize file URLs copied from Finder or Photos (Finder also puts filename text & icon TIFF on pasteboard)
+        let fileURLs = (pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL])?.filter(\.isFileURL) ?? []
+
+        if !fileURLs.isEmpty {
+            isComposerFocused = true
+            Task {
+                await importFileURLs(fileURLs)
+            }
+            return true
+        }
+
+        // 2. If pasteboard has non-empty plain text (e.g. spreadsheet cells or rich text), let TextField paste text
+        if let plainText = pasteboard.string(forType: .string),
+           !plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return false
+        }
+
+        // 3. Extract raw image payloads (screenshots, browser "Copy Image", Preview, etc.)
+        let imagePayloads = Self.extractImagePayloads(from: pasteboard)
+        guard !imagePayloads.isEmpty else { return false }
+
+        isComposerFocused = true
+        Task {
+            await importPastedImages(imagePayloads)
+        }
+        return true
+    }
+
+    private func importPastedImages(_ imageDatas: [Data]) async {
+        isProcessingAttachment = true
+        defer { isProcessingAttachment = false }
+
+        let timestamp = Int(Date().timeIntervalSince1970)
+        for (index, rawData) in imageDatas.enumerated() {
+            guard pendingAttachments.count < maxAttachmentCount else {
+                state.errorBanner = "最多可同时添加 \(maxAttachmentCount) 个附件"
+                break
+            }
+            let (encodedData, mimeType, ext) = Self.prepareImageData(rawData)
+            if encodedData.count > maxFileBytes {
+                state.errorBanner = "图片过大（超过 10 MB），请换一张图片"
+                continue
+            }
+            let suffix = imageDatas.count > 1 ? "-\(index + 1)" : ""
+            let filename = "pasted-image-\(timestamp)\(suffix).\(ext)"
+            pendingAttachments.append(
+                StreamAttachmentInput(
+                    kind: .image,
+                    filename: filename,
+                    mimeType: mimeType,
+                    dataBase64: encodedData.base64EncodedString(),
+                    sizeBytes: encodedData.count,
+                    previewData: encodedData
+                )
+            )
+        }
+    }
+
+    private func importFileURLs(_ urls: [URL]) async {
+        isProcessingAttachment = true
+        defer { isProcessingAttachment = false }
+
+        for url in urls {
+            guard pendingAttachments.count < maxAttachmentCount else {
+                state.errorBanner = "最多可同时添加 \(maxAttachmentCount) 个附件"
+                break
+            }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessed { url.stopAccessingSecurityScopedResource() }
+            }
+            do {
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+                if values?.isDirectory == true {
+                    state.errorBanner = "暂不支持添加文件夹「\(url.lastPathComponent)」，请选择具体文件"
+                    continue
+                }
+
+                let rawData = try Data(contentsOf: url)
+                let utType = UTType(filenameExtension: url.pathExtension)
+                let mimeType = utType?.preferredMIMEType ?? "application/octet-stream"
+                let isImage = utType?.conforms(to: .image) == true || mimeType.hasPrefix("image/")
+                if isImage {
+                    let (encodedData, finalMime, _) = Self.prepareImageData(rawData)
+                    if encodedData.count > maxFileBytes {
+                        state.errorBanner = "图片 \(url.lastPathComponent) 超过 10 MB 限制"
+                        continue
                     }
-                    do {
-                        let rawData = try Data(contentsOf: url)
-                        if rawData.count > maxFileBytes {
-                            state.errorBanner = "文件 \(url.lastPathComponent) 超过 10 MB 限制"
-                            continue
-                        }
-                        let utType = UTType(filenameExtension: url.pathExtension)
-                        let mimeType = utType?.preferredMIMEType ?? "application/octet-stream"
-                        let isImage = utType?.conforms(to: .image) == true || mimeType.hasPrefix("image/")
-                        if isImage {
-                            let (encodedData, finalMime, _) = Self.prepareImageData(rawData)
-                            pendingAttachments.append(
-                                StreamAttachmentInput(
-                                    kind: .image,
-                                    filename: url.lastPathComponent,
-                                    mimeType: finalMime,
-                                    dataBase64: encodedData.base64EncodedString(),
-                                    sizeBytes: encodedData.count,
-                                    previewData: encodedData
-                                )
-                            )
-                        } else {
-                            let isTextLike = utType?.conforms(to: .text) == true
-                                || utType?.conforms(to: .sourceCode) == true
-                                || utType?.conforms(to: .json) == true
-                                || utType?.conforms(to: .xml) == true
-                                || mimeType.hasPrefix("text/")
-                            let extractedText = isTextLike ? String(data: rawData, encoding: .utf8) : nil
-                            pendingAttachments.append(
-                                StreamAttachmentInput(
-                                    kind: .file,
-                                    filename: url.lastPathComponent,
-                                    mimeType: mimeType,
-                                    dataBase64: extractedText == nil ? rawData.base64EncodedString() : "",
-                                    textContent: extractedText,
-                                    sizeBytes: rawData.count
-                                )
-                            )
-                        }
-                    } catch {
-                        state.errorBanner = "读取文件 \(url.lastPathComponent) 失败：\(error.localizedDescription)"
+                    pendingAttachments.append(
+                        StreamAttachmentInput(
+                            kind: .image,
+                            filename: url.lastPathComponent,
+                            mimeType: finalMime,
+                            dataBase64: encodedData.base64EncodedString(),
+                            sizeBytes: encodedData.count,
+                            previewData: encodedData
+                        )
+                    )
+                } else {
+                    if rawData.count > maxFileBytes {
+                        state.errorBanner = "文件 \(url.lastPathComponent) 超过 10 MB 限制"
+                        continue
                     }
+                    let isTextLike = utType?.conforms(to: .text) == true
+                        || utType?.conforms(to: .sourceCode) == true
+                        || utType?.conforms(to: .json) == true
+                        || utType?.conforms(to: .xml) == true
+                        || mimeType.hasPrefix("text/")
+                    let extractedText = isTextLike ? String(data: rawData, encoding: .utf8) : nil
+                    pendingAttachments.append(
+                        StreamAttachmentInput(
+                            kind: .file,
+                            filename: url.lastPathComponent,
+                            mimeType: mimeType,
+                            dataBase64: extractedText == nil ? rawData.base64EncodedString() : "",
+                            textContent: extractedText,
+                            sizeBytes: rawData.count
+                        )
+                    )
+                }
+            } catch {
+                state.errorBanner = "读取文件 \(url.lastPathComponent) 失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private static func extractImagePayloads(from pasteboard: NSPasteboard) -> [Data] {
+        let preferredTypes: [NSPasteboard.PasteboardType] = [
+            .png,
+            NSPasteboard.PasteboardType(UTType.jpeg.identifier),
+            NSPasteboard.PasteboardType(UTType.heic.identifier),
+            NSPasteboard.PasteboardType(UTType.gif.identifier),
+            NSPasteboard.PasteboardType(UTType.webP.identifier),
+            .tiff,
+        ]
+
+        var results: [Data] = []
+        if let items = pasteboard.pasteboardItems {
+            for item in items {
+                var matchedData: Data?
+                for type in preferredTypes {
+                    if let data = item.data(forType: type), !data.isEmpty {
+                        matchedData = data
+                        break
+                    }
+                }
+                if let matchedData {
+                    results.append(matchedData)
                 }
             }
         }
+
+        if results.isEmpty,
+           let nsImage = NSImage(pasteboard: pasteboard),
+           let tiffData = nsImage.tiffRepresentation,
+           !tiffData.isEmpty {
+            results.append(tiffData)
+        }
+        return results
     }
 
     private static func prepareImageData(_ rawData: Data, maxDimension: CGFloat = 1600) -> (Data, String, String) {
@@ -2116,6 +2422,18 @@ private struct MacNomiHubView: View {
                 .buttonStyle(.plain)
 
                 NavigationLink {
+                    SkillsHubView(state: state)
+                } label: {
+                    hubNavRow(
+                        icon: "wand.and.stars",
+                        iconColor: Color(red: 0.56, green: 0.36, blue: 0.92),
+                        title: "技能中心",
+                        subtitle: "已启用 \(state.enabledSkills.count) / \(state.skills.count) 个技能"
+                    )
+                }
+                .buttonStyle(.plain)
+
+                NavigationLink {
                     ConnectedDevicesView(state: state)
                 } label: {
                     hubNavRow(
@@ -2300,6 +2618,189 @@ private struct NomiAvatarView: View {
                 .frame(width: max(8, size * 0.20), height: max(8, size * 0.20))
                 .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
                 .offset(x: -1, y: -1)
+        }
+    }
+}
+
+// MARK: - Sent Image Attachment View (macOS)
+
+private struct MacMessageImageAttachmentView: View {
+    let attachment: MessageAttachmentSummary
+    let state: NomiAppState
+    let isCompactGrid: Bool
+    let cardFill: Color
+    let borderColor: Color
+    let primaryInk: Color
+    let accent: Color
+    let onPreview: (Data) -> Void
+
+    @State private var imageData: Data?
+    @State private var didFinishLoading = false
+
+    var body: some View {
+        Group {
+            if let data = imageData ?? state.cachedAttachmentImageData(attachmentID: attachment.id),
+               let nsImage = NSImage(data: data) {
+                Button {
+                    onPreview(data)
+                } label: {
+                    Group {
+                        if isCompactGrid {
+                            Image(nsImage: nsImage)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 112, height: 112)
+                                .clipped()
+                        } else {
+                            Image(nsImage: nsImage)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: 240, maxHeight: 220)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(borderColor, lineWidth: 0.75)
+                    )
+                    .shadow(color: Color.black.opacity(0.06), radius: 6, y: 2)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(attachment.filename)
+            } else if didFinishLoading || state.isAttachmentImageKnownMissing(attachmentID: attachment.id) {
+                HStack(spacing: 6) {
+                    Image(systemName: "photo")
+                        .font(.caption)
+                        .foregroundStyle(accent)
+                    Text(attachment.filename)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(primaryInk)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: Color.black.opacity(0.03), radius: 4, y: 1)
+            } else {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(cardFill)
+                    .frame(width: isCompactGrid ? 112 : 160, height: isCompactGrid ? 112 : 120)
+                    .overlay(ProgressView().controlSize(.small))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(borderColor, lineWidth: 0.75)
+                    )
+            }
+        }
+        .task(id: attachment.id) {
+            if let cached = state.cachedAttachmentImageData(attachmentID: attachment.id) {
+                imageData = cached
+                didFinishLoading = true
+                return
+            }
+            if state.isAttachmentImageKnownMissing(attachmentID: attachment.id) {
+                didFinishLoading = true
+                return
+            }
+            let loaded = await state.loadAttachmentImageData(attachmentID: attachment.id)
+            imageData = loaded
+            didFinishLoading = true
+        }
+    }
+}
+
+// MARK: - macOS Pasteboard Key Monitor for Composer
+
+private struct MacComposerPasteMonitor: NSViewRepresentable {
+    let isComposerFocused: Bool
+    let isSearchFocused: Bool
+    let onPaste: () -> Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            isComposerFocused: isComposerFocused,
+            isSearchFocused: isSearchFocused,
+            onPaste: onPaste
+        )
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.hostView = view
+        context.coordinator.startMonitoring()
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.hostView = nsView
+        context.coordinator.isComposerFocused = isComposerFocused
+        context.coordinator.isSearchFocused = isSearchFocused
+        context.coordinator.onPaste = onPaste
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.stopMonitoring()
+    }
+
+    @MainActor
+    final class Coordinator {
+        weak var hostView: NSView?
+        var isComposerFocused: Bool
+        var isSearchFocused: Bool
+        var onPaste: () -> Bool
+        private var eventMonitor: Any?
+
+        init(
+            isComposerFocused: Bool,
+            isSearchFocused: Bool,
+            onPaste: @escaping () -> Bool
+        ) {
+            self.isComposerFocused = isComposerFocused
+            self.isSearchFocused = isSearchFocused
+            self.onPaste = onPaste
+        }
+
+        func startMonitoring() {
+            guard eventMonitor == nil else { return }
+            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                guard flags == .command else { return event }
+                let isVKey = event.keyCode == 9 || event.charactersIgnoringModifiers?.lowercased() == "v"
+                guard isVKey else { return event }
+
+                let consumed = MainActor.assumeIsolated {
+                    self?.handlePasteShortcut() ?? false
+                }
+                return consumed ? nil : event
+            }
+        }
+
+        func stopMonitoring() {
+            if let monitor = eventMonitor {
+                NSEvent.removeMonitor(monitor)
+                eventMonitor = nil
+            }
+        }
+
+        private func handlePasteShortcut() -> Bool {
+            guard let window = hostView?.window,
+                  window.isKeyWindow,
+                  window.attachedSheet == nil else {
+                return false
+            }
+
+            if isSearchFocused {
+                return false
+            }
+
+            if !isComposerFocused {
+                if let responder = window.firstResponder,
+                   responder is NSTextView || responder is NSTextField {
+                    return false
+                }
+            }
+
+            return onPaste()
         }
     }
 }

@@ -1,7 +1,10 @@
 import SwiftUI
+import QuickLook
 import NomiCore
 #if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
 
 struct MessageRowView: View {
@@ -18,6 +21,7 @@ struct MessageRowView: View {
     var onDelete: (() -> Void)? = nil
 
     @State private var inspectedSkill: UsedSkillSummary?
+    @State private var previewImageURL: URL?
     #if os(macOS)
     @State private var isHovered = false
     @State private var didJustCopy = false
@@ -40,32 +44,53 @@ struct MessageRowView: View {
                 }
 
                 if let attachments = message.metadata.attachments, !attachments.isEmpty {
-                    VStack(alignment: .trailing, spacing: 6) {
-                        ForEach(attachments) { att in
-                            HStack(spacing: 6) {
-                                Image(systemName: att.kind == .image ? "photo" : "doc.text")
-                                    .font(.caption)
-                                    .foregroundStyle(NomiTheme.accent)
-                                Text(att.filename)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(NomiTheme.inkPrimary)
-                                    .lineLimit(1)
-                                if att.sizeBytes > 0 {
-                                    Text(ByteCountFormatter.string(fromByteCount: Int64(att.sizeBytes), countStyle: .file))
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(NomiTheme.inkSecondary)
+                    let imageAttachments = attachments.filter { $0.kind == .image }
+                    let fileAttachments = attachments.filter { $0.kind != .image }
+
+                    if !imageAttachments.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(imageAttachments) { att in
+                                StreamMessageImageAttachmentView(
+                                    attachment: att,
+                                    state: state,
+                                    isCompactGrid: imageAttachments.count > 1
+                                ) { data in
+                                    if let url = state.exportAttachmentImageToTempFile(attachment: att, data: data) {
+                                        previewImageURL = url
+                                    }
                                 }
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                NomiTheme.elevated,
-                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(NomiTheme.hairline, lineWidth: 0.75)
-                            )
+                        }
+                    }
+
+                    if !fileAttachments.isEmpty {
+                        VStack(alignment: .trailing, spacing: 6) {
+                            ForEach(fileAttachments) { att in
+                                HStack(spacing: 6) {
+                                    Image(systemName: "doc.text")
+                                        .font(.caption)
+                                        .foregroundStyle(NomiTheme.accent)
+                                    Text(att.filename)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(NomiTheme.inkPrimary)
+                                        .lineLimit(1)
+                                    if att.sizeBytes > 0 {
+                                        Text(ByteCountFormatter.string(fromByteCount: Int64(att.sizeBytes), countStyle: .file))
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(NomiTheme.inkSecondary)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    NomiTheme.elevated,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(NomiTheme.hairline, lineWidth: 0.75)
+                                )
+                            }
                         }
                     }
                 }
@@ -117,6 +142,7 @@ struct MessageRowView: View {
             #endif
         }
         .contentShape(Rectangle())
+        .quickLookPreview($previewImageURL)
         #if os(macOS)
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.14)) {
@@ -211,6 +237,15 @@ struct MessageRowView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(musicTracks) { track in
                         MusicTrackCardView(track: track, state: state)
+                    }
+                }
+                .padding(.top, 4)
+            }
+
+            if let vodItems = message.metadata.vodItems, !vodItems.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(vodItems) { vodItem in
+                        VodMediaCardView(item: vodItem, state: state)
                     }
                 }
                 .padding(.top, 4)
@@ -400,8 +435,12 @@ struct MessageRowView: View {
                 Text(action.title)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(NomiTheme.inkPrimary)
-                if let start = action.startAt, !start.isEmpty {
-                    Text(start)
+                let subtitleParts = [
+                    action.startAt?.trimmingCharacters(in: .whitespacesAndNewlines),
+                    action.calendarName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                ].compactMap { $0 }.filter { !$0.isEmpty }
+                if !subtitleParts.isEmpty {
+                    Text(subtitleParts.joined(separator: " · "))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(NomiTheme.inkSecondary)
                 } else if isSavePhoto, let notes = action.notes, !notes.isEmpty {
@@ -849,3 +888,101 @@ private struct LocalPhotoPreviewSheet: View {
     }
 }
 #endif
+
+private struct StreamMessageImageAttachmentView: View {
+    let attachment: MessageAttachmentSummary
+    let state: NomiAppState
+    let isCompactGrid: Bool
+    let onPreview: (Data) -> Void
+
+    @State private var imageData: Data?
+    @State private var didFinishLoading = false
+
+    var body: some View {
+        Group {
+            if let data = imageData ?? state.cachedAttachmentImageData(attachmentID: attachment.id),
+               let platformImage = makePlatformImage(from: data) {
+                Button {
+                    onPreview(data)
+                } label: {
+                    Group {
+                        if isCompactGrid {
+                            platformImage
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 104, height: 104)
+                                .clipped()
+                        } else {
+                            platformImage
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: 220, maxHeight: 220)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(NomiTheme.hairline, lineWidth: 0.75)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(attachment.filename)
+            } else if didFinishLoading || state.isAttachmentImageKnownMissing(attachmentID: attachment.id) {
+                HStack(spacing: 6) {
+                    Image(systemName: "photo")
+                        .font(.caption)
+                        .foregroundStyle(NomiTheme.accent)
+                    Text(attachment.filename)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(NomiTheme.inkPrimary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    NomiTheme.elevated,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(NomiTheme.hairline, lineWidth: 0.75)
+                )
+            } else {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(NomiTheme.elevated)
+                    .frame(width: isCompactGrid ? 104 : 160, height: isCompactGrid ? 104 : 120)
+                    .overlay(ProgressView().controlSize(.small))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(NomiTheme.hairline, lineWidth: 0.75)
+                    )
+            }
+        }
+        .task(id: attachment.id) {
+            if let cached = state.cachedAttachmentImageData(attachmentID: attachment.id) {
+                imageData = cached
+                didFinishLoading = true
+                return
+            }
+            if state.isAttachmentImageKnownMissing(attachmentID: attachment.id) {
+                didFinishLoading = true
+                return
+            }
+            let loaded = await state.loadAttachmentImageData(attachmentID: attachment.id)
+            imageData = loaded
+            didFinishLoading = true
+        }
+    }
+
+    private func makePlatformImage(from data: Data) -> Image? {
+        #if canImport(UIKit)
+        guard let uiImage = UIImage(data: data) else { return nil }
+        return Image(uiImage: uiImage)
+        #elseif canImport(AppKit)
+        guard let nsImage = NSImage(data: data) else { return nil }
+        return Image(nsImage: nsImage)
+        #else
+        return nil
+        #endif
+    }
+}

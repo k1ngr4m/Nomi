@@ -18,9 +18,28 @@ public enum HealthKitServiceError: LocalizedError, Sendable {
     }
 }
 
+private final class HealthObserverCompletionBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handler: (@Sendable () -> Void)?
+
+    init(_ handler: @escaping @Sendable () -> Void) {
+        self.handler = handler
+    }
+
+    func finish() {
+        lock.lock()
+        let callback = handler
+        handler = nil
+        lock.unlock()
+        callback?()
+    }
+}
+
 public actor HealthKitManager {
     #if os(iOS)
     private let store = HKHealthStore()
+    private var observerQueries: [HKObserverQuery] = []
+    private var isBackgroundDeliveryRunning = false
     #endif
 
     public init() {}
@@ -32,6 +51,111 @@ public actor HealthKitManager {
         return false
         #endif
     }
+
+    private var backgroundDeliveryGeneration: UInt64 = 0
+
+    public func startBackgroundDelivery(
+        onDelivery: @escaping @Sendable (String, Bool) async -> Void
+    ) async {
+        #if os(iOS)
+        guard HKHealthStore.isHealthDataAvailable() else { return }
+        guard !isBackgroundDeliveryRunning else { return }
+        isBackgroundDeliveryRunning = true
+        backgroundDeliveryGeneration &+= 1
+        let generation = backgroundDeliveryGeneration
+
+        let descriptors = Self.backgroundDeliveryDescriptors()
+        for descriptor in descriptors {
+            guard isBackgroundDeliveryRunning, backgroundDeliveryGeneration == generation else { return }
+            let sampleType = descriptor.sampleType
+            let identifier = descriptor.identifier
+            let isImmediate = descriptor.frequency == .immediate
+
+            let query = HKObserverQuery(sampleType: sampleType, predicate: nil) { _, completionHandler, error in
+                let box = HealthObserverCompletionBox {
+                    completionHandler()
+                }
+                guard error == nil else {
+                    box.finish()
+                    return
+                }
+                Task {
+                    let timeoutTask = Task {
+                        try? await Task.sleep(for: .seconds(20))
+                        box.finish()
+                    }
+                    await onDelivery(identifier, isImmediate)
+                    timeoutTask.cancel()
+                    box.finish()
+                }
+            }
+            observerQueries.append(query)
+            store.execute(query)
+
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                store.enableBackgroundDelivery(for: sampleType, frequency: descriptor.frequency) { _, _ in
+                    cont.resume()
+                }
+            }
+            if !isBackgroundDeliveryRunning || backgroundDeliveryGeneration != generation {
+                store.stop(query)
+                observerQueries.removeAll { $0 === query }
+                return
+            }
+        }
+        #endif
+    }
+
+    public func stopBackgroundDelivery() async {
+        #if os(iOS)
+        backgroundDeliveryGeneration &+= 1
+        for query in observerQueries {
+            store.stop(query)
+        }
+        observerQueries.removeAll()
+        isBackgroundDeliveryRunning = false
+        guard HKHealthStore.isHealthDataAvailable() else { return }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            store.disableAllBackgroundDelivery { _, _ in
+                cont.resume()
+            }
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    private struct BackgroundDeliveryDescriptor {
+        let identifier: String
+        let sampleType: HKSampleType
+        let frequency: HKUpdateFrequency
+    }
+
+    private static func backgroundDeliveryDescriptors() -> [BackgroundDeliveryDescriptor] {
+        var list: [BackgroundDeliveryDescriptor] = []
+        let hourlyQuantities: [HKQuantityTypeIdentifier] = [
+            .stepCount,
+            .activeEnergyBurned,
+            .appleExerciseTime,
+            .heartRate,
+            .restingHeartRate,
+            .heartRateVariabilitySDNN,
+            .oxygenSaturation,
+        ]
+        for id in hourlyQuantities {
+            if let qty = HKQuantityType.quantityType(forIdentifier: id) {
+                list.append(BackgroundDeliveryDescriptor(identifier: id.rawValue, sampleType: qty, frequency: .hourly))
+            }
+        }
+        if let bodyMass = HKQuantityType.quantityType(forIdentifier: .bodyMass) {
+            list.append(BackgroundDeliveryDescriptor(identifier: HKQuantityTypeIdentifier.bodyMass.rawValue, sampleType: bodyMass, frequency: .immediate))
+        }
+        if let sleep = HKCategoryType.categoryType(forIdentifier: .sleepAnalysis) {
+            list.append(BackgroundDeliveryDescriptor(identifier: HKCategoryTypeIdentifier.sleepAnalysis.rawValue, sampleType: sleep, frequency: .immediate))
+        }
+        list.append(BackgroundDeliveryDescriptor(identifier: HKWorkoutTypeIdentifier, sampleType: HKObjectType.workoutType(), frequency: .immediate))
+        return list
+    }
+    #endif
 
     public func readAuthorizationStatus(hasSyncedData: Bool, isEnabled: Bool) async -> DeviceSystemAuthStatus {
         #if os(iOS)
@@ -105,66 +229,92 @@ public actor HealthKitManager {
             dayMap[key] = AppleHealthDailySummary(date: key)
         }
 
-        // 1. Cumulative daily metrics
-        let steps = await fetchDailySum(.stepCount, unit: .count(), start: startDate, end: now)
-        let activeEnergy = await fetchDailySum(.activeEnergyBurned, unit: .kilocalorie(), start: startDate, end: now)
-        let basalEnergy = await fetchDailySum(.basalEnergyBurned, unit: .kilocalorie(), start: startDate, end: now)
-        let exerciseMin = await fetchDailySum(.appleExerciseTime, unit: .minute(), start: startDate, end: now)
-        let standMin = await fetchDailySum(.appleStandTime, unit: .minute(), start: startDate, end: now)
-        let walkRunKm = await fetchDailySum(.distanceWalkingRunning, unit: .meterUnit(with: .kilo), start: startDate, end: now)
-        let cyclingKm = await fetchDailySum(.distanceCycling, unit: .meterUnit(with: .kilo), start: startDate, end: now)
-        let swimmingKm = await fetchDailySum(.distanceSwimming, unit: .meterUnit(with: .kilo), start: startDate, end: now)
-        let flights = await fetchDailySum(.flightsClimbed, unit: .count(), start: startDate, end: now)
-        let waterMl = await fetchDailySum(.dietaryWater, unit: .literUnit(with: .milli), start: startDate, end: now)
-        let dietaryKcal = await fetchDailySum(.dietaryEnergyConsumed, unit: .kilocalorie(), start: startDate, end: now)
-        let proteinG = await fetchDailySum(.dietaryProtein, unit: .gram(), start: startDate, end: now)
-        let carbsG = await fetchDailySum(.dietaryCarbohydrates, unit: .gram(), start: startDate, end: now)
-        let fatG = await fetchDailySum(.dietaryFatTotal, unit: .gram(), start: startDate, end: now)
-        let caffeineMg = await fetchDailySum(.dietaryCaffeine, unit: .gramUnit(with: .milli), start: startDate, end: now)
-        let sugarG = await fetchDailySum(.dietarySugar, unit: .gram(), start: startDate, end: now)
-        let fiberG = await fetchDailySum(.dietaryFiber, unit: .gram(), start: startDate, end: now)
-        let sodiumMg = await fetchDailySum(.dietarySodium, unit: .gramUnit(with: .milli), start: startDate, end: now)
-        let vitCMg = await fetchDailySum(.dietaryVitaminC, unit: .gramUnit(with: .milli), start: startDate, end: now)
-        let vitDMcg = await fetchDailySum(.dietaryVitaminD, unit: .gramUnit(with: .micro), start: startDate, end: now)
-        let calciumMg = await fetchDailySum(.dietaryCalcium, unit: .gramUnit(with: .milli), start: startDate, end: now)
-        let ironMg = await fetchDailySum(.dietaryIron, unit: .gramUnit(with: .milli), start: startDate, end: now)
-        let daylightMin = await fetchDailySum(.timeInDaylight, unit: .minute(), start: startDate, end: now)
+        // 1. Cumulative daily metrics (batched concurrently to avoid 23x sequential XPC latency)
+        async let stepsTask = fetchDailySum(.stepCount, unit: .count(), start: startDate, end: now)
+        async let activeEnergyTask = fetchDailySum(.activeEnergyBurned, unit: .kilocalorie(), start: startDate, end: now)
+        async let basalEnergyTask = fetchDailySum(.basalEnergyBurned, unit: .kilocalorie(), start: startDate, end: now)
+        async let exerciseMinTask = fetchDailySum(.appleExerciseTime, unit: .minute(), start: startDate, end: now)
+        async let standMinTask = fetchDailySum(.appleStandTime, unit: .minute(), start: startDate, end: now)
+        async let walkRunKmTask = fetchDailySum(.distanceWalkingRunning, unit: .meterUnit(with: .kilo), start: startDate, end: now)
+        async let cyclingKmTask = fetchDailySum(.distanceCycling, unit: .meterUnit(with: .kilo), start: startDate, end: now)
+        async let swimmingKmTask = fetchDailySum(.distanceSwimming, unit: .meterUnit(with: .kilo), start: startDate, end: now)
+        let (steps, activeEnergy, basalEnergy, exerciseMin, standMin, walkRunKm, cyclingKm, swimmingKm) = await (
+            stepsTask, activeEnergyTask, basalEnergyTask, exerciseMinTask, standMinTask, walkRunKmTask, cyclingKmTask, swimmingKmTask
+        )
 
-        // 2. Discrete daily stats
+        async let flightsTask = fetchDailySum(.flightsClimbed, unit: .count(), start: startDate, end: now)
+        async let waterMlTask = fetchDailySum(.dietaryWater, unit: .literUnit(with: .milli), start: startDate, end: now)
+        async let dietaryKcalTask = fetchDailySum(.dietaryEnergyConsumed, unit: .kilocalorie(), start: startDate, end: now)
+        async let proteinGTask = fetchDailySum(.dietaryProtein, unit: .gram(), start: startDate, end: now)
+        async let carbsGTask = fetchDailySum(.dietaryCarbohydrates, unit: .gram(), start: startDate, end: now)
+        async let fatGTask = fetchDailySum(.dietaryFatTotal, unit: .gram(), start: startDate, end: now)
+        async let caffeineMgTask = fetchDailySum(.dietaryCaffeine, unit: .gramUnit(with: .milli), start: startDate, end: now)
+        async let sugarGTask = fetchDailySum(.dietarySugar, unit: .gram(), start: startDate, end: now)
+        let (flights, waterMl, dietaryKcal, proteinG, carbsG, fatG, caffeineMg, sugarG) = await (
+            flightsTask, waterMlTask, dietaryKcalTask, proteinGTask, carbsGTask, fatGTask, caffeineMgTask, sugarGTask
+        )
+
+        async let fiberGTask = fetchDailySum(.dietaryFiber, unit: .gram(), start: startDate, end: now)
+        async let sodiumMgTask = fetchDailySum(.dietarySodium, unit: .gramUnit(with: .milli), start: startDate, end: now)
+        async let vitCMgTask = fetchDailySum(.dietaryVitaminC, unit: .gramUnit(with: .milli), start: startDate, end: now)
+        async let vitDMcgTask = fetchDailySum(.dietaryVitaminD, unit: .gramUnit(with: .micro), start: startDate, end: now)
+        async let calciumMgTask = fetchDailySum(.dietaryCalcium, unit: .gramUnit(with: .milli), start: startDate, end: now)
+        async let ironMgTask = fetchDailySum(.dietaryIron, unit: .gramUnit(with: .milli), start: startDate, end: now)
+        async let daylightMinTask = fetchDailySum(.timeInDaylight, unit: .minute(), start: startDate, end: now)
+        let (fiberG, sodiumMg, vitCMg, vitDMcg, calciumMg, ironMg, daylightMin) = await (
+            fiberGTask, sodiumMgTask, vitCMgTask, vitDMcgTask, calciumMgTask, ironMgTask, daylightMinTask
+        )
+
+        // 2. Discrete daily stats (batched concurrently)
         let bpmUnit = HKUnit.count().unitDivided(by: .minute())
-        let hrStats = await fetchDailyDiscreteStats(.heartRate, unit: bpmUnit, start: startDate, end: now)
-        let restingHR = await fetchDailyDiscreteAvg(.restingHeartRate, unit: bpmUnit, start: startDate, end: now)
-        let walkingHR = await fetchDailyDiscreteAvg(.walkingHeartRateAverage, unit: bpmUnit, start: startDate, end: now)
-        let hrv = await fetchDailyDiscreteAvg(.heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), start: startDate, end: now)
-        let spo2 = await fetchDailyDiscreteAvg(.oxygenSaturation, unit: .percent(), start: startDate, end: now)
-        let respRate = await fetchDailyDiscreteAvg(.respiratoryRate, unit: bpmUnit, start: startDate, end: now)
-        let bodyTemp = await fetchDailyDiscreteAvg(.bodyTemperature, unit: .degreeCelsius(), start: startDate, end: now)
-        let wristTemp = await fetchDailyDiscreteAvg(.appleSleepingWristTemperature, unit: .degreeCelsius(), start: startDate, end: now)
-        let bpSys = await fetchDailyDiscreteAvg(.bloodPressureSystolic, unit: .millimeterOfMercury(), start: startDate, end: now)
-        let bpDia = await fetchDailyDiscreteAvg(.bloodPressureDiastolic, unit: .millimeterOfMercury(), start: startDate, end: now)
         let glucoseUnit = HKUnit.moleUnit(with: .milli, molarMass: HKUnitMolarMassBloodGlucose).unitDivided(by: .liter())
-        let glucose = await fetchDailyDiscreteAvg(.bloodGlucose, unit: glucoseUnit, start: startDate, end: now)
         let dbUnit = HKUnit.decibelAWeightedSoundPressureLevel()
-        let headphoneDb = await fetchDailyDiscreteAvg(.headphoneAudioExposure, unit: dbUnit, start: startDate, end: now)
-        let envDb = await fetchDailyDiscreteAvg(.environmentalAudioExposure, unit: dbUnit, start: startDate, end: now)
         let vo2Unit = HKUnit.literUnit(with: .milli).unitDivided(by: HKUnit.gramUnit(with: .kilo).unitMultiplied(by: .minute()))
-        let vo2Max = await fetchDailyDiscreteAvg(.vo2Max, unit: vo2Unit, start: startDate, end: now)
         let speedUnit = HKUnit.meter().unitDivided(by: .second())
-        let walkSpeedMs = await fetchDailyDiscreteAvg(.walkingSpeed, unit: speedUnit, start: startDate, end: now)
-        let stepLenCm = await fetchDailyDiscreteAvg(.walkingStepLength, unit: .meterUnit(with: .centi), start: startDate, end: now)
-        let walkAsym = await fetchDailyDiscreteAvg(.walkingAsymmetryPercentage, unit: .percent(), start: startDate, end: now)
-        let doubleSupport = await fetchDailyDiscreteAvg(.walkingDoubleSupportPercentage, unit: .percent(), start: startDate, end: now)
-        let runSpeedMs = await fetchDailyDiscreteAvg(.runningSpeed, unit: speedUnit, start: startDate, end: now)
-        let runPowerW = await fetchDailyDiscreteAvg(.runningPower, unit: .watt(), start: startDate, end: now)
-        let runStrideM = await fetchDailyDiscreteAvg(.runningStrideLength, unit: .meter(), start: startDate, end: now)
-        let cycleSpeedMs = await fetchDailyDiscreteAvg(.cyclingSpeed, unit: speedUnit, start: startDate, end: now)
-        let cyclePowerW = await fetchDailyDiscreteAvg(.cyclingPower, unit: .watt(), start: startDate, end: now)
 
-        // 3. Sleep, Mindful, Stand Hours, Activity Rings
-        let sleepByDay = await fetchDailySleep(start: cal.date(byAdding: .day, value: -1, to: startDate) ?? startDate, end: now)
-        let mindfulByDay = await fetchDailyMindfulMinutes(start: startDate, end: now)
-        let standHoursByDay = await fetchDailyStandHours(start: startDate, end: now)
-        let ringsByDay = await fetchActivityRingGoals(start: startDate, end: now)
+        async let hrStatsTask = fetchDailyDiscreteStats(.heartRate, unit: bpmUnit, start: startDate, end: now)
+        async let restingHRTask = fetchDailyDiscreteAvg(.restingHeartRate, unit: bpmUnit, start: startDate, end: now)
+        async let walkingHRTask = fetchDailyDiscreteAvg(.walkingHeartRateAverage, unit: bpmUnit, start: startDate, end: now)
+        async let hrvTask = fetchDailyDiscreteAvg(.heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), start: startDate, end: now)
+        async let spo2Task = fetchDailyDiscreteAvg(.oxygenSaturation, unit: .percent(), start: startDate, end: now)
+        async let respRateTask = fetchDailyDiscreteAvg(.respiratoryRate, unit: bpmUnit, start: startDate, end: now)
+        async let bodyTempTask = fetchDailyDiscreteAvg(.bodyTemperature, unit: .degreeCelsius(), start: startDate, end: now)
+        async let wristTempTask = fetchDailyDiscreteAvg(.appleSleepingWristTemperature, unit: .degreeCelsius(), start: startDate, end: now)
+        let (hrStats, restingHR, walkingHR, hrv, spo2, respRate, bodyTemp, wristTemp) = await (
+            hrStatsTask, restingHRTask, walkingHRTask, hrvTask, spo2Task, respRateTask, bodyTempTask, wristTempTask
+        )
+
+        async let bpSysTask = fetchDailyDiscreteAvg(.bloodPressureSystolic, unit: .millimeterOfMercury(), start: startDate, end: now)
+        async let bpDiaTask = fetchDailyDiscreteAvg(.bloodPressureDiastolic, unit: .millimeterOfMercury(), start: startDate, end: now)
+        async let glucoseTask = fetchDailyDiscreteAvg(.bloodGlucose, unit: glucoseUnit, start: startDate, end: now)
+        async let headphoneDbTask = fetchDailyDiscreteAvg(.headphoneAudioExposure, unit: dbUnit, start: startDate, end: now)
+        async let envDbTask = fetchDailyDiscreteAvg(.environmentalAudioExposure, unit: dbUnit, start: startDate, end: now)
+        async let vo2MaxTask = fetchDailyDiscreteAvg(.vo2Max, unit: vo2Unit, start: startDate, end: now)
+        async let walkSpeedMsTask = fetchDailyDiscreteAvg(.walkingSpeed, unit: speedUnit, start: startDate, end: now)
+        async let stepLenCmTask = fetchDailyDiscreteAvg(.walkingStepLength, unit: .meterUnit(with: .centi), start: startDate, end: now)
+        let (bpSys, bpDia, glucose, headphoneDb, envDb, vo2Max, walkSpeedMs, stepLenCm) = await (
+            bpSysTask, bpDiaTask, glucoseTask, headphoneDbTask, envDbTask, vo2MaxTask, walkSpeedMsTask, stepLenCmTask
+        )
+
+        async let walkAsymTask = fetchDailyDiscreteAvg(.walkingAsymmetryPercentage, unit: .percent(), start: startDate, end: now)
+        async let doubleSupportTask = fetchDailyDiscreteAvg(.walkingDoubleSupportPercentage, unit: .percent(), start: startDate, end: now)
+        async let runSpeedMsTask = fetchDailyDiscreteAvg(.runningSpeed, unit: speedUnit, start: startDate, end: now)
+        async let runPowerWTask = fetchDailyDiscreteAvg(.runningPower, unit: .watt(), start: startDate, end: now)
+        async let runStrideMTask = fetchDailyDiscreteAvg(.runningStrideLength, unit: .meter(), start: startDate, end: now)
+        async let cycleSpeedMsTask = fetchDailyDiscreteAvg(.cyclingSpeed, unit: speedUnit, start: startDate, end: now)
+        async let cyclePowerWTask = fetchDailyDiscreteAvg(.cyclingPower, unit: .watt(), start: startDate, end: now)
+        let (walkAsym, doubleSupport, runSpeedMs, runPowerW, runStrideM, cycleSpeedMs, cyclePowerW) = await (
+            walkAsymTask, doubleSupportTask, runSpeedMsTask, runPowerWTask, runStrideMTask, cycleSpeedMsTask, cyclePowerWTask
+        )
+
+        // 3. Sleep, Mindful, Stand Hours, Activity Rings (concurrent)
+        async let sleepByDayTask = fetchDailySleep(start: cal.date(byAdding: .day, value: -1, to: startDate) ?? startDate, end: now)
+        async let mindfulByDayTask = fetchDailyMindfulMinutes(start: startDate, end: now)
+        async let standHoursByDayTask = fetchDailyStandHours(start: startDate, end: now)
+        async let ringsByDayTask = fetchActivityRingGoals(start: startDate, end: now)
+        let (sleepByDay, mindfulByDay, standHoursByDay, ringsByDay) = await (
+            sleepByDayTask, mindfulByDayTask, standHoursByDayTask, ringsByDayTask
+        )
 
         for key in dateKeys {
             guard var d = dayMap[key] else { continue }

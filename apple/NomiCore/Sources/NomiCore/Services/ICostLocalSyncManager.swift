@@ -276,50 +276,142 @@ public actor ICostLocalSyncManager {
         )
     }
 
+    private final class BoundedPipeBuffer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data = Data()
+        private let maxBytes = 64 * 1024
+
+        func append(_ chunk: Data) {
+            guard !chunk.isEmpty else { return }
+            lock.lock()
+            data.append(chunk)
+            if data.count > maxBytes {
+                data.removeFirst(data.count - maxBytes)
+            }
+            lock.unlock()
+        }
+
+        func snapshot() -> Data {
+            lock.lock()
+            let copy = data
+            lock.unlock()
+            return copy
+        }
+    }
+
     private func runProcess(
         executable: String,
         arguments: [String],
         workingDirectory: URL,
-        extraPathDir: String?
+        extraPathDir: String?,
+        timeoutSeconds: UInt64 = 180
     ) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: executable)
-            proc.arguments = arguments
-            proc.currentDirectoryURL = workingDirectory
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = arguments
+        proc.currentDirectoryURL = workingDirectory
 
-            var env = ProcessInfo.processInfo.environment
-            let defaultPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-            if let extra = extraPathDir, !extra.isEmpty {
-                env["PATH"] = "\(extra):\(env["PATH"] ?? defaultPath)"
-            } else if env["PATH"] == nil {
-                env["PATH"] = defaultPath
+        var env = ProcessInfo.processInfo.environment
+        let defaultPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        if let extra = extraPathDir, !extra.isEmpty {
+            env["PATH"] = "\(extra):\(env["PATH"] ?? defaultPath)"
+        } else if env["PATH"] == nil {
+            env["PATH"] = defaultPath
+        }
+        proc.environment = env
+
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+
+        let outBuf = BoundedPipeBuffer()
+        let errBuf = BoundedPipeBuffer()
+        let outHandle = outPipe.fileHandleForReading
+        let errHandle = errPipe.fileHandleForReading
+
+        outHandle.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+            } else {
+                outBuf.append(chunk)
             }
-            proc.environment = env
+        }
+        errHandle.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+            } else {
+                errBuf.append(chunk)
+            }
+        }
 
-            let outPipe = Pipe()
-            let errPipe = Pipe()
-            proc.standardOutput = outPipe
-            proc.standardError = errPipe
-
-            proc.terminationHandler = { process in
-                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-                if process.terminationStatus == 0 {
-                    continuation.resume()
-                } else {
-                    let errStr = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    let outStr = String(data: outData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    let detail = errStr.isEmpty ? (outStr.isEmpty ? "同步命令执行失败（退出码 \(process.terminationStatus)）" : outStr) : errStr
-                    continuation.resume(throwing: ICostLocalSyncError.commandFailed(String(detail.suffix(360))))
+        final class ResumeOnce: @unchecked Sendable {
+            private let lock = NSLock()
+            private var done = false
+            private let cont: CheckedContinuation<Void, Error>
+            init(_ cont: CheckedContinuation<Void, Error>) { self.cont = cont }
+            func resume(with result: Result<Void, Error>) {
+                lock.lock()
+                let should = !done
+                done = true
+                lock.unlock()
+                if should {
+                    cont.resume(with: result)
                 }
             }
+        }
 
-            do {
-                try proc.run()
-            } catch {
-                continuation.resume(throwing: ICostLocalSyncError.commandFailed(error.localizedDescription))
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let gate = ResumeOnce(continuation)
+
+                let timeoutTask = Task.detached {
+                    try? await Task.sleep(for: .seconds(timeoutSeconds))
+                    guard !Task.isCancelled else { return }
+                    if proc.isRunning {
+                        proc.terminate()
+                    }
+                    outHandle.readabilityHandler = nil
+                    errHandle.readabilityHandler = nil
+                    gate.resume(with: .failure(ICostLocalSyncError.commandFailed("同步命令执行超时（>\(timeoutSeconds)s）")))
+                }
+
+                proc.terminationHandler = { process in
+                    timeoutTask.cancel()
+                    outHandle.readabilityHandler = nil
+                    errHandle.readabilityHandler = nil
+                    let trailingOut = outHandle.readDataToEndOfFile()
+                    let trailingErr = errHandle.readDataToEndOfFile()
+                    outBuf.append(trailingOut)
+                    errBuf.append(trailingErr)
+
+                    if process.terminationStatus == 0 {
+                        gate.resume(with: .success(()))
+                    } else {
+                        let errStr = String(data: errBuf.snapshot(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        let outStr = String(data: outBuf.snapshot(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        let detail = errStr.isEmpty ? (outStr.isEmpty ? "同步命令执行失败（退出码 \(process.terminationStatus)）" : outStr) : errStr
+                        gate.resume(with: .failure(ICostLocalSyncError.commandFailed(String(detail.suffix(360)))))
+                    }
+                }
+
+                do {
+                    try proc.run()
+                } catch {
+                    timeoutTask.cancel()
+                    outHandle.readabilityHandler = nil
+                    errHandle.readabilityHandler = nil
+                    gate.resume(with: .failure(ICostLocalSyncError.commandFailed(error.localizedDescription)))
+                }
             }
+        } onCancel: {
+            if proc.isRunning {
+                proc.terminate()
+            }
+            outHandle.readabilityHandler = nil
+            errHandle.readabilityHandler = nil
         }
     }
 

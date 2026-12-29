@@ -128,7 +128,7 @@ struct TodayView: View {
                 initializePeriodIfNeeded(forceEveningCheck: true)
             }
         }
-        .onChange(of: activeBriefing?.id) { _, _ in
+        .onChange(of: activeBriefing?.id, initial: true) { _, _ in
             if let briefing = activeBriefing, !briefing.isRead {
                 Task { await state.markBriefingRead(briefing) }
             }
@@ -842,11 +842,15 @@ struct TodayView: View {
         colorScheme == .dark ? Color.white.opacity(0.10) : Color(red: 0.93, green: 0.94, blue: 0.95)
     }
 
-    private static func localTodayDateKey() -> String {
+    private static let ymdFormatter: DateFormatter = {
         let fmt = DateFormatter()
         fmt.calendar = Calendar(identifier: .gregorian)
         fmt.dateFormat = "yyyy-MM-dd"
-        return fmt.string(from: Date())
+        return fmt
+    }()
+
+    private static func localTodayDateKey() -> String {
+        ymdFormatter.string(from: Date())
     }
 
     private func formattedDateChip(_ dateKey: String) -> String {
@@ -1106,7 +1110,13 @@ struct BriefingPreferencesSheet: View {
     @Bindable var state: NomiAppState
     @Environment(\.dismiss) private var dismiss
 
+    @State private var draftPreferences: UserPreferences
     @State private var isSaving: Bool = false
+
+    init(state: NomiAppState) {
+        self.state = state
+        _draftPreferences = State(initialValue: state.preferences)
+    }
 
     private let quickPreferenceTags = [
         "优先梳理日程与未完成待办",
@@ -1122,7 +1132,7 @@ struct BriefingPreferencesSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextEditor(text: $state.preferences.briefingPreferencesPrompt)
+                    TextEditor(text: $draftPreferences.briefingPreferencesPrompt)
                         .frame(minHeight: 92)
                         .font(.subheadline)
                 } header: {
@@ -1154,14 +1164,14 @@ struct BriefingPreferencesSheet: View {
                 }
 
                 Section("早间简报（晨报）") {
-                    Toggle("自动生成早间简报", isOn: $state.preferences.morningBriefingEnabled)
-                    if state.preferences.morningBriefingEnabled {
+                    Toggle("自动生成早间简报", isOn: $draftPreferences.morningBriefingEnabled)
+                    if draftPreferences.morningBriefingEnabled {
                         Stepper(
-                            "小时：\(state.preferences.briefingHour) 点",
-                            value: $state.preferences.briefingHour,
+                            "小时：\(draftPreferences.briefingHour) 点",
+                            value: $draftPreferences.briefingHour,
                             in: 5...12
                         )
-                        Picker("分钟", selection: $state.preferences.briefingMinute) {
+                        Picker("分钟", selection: $draftPreferences.briefingMinute) {
                             ForEach(minuteOptions, id: \.self) { m in
                                 Text(String(format: "%02d 分", m)).tag(m)
                             }
@@ -1171,14 +1181,14 @@ struct BriefingPreferencesSheet: View {
                 }
 
                 Section("晚间简报（晚报）") {
-                    Toggle("自动生成晚间简报", isOn: $state.preferences.eveningBriefingEnabled)
-                    if state.preferences.eveningBriefingEnabled {
+                    Toggle("自动生成晚间简报", isOn: $draftPreferences.eveningBriefingEnabled)
+                    if draftPreferences.eveningBriefingEnabled {
                         Stepper(
-                            "小时：\(state.preferences.eveningBriefingHour) 点",
-                            value: $state.preferences.eveningBriefingHour,
+                            "小时：\(draftPreferences.eveningBriefingHour) 点",
+                            value: $draftPreferences.eveningBriefingHour,
                             in: 18...23
                         )
-                        Picker("分钟", selection: $state.preferences.eveningBriefingMinute) {
+                        Picker("分钟", selection: $draftPreferences.eveningBriefingMinute) {
                             ForEach(minuteOptions, id: \.self) { m in
                                 Text(String(format: "%02d 分", m)).tag(m)
                             }
@@ -1200,6 +1210,7 @@ struct BriefingPreferencesSheet: View {
                     Button(isSaving ? "保存中..." : "保存") {
                         Task {
                             isSaving = true
+                            state.preferences = draftPreferences
                             await state.savePreferences()
                             isSaving = false
                             dismiss()
@@ -1216,12 +1227,12 @@ struct BriefingPreferencesSheet: View {
     }
 
     private func appendPreferenceTag(_ tag: String) {
-        let current = state.preferences.briefingPreferencesPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = draftPreferences.briefingPreferencesPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if current.contains(tag) { return }
         if current.isEmpty {
-            state.preferences.briefingPreferencesPrompt = tag
+            draftPreferences.briefingPreferencesPrompt = tag
         } else {
-            state.preferences.briefingPreferencesPrompt = "\(current)；\(tag)"
+            draftPreferences.briefingPreferencesPrompt = "\(current)；\(tag)"
         }
     }
 }

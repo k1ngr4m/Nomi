@@ -1036,7 +1036,7 @@ struct HealthDataSourcesView: View {
                                 await state.syncAppleHealth(requestPermissionIfNeeded: true, silent: false)
                             } else {
                                 await state.refreshAppleHealthSummary()
-                                state.toastMessage = "已刷新云端健康摘要"
+                                state.showToast("已刷新云端健康摘要")
                             }
                         }
                     } label: {

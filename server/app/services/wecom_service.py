@@ -34,6 +34,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
@@ -193,11 +194,10 @@ class WeComStoredConfig:
 # ============================================================================
 
 
-def _get_fernet() -> Fernet:
-    secret = get_settings().access_token or "nomi-dev-token"
-    digest = hashlib.sha256(f"nomi-wecom-token-v1:{secret}".encode("utf-8")).digest()
-    key = base64.urlsafe_b64encode(digest)
-    return Fernet(key)
+def _get_fernet():
+    from app.services.crypto import build_multi_fernet
+
+    return build_multi_fernet("nomi-wecom-token-v1")
 
 
 def encrypt_value(plain: str) -> str:
@@ -948,6 +948,12 @@ class WeComGatewayClient:
         base_url: str = "",
     ) -> tuple[str, bool]:
         effective_base = (base_url or WECOM_CLI_BASE_URL).rstrip("/")
+        parsed_base = urlparse(effective_base)
+        base_host = (parsed_base.hostname or "").strip().lower().rstrip(".")
+        if parsed_base.scheme != "https" or not (
+            base_host == "weixin.qq.com" or base_host.endswith(".weixin.qq.com")
+        ):
+            raise WeComError("企微网关地址不在官方安全白名单内，已拒绝调用。")
         clean_path = "/" + path.lstrip("/")
         url = f"{effective_base}{clean_path}"
         args = arguments if isinstance(arguments, dict) else {}
@@ -1242,7 +1248,14 @@ async def fetch_wecom_context_for_chat(
                 if not isinstance(raw_calls, list) or not raw_calls:
                     break
 
-                executed_any = False
+                from app.services.connector_common import (
+                    classify_high_risk_tool,
+                    execute_concurrent_calls,
+                    is_high_risk_action_confirmed,
+                )
+
+                pending_calls: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+                blocked_entries: list[dict[str, Any]] = []
                 for call in raw_calls[:MAX_CALLS_PER_ROUND]:
                     if not isinstance(call, dict):
                         continue
@@ -1254,18 +1267,51 @@ async def fetch_wecom_context_for_chat(
                     if not isinstance(args, dict):
                         args = {}
 
+                    risk_cat = classify_high_risk_tool(tool_name)
+                    if risk_cat and not is_high_risk_action_confirmed(
+                        risk_cat, user_text, recent_messages
+                    ):
+                        logger.info(
+                            "Blocked unconfirmed WeCom high-risk tool %s (%s) for user %s",
+                            tool_name,
+                            risk_cat,
+                            user_id,
+                        )
+                        blocked_entries.append(
+                            {
+                                "tool": tool_name,
+                                "arguments": args,
+                                "is_error": True,
+                                "elapsed_ms": 0,
+                                "output": (
+                                    f"安全保护：工具 {tool_name} 属于高风险外部操作（{risk_cat}），"
+                                    "当前未检测到用户的明确二次确认，已拦截执行。请先向用户说明操作内容并征得明确确认。"
+                                ),
+                            }
+                        )
+                        continue
+
                     dedup_key = f"{tool_name}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
                     if dedup_key in seen_calls:
                         continue
                     seen_calls.add(dedup_key)
-                    executed_any = True
+                    pending_calls.append((tool_name, method_spec, args))
 
+                trace_entries.extend(blocked_entries)
+                executed_any = bool(pending_calls)
+                if not executed_any:
+                    break
+
+                async def _exec_wecom_call(
+                    item: tuple[str, dict[str, Any], dict[str, Any]]
+                ) -> dict[str, Any]:
+                    t_name, m_spec, t_args = item
                     started = time.monotonic()
                     try:
                         output_text, is_err = await client.invoke_method(
-                            path=method_spec["path"],
-                            arguments=args,
-                            base_url=method_spec.get("base_url") or "",
+                            path=m_spec["path"],
+                            arguments=t_args,
+                            base_url=m_spec.get("base_url") or "",
                         )
                     except WeComError as exc:
                         if exc.is_auth_error:
@@ -1275,17 +1321,19 @@ async def fetch_wecom_context_for_chat(
                     except Exception as exc:
                         output_text = f"接口调用异常：{exc}"
                         is_err = True
-
                     elapsed_ms = int((time.monotonic() - started) * 1000)
-                    trace_entries.append(
-                        {
-                            "tool": tool_name,
-                            "arguments": args,
-                            "is_error": is_err,
-                            "elapsed_ms": elapsed_ms,
-                            "output": output_text,
-                        }
-                    )
+                    return {
+                        "tool": t_name,
+                        "arguments": t_args,
+                        "is_error": is_err,
+                        "elapsed_ms": elapsed_ms,
+                        "output": output_text,
+                    }
+
+                round_results = await execute_concurrent_calls(
+                    pending_calls, _exec_wecom_call, max_concurrency=MAX_CALLS_PER_ROUND
+                )
+                trace_entries.extend(round_results)
 
                 if not executed_any:
                     break

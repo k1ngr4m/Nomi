@@ -12,8 +12,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.db.database import get_session_factory, init_db
+from app.db.database import dispose_engine, get_session_factory, init_db
 from app.db.models import User
+from app.services.http_client import close_http_client
 from app.routers import (
     apple_health,
     artifacts,
@@ -35,6 +36,7 @@ from app.routers import (
     stream,
     tencent_docs,
     tencent_map,
+    vod,
     weather,
     wecom,
 )
@@ -52,19 +54,20 @@ scheduler = AsyncIOScheduler()
 
 async def _scheduled_briefings_job() -> None:
     factory = get_session_factory()
-    async with factory() as db:
-        res = await db.execute(select(User))
-        users = list(res.scalars().all())
-        for user in users:
+    async with factory() as list_db:
+        res = await list_db.execute(select(User.id))
+        user_ids = list(res.scalars().all())
+    for user_id in user_ids:
+        async with factory() as db:
             try:
-                prefs = await get_preferences(db, user.id)
+                prefs = await get_preferences(db, user_id)
                 try:
                     tz = ZoneInfo(prefs.timezone)
                 except Exception:
                     tz = timezone.utc
                 now_local = datetime.now(tz)
                 now_hm = (now_local.hour, now_local.minute)
-                today_bundle = await get_day_briefings(db, user.id)
+                today_bundle = await get_day_briefings(db, user_id)
 
                 need_morning = (
                     prefs.morning_briefing_enabled
@@ -78,39 +81,46 @@ async def _scheduled_briefings_job() -> None:
                     >= (prefs.evening_briefing_hour, prefs.evening_briefing_minute)
                 )
                 if need_morning or need_evening:
-                    await sync_email_accounts(db, user_id=user.id)
+                    await sync_email_accounts(db, user_id=user_id)
                 if need_morning:
                     await generate_today_briefing(
-                        db, user_id=user.id, period="morning", force=False
+                        db, user_id=user_id, period="morning", force=False
                     )
                 if need_evening:
                     await generate_today_briefing(
-                        db, user_id=user.id, period="evening", force=False
+                        db, user_id=user_id, period="evening", force=False
                     )
             except Exception as exc:
-                logger.warning("Scheduled briefing job failed for user %s: %s", user.id, exc)
+                await db.rollback()
+                logger.warning("Scheduled briefing job failed for user %s: %s", user_id, exc)
 
 
 async def _scheduled_email_sync_job() -> None:
     logger.info("Running scheduled email sync job")
     factory = get_session_factory()
     async with factory() as db:
-        await sync_email_accounts(db)
+        try:
+            await sync_email_accounts(db)
+        except Exception as exc:
+            await db.rollback()
+            logger.warning("Scheduled email sync failed: %s", exc)
 
 
 async def _scheduled_memory_synthesis_job() -> None:
     logger.info("Running scheduled incremental memory synthesis job")
     factory = get_session_factory()
-    async with factory() as db:
-        res = await db.execute(select(User))
-        users = list(res.scalars().all())
-        for user in users:
+    async with factory() as list_db:
+        res = await list_db.execute(select(User.id))
+        user_ids = list(res.scalars().all())
+    for user_id in user_ids:
+        async with factory() as db:
             try:
                 await synthesize_user_memories(
-                    db=db, user_id=user.id, scope="all", force=False
+                    db=db, user_id=user_id, scope="all", force=False
                 )
             except Exception as exc:
-                logger.warning("Scheduled memory synthesis failed for user %s: %s", user.id, exc)
+                await db.rollback()
+                logger.warning("Scheduled memory synthesis failed for user %s: %s", user_id, exc)
 
 
 @asynccontextmanager
@@ -146,18 +156,22 @@ async def lifespan(app: FastAPI):
 
     if scheduler.running:
         scheduler.shutdown(wait=False)
+    await close_http_client()
+    await dispose_engine()
 
 
 def create_app() -> FastAPI:
+    cfg = get_settings()
     app = FastAPI(
         title="Nomi Personal AI Assistant Server",
         version=__version__,
         lifespan=lifespan,
     )
+    origins = [o.strip() for o in cfg.cors_origins.split(",") if o.strip()]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
+        allow_origins=origins if origins else ["*"],
+        allow_credentials=bool(origins),
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -176,6 +190,7 @@ def create_app() -> FastAPI:
     app.include_router(mcdonalds.router)
     app.include_router(baidu_netdisk.router)
     app.include_router(music.router)
+    app.include_router(vod.router)
     app.include_router(icost.router)
     app.include_router(wecom.router)
     app.include_router(apple_health.router)

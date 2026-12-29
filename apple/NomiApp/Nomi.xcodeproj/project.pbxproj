@@ -29,6 +29,7 @@
 		AA000124 /* Sources/Views/SkillsHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000124 /* Sources/Views/SkillsHubView.swift */; };
 		AA000125 /* Sources/Views/SkillCreatorAndImportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000125 /* Sources/Views/SkillCreatorAndImportViews.swift */; };
 		AA000126 /* Sources/Views/MusicTrackCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000126 /* Sources/Views/MusicTrackCardView.swift */; };
+		AA000127 /* Sources/Views/VodMediaViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000127 /* Sources/Views/VodMediaViews.swift */; };
 		AA000201 /* NomiCore in Frameworks */ = {isa = PBXBuildFile; productRef = CC000201 /* NomiCore */; };
 /* End PBXBuildFile section */
 
@@ -59,6 +60,7 @@
 		BB000124 /* Sources/Views/SkillsHubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/SkillsHubView.swift; sourceTree = "<group>"; };
 		BB000125 /* Sources/Views/SkillCreatorAndImportViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/SkillCreatorAndImportViews.swift; sourceTree = "<group>"; };
 		BB000126 /* Sources/Views/MusicTrackCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/MusicTrackCardView.swift; sourceTree = "<group>"; };
+		BB000127 /* Sources/Views/VodMediaViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Views/VodMediaViews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -109,6 +111,7 @@
 				BB000124 /* Sources/Views/SkillsHubView.swift */,
 				BB000125 /* Sources/Views/SkillCreatorAndImportViews.swift */,
 				BB000126 /* Sources/Views/MusicTrackCardView.swift */,
+				BB000127 /* Sources/Views/VodMediaViews.swift */,
 			);
 			name = Sources;
 			sourceTree = "<group>";
@@ -213,6 +216,7 @@
 				AA000124 /* Sources/Views/SkillsHubView.swift in Sources */,
 				AA000125 /* Sources/Views/SkillCreatorAndImportViews.swift in Sources */,
 				AA000126 /* Sources/Views/MusicTrackCardView.swift in Sources */,
+				AA000127 /* Sources/Views/VodMediaViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -269,7 +273,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Nomi.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 48;
 				DEVELOPMENT_TEAM = WA7U45K5KU;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -277,6 +281,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Nomi;
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Nomi 需要访问你的系统日历，以生成晨间简报并在对话中为你创建日程。";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Nomi 仅以只读方式读取你的 Apple 健康数据（活动、睡眠、心率、体能训练与身体指标等），用于在对话与晨间简报中提供更贴合身体状态的建议。";
+				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Nomi 需要「始终」位置权限以在后台通过低功耗重大位置变化自动更新你的所在位置，用于在对话与每日简报中提供更贴合所在地的提醒与建议。";
 				INFOPLIST_KEY_NSLocationUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Nomi 需要获得写入权限，以便在你的指示下将图片保存至系统相册。";
@@ -308,7 +313,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Nomi.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 48;
 				DEVELOPMENT_TEAM = WA7U45K5KU;
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -316,6 +321,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Nomi;
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Nomi 需要访问你的系统日历，以生成晨间简报并在对话中为你创建日程。";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Nomi 仅以只读方式读取你的 Apple 健康数据（活动、睡眠、心率、体能训练与身体指标等），用于在对话与晨间简报中提供更贴合身体状态的建议。";
+				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Nomi 需要「始终」位置权限以在后台通过低功耗重大位置变化自动更新你的所在位置，用于在对话与每日简报中提供更贴合所在地的提醒与建议。";
 				INFOPLIST_KEY_NSLocationUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Nomi 需要获取你的当前位置，以在对话与晨间简报中提供更贴合所在地的提醒与建议。";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Nomi 需要获得写入权限，以便在你的指示下将图片保存至系统相册。";

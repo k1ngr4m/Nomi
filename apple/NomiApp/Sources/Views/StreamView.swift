@@ -28,6 +28,14 @@ struct StreamView: View {
     @State private var replyingToMessage: StreamMessage?
     @State private var selectingTextMessage: StreamMessage?
     @State private var pendingDeleteMessage: StreamMessage?
+    @State private var isNearBottom: Bool = true
+    @State private var lastAutoScrollAt: Date = .distantPast
+
+    private static let dayKeyFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
 
     private let maxAttachmentCount = 5
     private let maxFileBytes = 10 * 1024 * 1024
@@ -118,22 +126,30 @@ struct StreamView: View {
                         Color.clear
                             .frame(height: 12)
                             .id("stream-bottom-anchor")
+                            .onAppear { isNearBottom = true }
+                            .onDisappear { isNearBottom = false }
                     }
                     .padding(.horizontal, 20)
                     .frame(maxWidth: 760)
                     .frame(maxWidth: .infinity)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .contentShape(Rectangle())
                 .onTapGesture {
-                    dismissKeyboard()
+                    if isComposerFocused {
+                        dismissKeyboard()
+                    }
                 }
                 .onChange(of: state.messages.count) { _, _ in
+                    isNearBottom = true
                     withAnimation(.easeOut(duration: 0.2)) {
                         proxy.scrollTo("stream-bottom-anchor", anchor: .bottom)
                     }
                 }
                 .onChange(of: state.messages.last?.content) { _, _ in
+                    guard isNearBottom else { return }
+                    let now = Date()
+                    guard now.timeIntervalSince(lastAutoScrollAt) >= 0.12 else { return }
+                    lastAutoScrollAt = now
                     proxy.scrollTo("stream-bottom-anchor", anchor: .bottom)
                 }
                 .onChange(of: state.navigateToStreamTrigger) { _, _ in
@@ -527,8 +543,15 @@ struct StreamView: View {
             guard pendingAttachments.count < maxAttachmentCount else { break }
             do {
                 guard let rawData = try await item.loadTransferable(type: Data.self) else { continue }
-                let (encodedData, mimeType, ext) = Self.prepareImageData(rawData)
-                if encodedData.count > maxFileBytes {
+                let maxBytes = maxFileBytes
+                let processed: (Data, String, String, String)? = await Task.detached(priority: .userInitiated) {
+                    let (encodedData, mimeType, ext) = Self.prepareImageData(rawData)
+                    if encodedData.count > maxBytes {
+                        return nil
+                    }
+                    return (encodedData, mimeType, ext, encodedData.base64EncodedString())
+                }.value
+                guard let (encodedData, mimeType, ext, b64) = processed else {
                     state.errorBanner = "图片过大（超过 10 MB），请换一张图片"
                     continue
                 }
@@ -537,7 +560,7 @@ struct StreamView: View {
                     kind: .image,
                     filename: filename,
                     mimeType: mimeType,
-                    dataBase64: encodedData.base64EncodedString(),
+                    dataBase64: b64,
                     sizeBytes: encodedData.count,
                     previewData: encodedData
                 )
@@ -613,7 +636,7 @@ struct StreamView: View {
         }
     }
 
-    private static func prepareImageData(_ rawData: Data, maxDimension: CGFloat = 1600) -> (Data, String, String) {
+    nonisolated private static func prepareImageData(_ rawData: Data, maxDimension: CGFloat = 1600) -> (Data, String, String) {
         guard let source = CGImageSourceCreateWithData(rawData as CFData, nil) else {
             return (rawData, "image/jpeg", "jpg")
         }
@@ -808,8 +831,7 @@ struct StreamView: View {
 
     private var groupedDays: [DayGroup] {
         let calendar = Calendar.current
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
+        let formatter = Self.dayKeyFormatter
 
         var order: [String] = []
         var map: [String: (Date, [StreamMessage])] = [:]

@@ -399,16 +399,19 @@ async def run_skill_tools_if_needed(
             )
         )
         try:
-            raw = await router.complete_chat(
-                provider,
-                [
-                    {"role": "system", "content": planner_system},
-                    {"role": "user", "content": user_payload},
-                ],
-                temperature=0.1,
+            raw = await asyncio.wait_for(
+                router.complete_chat(
+                    provider,
+                    [
+                        {"role": "system", "content": planner_system},
+                        {"role": "user", "content": user_payload},
+                    ],
+                    temperature=0.1,
+                ),
+                timeout=25.0,
             )
         except Exception as exc:
-            logger.warning("Skill tool planner failed: %s", exc)
+            logger.warning("Skill tool planner failed or timed out: %s", exc)
             break
 
         parsed = _extract_json_object(raw)

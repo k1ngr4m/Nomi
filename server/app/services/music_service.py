@@ -118,11 +118,10 @@ MAX_TRACK_CARDS = 4
 # ---------------------------------------------------------------------------
 
 
-def _derive_fernet() -> Fernet:
-    cfg = get_settings()
-    seed = f"nomi-music-connectors-cookie-v1:{cfg.access_token}"
-    digest = hashlib.sha256(seed.encode("utf-8")).digest()
-    return Fernet(base64.urlsafe_b64encode(digest))
+def _derive_fernet():
+    from app.services.crypto import build_multi_fernet
+
+    return build_multi_fernet("nomi-music-connectors-cookie-v1")
 
 
 def encrypt_music_cookie(cookie: str) -> str:
@@ -342,16 +341,12 @@ class BaseMusicProvider:
             return resp.text
 
         last_err: Exception | None = None
+        from app.services.http_client import get_http_client
+
         for attempt in range(1, max(1, attempts) + 1):
             try:
-                if self._external_client is not None:
-                    raw = await _do_once(self._external_client)
-                else:
-                    async with httpx.AsyncClient(
-                        timeout=httpx.Timeout(15.0, connect=8.0),
-                        follow_redirects=True,
-                    ) as temp_client:
-                        raw = await _do_once(temp_client)
+                client_to_use = self._external_client or get_http_client()
+                raw = await _do_once(client_to_use)
                 if text:
                     return raw
                 try:
@@ -523,6 +518,8 @@ class NeteaseProvider(BaseMusicProvider):
 
     async def album(self, *, id: str) -> list[dict[str, Any]]:
         sid = str(id).strip()
+        if not sid.isdigit():
+            raise ValueError("NetEase album IDs must be numeric")
         result = await self._eapi(
             f"v1/album/{sid}",
             {
@@ -538,6 +535,8 @@ class NeteaseProvider(BaseMusicProvider):
 
     async def artist(self, *, id: str, limit: int = 50) -> list[dict[str, Any]]:
         sid = str(id).strip()
+        if not sid.isdigit():
+            raise ValueError("NetEase artist IDs must be numeric")
         limit = max(1, min(int(limit), 200))
         result = await self._eapi(
             f"v1/artist/{sid}",
@@ -736,9 +735,15 @@ class TencentProvider(BaseMusicProvider):
             )
             sb_items = (((sb or {}).get("data") or {}).get("song") or {}).get("itemlist") or []
             if isinstance(sb_items, list) and sb_items:
-                sliced = [it for it in sb_items[:limit] if isinstance(it, dict) and it.get("mid")]
+                sliced = [it for it in sb_items[: min(limit, 20)] if isinstance(it, dict) and it.get("mid")]
+                sem = asyncio.Semaphore(6)
+
+                async def _bounded_song(mid: str):
+                    async with sem:
+                        return await self.song(id=mid)
+
                 hydrated = await asyncio.gather(
-                    *(self.song(id=str(it["mid"])) for it in sliced),
+                    *(_bounded_song(str(it["mid"])) for it in sliced),
                     return_exceptions=True,
                 )
                 out: list[dict[str, Any]] = []
@@ -1113,6 +1118,8 @@ class KugouProvider(BaseMusicProvider):
         ) or []
 
         best = dict(UNAVAILABLE_URL)
+        # Probe candidates in descending bitrate order (<= target br) and stop on the first valid URL
+        candidates: list[tuple[int, str]] = []
         for item in goods:
             if not isinstance(item, dict):
                 continue
@@ -1122,8 +1129,11 @@ class KugouProvider(BaseMusicProvider):
             except Exception:
                 bitrate = 0
             item_hash = str(item.get("hash") or "").strip()
-            if not item_hash or not (bitrate > max(0, int(best["br"])) and bitrate <= int(br)):
-                continue
+            if item_hash and 0 < bitrate <= int(br):
+                candidates.append((bitrate, item_hash))
+        candidates.sort(key=lambda pair: pair[0], reverse=True)
+
+        for bitrate, item_hash in candidates:
             file_res = await self._request(
                 "https://trackercdn.kugou.com/i/v2/",
                 query={
@@ -1148,6 +1158,7 @@ class KugouProvider(BaseMusicProvider):
                     "size": int((file_res or {}).get("fileSize") or 0),
                     "br": raw_br // 1000 if raw_br > 1000 else (raw_br or bitrate),
                 }
+                break
 
         # Final fallback via mkugou playInfo (works for free previews)
         if not best["url"]:
@@ -1906,6 +1917,14 @@ _MUSIC_PLAY_TRIGGERS: tuple[str, ...] = (
 _NON_MUSIC_PLAY_NOUNS: tuple[str, ...] = (
     "视频",
     "电影",
+    "电视剧",
+    "剧集",
+    "连续剧",
+    "动漫",
+    "番剧",
+    "综艺",
+    "纪录片",
+    "影视",
     "短片",
     "录像",
     "录音",
@@ -1984,6 +2003,22 @@ _NON_MUSIC_OVERRIDE_KEYWORDS: tuple[str, ...] = (
     "企微",
     "企业微信",
     "腾讯文档",
+    "电影",
+    "电视剧",
+    "剧集",
+    "综艺",
+    "动漫",
+    "番剧",
+    "纪录片",
+    "影视",
+    "片源",
+    "vod",
+    "第一季",
+    "第二季",
+    "第三季",
+    "第四季",
+    "第五季",
+    "第六季",
 )
 
 
@@ -2111,7 +2146,7 @@ async def _hydrate_missing_covers(
     cookies_by_platform: dict[str, str],
     client: httpx.AsyncClient,
 ) -> None:
-    tasks: list[tuple[MusicTrackCardOut, asyncio.Task[dict[str, str]]]] = []
+    pending: list[tuple[MusicTrackCardOut, asyncio.Task[dict[str, str]]]] = []
     for card in cards:
         if card.cover_url or not card.pic_id:
             continue
@@ -2120,16 +2155,25 @@ async def _hydrate_missing_covers(
             cookie=cookies_by_platform.get(card.platform, ""),
             client=client,
         )
-        tasks.append((card, asyncio.create_task(provider.pic(id=card.pic_id, size=300))))
+        pending.append((card, asyncio.create_task(provider.pic(id=card.pic_id, size=300))))
 
-    for card, task in tasks:
-        try:
-            res = await asyncio.wait_for(task, timeout=3.5)
-            url = str((res or {}).get("url") or "").strip()
-            if url:
-                card.cover_url = url
-        except Exception:
-            pass
+    if not pending:
+        return
+
+    try:
+        results = await asyncio.wait_for(
+            asyncio.gather(*(t for _, t in pending), return_exceptions=True),
+            timeout=3.5,
+        )
+        for (card, _), res in zip(pending, results):
+            if isinstance(res, dict):
+                url = str(res.get("url") or "").strip()
+                if url:
+                    card.cover_url = url
+    except asyncio.TimeoutError:
+        for _, task in pending:
+            if not task.done():
+                task.cancel()
 
 
 async def fetch_music_context_for_chat(

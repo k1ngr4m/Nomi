@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 from sqlalchemy import select
@@ -32,6 +32,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import AppSetting
 from app.llm.router import LLMRouter, ProviderSpec, llm_router
+from app.services.crypto import decrypt_secret, encrypt_secret
+from app.services.http_client import (
+    get_http_client,
+    validate_public_url,
+    validate_public_url_static,
+)
 from app.schemas import (
     LocationSnapshotOut,
     QWeatherConfigIn,
@@ -46,6 +52,19 @@ logger = logging.getLogger(__name__)
 QWEATHER_SETTING_KEY = "qweather_config"
 CACHE_TTL_SECONDS = 10 * 60  # 10 min cache to preserve free-tier quota
 MAX_CACHE_ENTRIES = 512
+
+DEPRECATED_QWEATHER_PUBLIC_HOSTS: frozenset[str] = frozenset(
+    {
+        "api.qweather.com",
+        "devapi.qweather.com",
+        "geoapi.qweather.com",
+    }
+)
+
+HISTORICAL_UNAVAILABLE_REASON = (
+    "和风天气已于 2026 年 12 月 20 日起停止向新用户开放时光机 v7 接口（将于 2027 年 6 月 30 日停服），"
+    "当前账号暂无历史天气访问权限，需等待和风天气发布新版历史天气接口后支持。"
+)
 
 QWEATHER_ERROR_CODES: dict[str, str] = {
     "204": "当前位置暂无该类气象数据",
@@ -290,12 +309,39 @@ def normalize_qweather_host(raw_host: str) -> str:
     if not trimmed:
         return ""
     if re.match(r"^https?://", trimmed, re.IGNORECASE):
-        return trimmed
-    return f"https://{trimmed}"
+        candidate = trimmed
+    else:
+        candidate = f"https://{trimmed}"
+    try:
+        validate_public_url_static(candidate, allow_http=False)
+    except ValueError:
+        return ""
+    return candidate
 
 
 def clean_host_for_storage(raw_host: str) -> str:
     return raw_host.strip().rstrip("/")
+
+
+def extract_qweather_hostname(raw_host: str) -> str:
+    trimmed = raw_host.strip().rstrip("/")
+    if not trimmed:
+        return ""
+    candidate = trimmed if re.match(r"^https?://", trimmed, re.IGNORECASE) else f"https://{trimmed}"
+    parsed = urlparse(candidate)
+    return (parsed.hostname or "").strip().lower()
+
+
+def is_deprecated_qweather_public_host(raw_host: str) -> bool:
+    return extract_qweather_hostname(raw_host) in DEPRECATED_QWEATHER_PUBLIC_HOSTS
+
+
+def deprecated_public_host_message(raw_host: str) -> str:
+    host = extract_qweather_hostname(raw_host) or raw_host.strip()
+    return (
+        f"和风天气旧公共域名（{host}）将于 2027 年 3 月 31 日停服，"
+        "请改用控制台「设置」中分配的专属 API Host（如 xxx.re.qweatherapi.com）"
+    )
 
 
 def is_jwt_credential(credential: str) -> bool:
@@ -405,7 +451,7 @@ async def get_qweather_stored_config(
         return QWeatherStoredConfig(
             is_enabled=bool(raw.get("is_enabled", False)),
             api_host=clean_host_for_storage(str(raw.get("api_host") or "")),
-            api_key=str(raw.get("api_key") or "").strip(),
+            api_key=decrypt_secret(str(raw.get("api_key") or "").strip()),
             default_city=str(raw.get("default_city") or "").strip(),
         )
     except Exception:
@@ -424,7 +470,20 @@ async def update_qweather_config(
     if patch.is_enabled is not None:
         current.is_enabled = patch.is_enabled
     if patch.api_host is not None:
-        current.api_host = clean_host_for_storage(patch.api_host)
+        cleaned_host = clean_host_for_storage(patch.api_host)
+        if cleaned_host and is_deprecated_qweather_public_host(cleaned_host):
+            raise QWeatherError(
+                deprecated_public_host_message(cleaned_host),
+                400,
+                "DEPRECATED_HOST",
+            )
+        current.api_host = cleaned_host
+    if current.is_enabled and is_deprecated_qweather_public_host(current.api_host):
+        raise QWeatherError(
+            deprecated_public_host_message(current.api_host),
+            400,
+            "DEPRECATED_HOST",
+        )
     if patch.api_key is not None and patch.api_key.strip():
         current.api_key = patch.api_key.strip()
     if patch.default_city is not None:
@@ -434,7 +493,7 @@ async def update_qweather_config(
         {
             "is_enabled": current.is_enabled,
             "api_host": current.api_host,
-            "api_key": current.api_key,
+            "api_key": encrypt_secret(current.api_key),
             "default_city": current.default_city,
         },
         ensure_ascii=False,
@@ -490,11 +549,14 @@ async def _qw_fetch_json(
 
     suffix = path_with_query if path_with_query.startswith("/") else f"/{path_with_query}"
     url = f"{base}{suffix}"
+    try:
+        await validate_public_url(url, allow_http=False)
+    except ValueError as exc:
+        raise QWeatherError(f"和风天气 API Host 不安全或无效：{exc}", 400, "INVALID_HOST") from exc
     headers = build_auth_headers(config.api_key)
 
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            res = await client.get(url, headers=headers)
+        res = await get_http_client().get(url, headers=headers, timeout=timeout)
     except httpx.TimeoutException as exc:
         raise QWeatherError("和风天气请求超时，请检查网络或 API Host", 0, "TIMEOUT") from exc
     except Exception as exc:
@@ -543,11 +605,13 @@ async def qweather_city_lookup(
     config: QWeatherStoredConfig,
     location_query: str,
     number: int = 5,
+    bypass_cache: bool = False,
 ) -> list[dict[str, Any]]:
     cache_key = f"{config.api_host}:geo:city:{location_query}:{number}"
-    hit, cached = _get_cached(cache_key)
-    if hit:
-        return cached
+    if not bypass_cache:
+        hit, cached = _get_cached(cache_key)
+        if hit:
+            return cached
 
     qs = urlencode({"location": location_query, "lang": "zh", "number": str(number)})
     res = await _qw_fetch_json(config, f"/geo/v2/city/lookup?{qs}")
@@ -675,10 +739,24 @@ async def test_qweather_connection(
     db: AsyncSession, user_id: str, payload: QWeatherTestRequest
 ) -> QWeatherTestResponse:
     stored = await get_qweather_stored_config(db, user_id)
-    api_host = clean_host_for_storage(payload.api_host) or stored.api_host
-    api_key = payload.api_key.strip() or stored.api_key
+    req_host = clean_host_for_storage(payload.api_host)
+    api_host = req_host or stored.api_host
+    same_host = (
+        not req_host
+        or (
+            bool(stored.api_host)
+            and normalize_qweather_host(req_host) == normalize_qweather_host(stored.api_host)
+        )
+    )
+    api_key = payload.api_key.strip() or (stored.api_key if same_host else "")
     auth_mode = detect_auth_mode(api_key)
 
+    if is_deprecated_qweather_public_host(api_host):
+        return QWeatherTestResponse(
+            ok=False,
+            message=deprecated_public_host_message(api_host),
+            auth_mode=auth_mode,
+        )
     if not normalize_qweather_host(api_host):
         return QWeatherTestResponse(
             ok=False,
@@ -695,7 +773,9 @@ async def test_qweather_connection(
     probe_cfg = QWeatherStoredConfig(is_enabled=True, api_host=api_host, api_key=api_key)
     auth_label = "JWT" if auth_mode == "jwt" else "API Key"
     try:
-        cities = await qweather_city_lookup(probe_cfg, "116.41,39.92", number=1)
+        cities = await qweather_city_lookup(
+            probe_cfg, "116.41,39.92", number=1, bypass_cache=True
+        )
         if cities:
             first = cities[0]
             sample = f"{first.get('name', '')} ({first.get('id', '')})"
@@ -1120,7 +1200,8 @@ async def qweather_fetch_air_quality(
         ),
         "daily": (day_res.get("days") or []) if isinstance(day_res, dict) else [],
     }
-    _set_cached(cache_key, data)
+    if cur_res is not None or day_res is not None:
+        _set_cached(cache_key, data)
     return data
 
 
@@ -1162,7 +1243,8 @@ async def qweather_fetch_astronomy(
         "moonset": moon.get("moonset") or "",
         "moon_phase": moon_phases[0].get("name", "") if moon_phases else "",
     }
-    _set_cached(cache_key, data)
+    if sun or moon:
+        _set_cached(cache_key, data)
     return data
 
 
@@ -1183,16 +1265,38 @@ async def qweather_fetch_historical(
     if hit:
         return cached
 
-    res = await _qw_fetch_json(
-        config,
-        f"/v7/historical/weather?location={quote(location_id)}&date={quote(date_ymd)}&lang=zh",
-    )
+    formatted_date = f"{date_ymd[:4]}-{date_ymd[4:6]}-{date_ymd[6:8]}"
+    try:
+        res = await _qw_fetch_json(
+            config,
+            f"/v7/historical/weather?location={quote(location_id)}&date={quote(date_ymd)}&lang=zh",
+        )
+    except QWeatherError as exc:
+        if exc.status in (403, 404) or exc.code in ("403", "404"):
+            logger.info(
+                "QWeather historical v7 unavailable (status=%s, code=%s) for %s %s",
+                exc.status,
+                exc.code,
+                location_id,
+                date_ymd,
+            )
+            fallback_data = {
+                "date": formatted_date,
+                "daily": None,
+                "hourly": [],
+                "unavailable_reason": HISTORICAL_UNAVAILABLE_REASON,
+                "error_code": exc.code or str(exc.status),
+            }
+            _set_cached(cache_key, fallback_data)
+            return fallback_data
+        raise
+
     daily = res.get("weatherDaily")
     hourly = res.get("weatherHourly") or []
     if not daily and not hourly:
         return None
     data = {
-        "date": f"{date_ymd[:4]}-{date_ymd[4:6]}-{date_ymd[6:8]}",
+        "date": formatted_date,
         "daily": daily,
         "hourly": hourly,
     }
@@ -1732,13 +1836,25 @@ def _format_single_bundle(bundle: dict[str, Any]) -> str:
             lines.append(f"- **天文信息（{astro.get('date', '')}）**：" + "，".join(astro_parts))
 
     hist_list = bundle.get("historical") or []
+    unavailable_dates: list[str] = []
+    unavailable_reason = ""
     for h in hist_list:
+        if h.get("unavailable_reason"):
+            date_str = str(h.get("date") or "")
+            if date_str and date_str not in unavailable_dates:
+                unavailable_dates.append(date_str)
+            unavailable_reason = str(h["unavailable_reason"])
+            continue
         d = h.get("daily")
         if isinstance(d, dict):
             lines.append(
                 f"- **历史天气（{h.get('date', '')}）**：最高 {d.get('tempMax')}°C / 最低 {d.get('tempMin')}°C，"
                 f"湿度 {d.get('humidity')}%，降水 {d.get('precip')}mm"
             )
+    if unavailable_reason:
+        dates_label = "、".join(unavailable_dates)
+        prefix = f"历史天气（{dates_label}）" if dates_label else "历史天气"
+        lines.append(f"- **{prefix}**：暂不可用（{unavailable_reason}）")
 
     if len(lines) == 1:
         err_msg = "；".join(bundle.get("errors") or ["暂未获取到有效气象数据"])

@@ -523,116 +523,10 @@ private struct MacAccountSettingsPane: View {
     }
 }
 
-// MARK: - 2. 模型供应商（纯页面内跳转，不弹窗）
+// MARK: - 2. 模型供应商（复用 SettingsView 共享预设与图标，纯页面内跳转，不弹窗）
 
-private struct MacProviderPreset: Identifiable, Hashable {
-    let id: String
-    let name: String
-    let providerType: String
-    let baseURL: String
-    let defaultModel: String
-    let assetName: String?
-
-    static let allPresets: [MacProviderPreset] = [
-        MacProviderPreset(
-            id: "openai",
-            name: "OpenAI",
-            providerType: "openai_compatible",
-            baseURL: "https://api.openai.com/v1",
-            defaultModel: "gpt-4o-mini",
-            assetName: "ProviderOpenAI"
-        ),
-        MacProviderPreset(
-            id: "deepseek",
-            name: "DeepSeek",
-            providerType: "openai_compatible",
-            baseURL: "https://api.deepseek.com/v1",
-            defaultModel: "deepseek-chat",
-            assetName: "ProviderDeepSeek"
-        ),
-        MacProviderPreset(
-            id: "claude",
-            name: "Claude",
-            providerType: "anthropic",
-            baseURL: "https://api.anthropic.com",
-            defaultModel: "claude-3-5-sonnet-latest",
-            assetName: "ProviderClaude"
-        ),
-        MacProviderPreset(
-            id: "gemini",
-            name: "Gemini",
-            providerType: "gemini",
-            baseURL: "https://generativelanguage.googleapis.com/v1beta",
-            defaultModel: "gemini-2.0-flash",
-            assetName: "ProviderGemini"
-        ),
-        MacProviderPreset(
-            id: "custom",
-            name: "自定义供应商",
-            providerType: "openai_compatible",
-            baseURL: "https://api.openai.com/v1",
-            defaultModel: "gpt-4o-mini",
-            assetName: nil
-        ),
-    ]
-}
-
-private struct MacProviderLogoBadge: View {
-    let assetName: String?
-    var fallbackSymbol: String = "slider.horizontal.3"
-    var size: CGFloat = 38
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        ZStack {
-            if let assetName {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white)
-                    .frame(width: size, height: size)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(
-                                colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.06),
-                                lineWidth: 0.75
-                            )
-                    )
-
-                Image(assetName)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: size * 0.60, height: size * 0.60)
-                    .foregroundStyle(Color(red: 0.09, green: 0.10, blue: 0.12))
-            } else {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color(red: 0.93, green: 0.94, blue: 0.96))
-                    .frame(width: size, height: size)
-
-                Image(systemName: fallbackSymbol)
-                    .font(.system(size: size * 0.42, weight: .semibold))
-                    .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.85) : Color(red: 0.25, green: 0.28, blue: 0.34))
-            }
-        }
-    }
-
-    static func assetName(for provider: ModelProvider) -> String? {
-        let lowerName = provider.name.lowercased()
-        let lowerURL = provider.baseURL.lowercased()
-        if provider.providerType == "anthropic" || lowerName.contains("claude") || lowerURL.contains("anthropic") {
-            return "ProviderClaude"
-        }
-        if provider.providerType == "gemini" || lowerName.contains("gemini") || lowerURL.contains("generativelanguage") {
-            return "ProviderGemini"
-        }
-        if lowerName.contains("deepseek") || lowerURL.contains("deepseek") {
-            return "ProviderDeepSeek"
-        }
-        if lowerName.contains("openai") || lowerURL.contains("api.openai.com") {
-            return "ProviderOpenAI"
-        }
-        return nil
-    }
-}
+private typealias MacProviderPreset = NomiProviderPreset
+private typealias MacProviderLogoBadge = NomiProviderLogoBadge
 
 private enum MacProvidersRoute: Equatable {
     case list
@@ -645,6 +539,7 @@ private struct MacProvidersSettingsPane: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var route: MacProvidersRoute = .list
+    @State private var providerPendingDeletion: ModelProvider? = nil
 
     private var primaryInk: Color {
         colorScheme == .dark ? Color(white: 0.94) : Color(red: 0.11, green: 0.12, blue: 0.14)
@@ -678,6 +573,26 @@ private struct MacProvidersSettingsPane: View {
                     }
                 )
             }
+        }
+        .confirmationDialog(
+            "删除模型供应商",
+            isPresented: Binding(
+                get: { providerPendingDeletion != nil },
+                set: { if !$0 { providerPendingDeletion = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let provider = providerPendingDeletion {
+                Button("确认删除", role: .destructive) {
+                    Task { await state.deleteProvider(provider) }
+                    providerPendingDeletion = nil
+                }
+            }
+            Button("取消", role: .cancel) {
+                providerPendingDeletion = nil
+            }
+        } message: {
+            Text("删除「\(providerPendingDeletion?.name ?? "")」后将无法继续使用其 API Key 与模型配置。")
         }
     }
 
@@ -759,7 +674,7 @@ private struct MacProvidersSettingsPane: View {
                                         Label("编辑配置", systemImage: "pencil")
                                     }
                                     Button(role: .destructive) {
-                                        Task { await state.deleteProvider(provider) }
+                                        providerPendingDeletion = provider
                                     } label: {
                                         Label("删除供应商", systemImage: "trash")
                                     }

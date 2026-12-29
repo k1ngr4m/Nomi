@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -14,6 +15,7 @@ import httpx
 import jwt
 from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -289,16 +291,24 @@ async def register_user(db: AsyncSession, payload: RegisterRequest) -> AuthRespo
         or (email.split("@", 1)[0] if email else "朋友")
     )[:80]
 
+    pw_hash = await asyncio.to_thread(hash_password, payload.password)
     user = User(
         email=email,
         username=username,
-        password_hash=hash_password(payload.password),
+        password_hash=pw_hash,
         display_name=display_name,
         is_admin=is_first,
         shortcut_token=new_shortcut_token(),
     )
     db.add(user)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="该邮箱或用户名已被注册",
+        ) from exc
 
     if is_first:
         await claim_legacy_data(db, user.id)
@@ -330,7 +340,12 @@ async def login_user(db: AsyncSession, payload: LoginRequest) -> AuthResponse:
         select(User).where(or_(User.email == ident, User.username == ident))
     )
     user = res.scalar_one_or_none()
-    if user is None or not verify_password(payload.password, user.password_hash):
+    password_ok = (
+        await asyncio.to_thread(verify_password, payload.password, user.password_hash)
+        if user is not None
+        else False
+    )
+    if user is None or not password_ok:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="账号或密码错误",
@@ -348,6 +363,18 @@ async def login_user(db: AsyncSession, payload: LoginRequest) -> AuthResponse:
     )
 
 
+from app.services.http_client import get_http_client
+
+_APPLE_JWKS_LOCK: asyncio.Lock | None = None
+
+
+def _get_apple_jwks_lock() -> asyncio.Lock:
+    global _APPLE_JWKS_LOCK
+    if _APPLE_JWKS_LOCK is None:
+        _APPLE_JWKS_LOCK = asyncio.Lock()
+    return _APPLE_JWKS_LOCK
+
+
 async def _fetch_apple_jwks(force_refresh: bool = False) -> dict[str, Any]:
     global _apple_jwks_cache
     now = time.monotonic()
@@ -358,12 +385,19 @@ async def _fetch_apple_jwks(force_refresh: bool = False) -> dict[str, Any]:
     ):
         return _apple_jwks_cache[1]
 
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.get(APPLE_JWKS_URL)
+    async with _get_apple_jwks_lock():
+        now = time.monotonic()
+        if (
+            not force_refresh
+            and _apple_jwks_cache is not None
+            and (now - _apple_jwks_cache[0]) < _APPLE_JWKS_TTL_SECONDS
+        ):
+            return _apple_jwks_cache[1]
+        resp = await get_http_client().get(APPLE_JWKS_URL, timeout=10.0)
         resp.raise_for_status()
         jwks = resp.json()
-    _apple_jwks_cache = (now, jwks)
-    return jwks
+        _apple_jwks_cache = (now, jwks)
+        return jwks
 
 
 async def verify_apple_identity_token(identity_token: str) -> dict[str, Any]:
@@ -372,12 +406,18 @@ async def verify_apple_identity_token(identity_token: str) -> dict[str, Any]:
     try:
         header = jwt.get_unverified_header(identity_token)
         kid = header.get("kid")
-        alg = header.get("alg", "RS256")
+        alg = header.get("alg")
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"无效的 Apple Identity Token：{exc}",
         ) from exc
+
+    if alg != "RS256":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="不支持的 Apple Token 签名算法",
+        )
 
     jwks = await _fetch_apple_jwks(force_refresh=False)
     matching_key = next(
@@ -399,7 +439,7 @@ async def verify_apple_identity_token(identity_token: str) -> dict[str, Any]:
         claims = jwt.decode(
             identity_token,
             key=public_key,
-            algorithms=[alg],
+            algorithms=["RS256"],
             audience=cfg.apple_bundle_id,
             issuer=APPLE_ISSUER,
         )
@@ -425,17 +465,29 @@ async def verify_apple_identity_token(identity_token: str) -> dict[str, Any]:
 async def login_with_apple(db: AsyncSession, payload: AppleAuthRequest) -> AuthResponse:
     claims = await verify_apple_identity_token(payload.identity_token)
     apple_sub = str(claims["sub"]).strip()
-    token_email = _normalize_email(claims.get("email") or payload.email)
+    jwt_email = _normalize_email(claims.get("email"))
+    email_verified_raw = claims.get("email_verified")
+    # Apple signed JWT may omit email_verified in legacy/mock payloads; reject explicit false,
+    # and NEVER trust unsigned HTTP body payload.email for account auto-merge.
+    email_explicitly_unverified = (
+        email_verified_raw is False
+        or (
+            email_verified_raw is not None
+            and str(email_verified_raw).strip().lower() in ("false", "0", "")
+        )
+    )
+    verified_email = jwt_email if (jwt_email and not email_explicitly_unverified) else None
 
     # 1. Existing user by apple_sub
     res = await db.execute(select(User).where(User.apple_sub == apple_sub))
     user = res.scalar_one_or_none()
 
-    # 2. Auto-merge by email if same email already registered with password
-    if user is None and token_email:
-        email_res = await db.execute(select(User).where(User.email == token_email))
+    # 2. Auto-merge by email ONLY when Apple JWT explicitly carries a verified email
+    # and the target account is not already bound to another Apple ID.
+    if user is None and verified_email:
+        email_res = await db.execute(select(User).where(User.email == verified_email))
         existing_email_user = email_res.scalar_one_or_none()
-        if existing_email_user is not None:
+        if existing_email_user is not None and not existing_email_user.apple_sub:
             existing_email_user.apple_sub = apple_sub
             if payload.full_name.strip() and existing_email_user.display_name == "朋友":
                 existing_email_user.display_name = payload.full_name.strip()[:80]
@@ -443,15 +495,20 @@ async def login_with_apple(db: AsyncSession, payload: AppleAuthRequest) -> AuthR
             await db.refresh(existing_email_user)
             user = existing_email_user
 
-    # 3. Create new user
+    # 3. Create new user (avoid colliding with an existing unmerged email)
     if user is None:
+        new_user_email = verified_email
+        if new_user_email is None and jwt_email:
+            dup_check = await db.execute(select(User.id).where(User.email == jwt_email))
+            if dup_check.scalar_one_or_none() is None:
+                new_user_email = jwt_email
         is_first = await _is_first_user(db)
         display_name = (
             payload.full_name.strip()
-            or (token_email.split("@", 1)[0] if token_email else "Nomi 用户")
+            or (new_user_email.split("@", 1)[0] if new_user_email else "Nomi 用户")
         )[:80]
         user = User(
-            email=token_email,
+            email=new_user_email,
             username=None,
             password_hash="",
             apple_sub=apple_sub,
@@ -491,12 +548,13 @@ async def change_password(
     db: AsyncSession, user: User, payload: ChangePasswordRequest
 ) -> UserOut:
     if user.password_hash:
-        if not verify_password(payload.current_password, user.password_hash):
+        ok = await asyncio.to_thread(verify_password, payload.current_password, user.password_hash)
+        if not ok:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="当前密码不正确",
             )
-    user.password_hash = hash_password(payload.new_password)
+    user.password_hash = await asyncio.to_thread(hash_password, payload.new_password)
     await db.commit()
     await db.refresh(user)
     return user_to_out(user)

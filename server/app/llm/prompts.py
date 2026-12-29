@@ -18,6 +18,7 @@ def build_stream_system_prompt(
     mcdonalds_text: str = "",
     baidu_netdisk_text: str = "",
     music_text: str = "",
+    vod_text: str = "",
     icost_text: str = "",
     profile_text: str = "",
     skills_text: str = "",
@@ -99,6 +100,13 @@ def build_stream_system_prompt(
         if music_text
         else ""
     )
+    vod_section = (
+        f"\n## VOD 影视源实时检索结果（已配置 VOD 连接器）\n{vod_text}\n"
+        "- 请严格基于以上 VOD 源实际返回的片名、年份、集数与来源回答用户，切勿编造未检索到的片源。\n"
+        "- 客户端已在消息下方挂载可点击播放与选集的影视卡片，请简洁介绍匹配结果并提示用户直接点击卡片观看或切换备用源，不要在正文中粘贴冗长的 m3u8 原始链接。\n"
+        if vod_text
+        else ""
+    )
     icost_section = (
         f"\n## iCost 记账与收支数据（只读同步）\n{icost_text}\n"
         "- 请严格基于以上 iCost 真实同步的账单与聚合统计回答用户的查账、花费统计、分类对比、资产或预算问题，切勿编造未提供的金额、日期或消费记录。\n"
@@ -132,10 +140,15 @@ def build_stream_system_prompt(
 ## 你的沟通风格
 - 像一位敏锐、温暖、克制的私人幕僚，直接给出重点与可执行建议，避免冗长客套。
 - 对话是一条永不中断的连续时间流，自然衔接用户之前的项目、偏好与日程。
-- 如果用户明确要求创建日程或提醒事项，在回复末尾附加一个 JSON 代码块（仅在确实需要创建时附带），格式如下：
+- 如果用户明确要求创建日程或提醒事项（或已确认你的日程录入方案），必须在回复末尾为每一项输出一个 `nomi_action` JSON 代码块；客户端会在收到代码块后自动写入用户的系统日历或提醒事项。格式如下：
 ```nomi_action
-{{"action": "create_calendar_event" | "create_reminder", "title": "标题", "start_at": "ISO8601时间或null", "end_at": "ISO8601时间或null", "notes": "备注"}}
+{{"action": "create_calendar_event" | "create_reminder", "title": "标题", "start_at": "ISO8601时间或null", "end_at": "ISO8601时间或null", "is_all_day": true或false, "calendar_name": "目标日历名称或null", "notes": "备注"}}
 ```
+- `calendar_name` 填写规则（仅 `create_calendar_event` 使用）：
+  - 若用户在对话中指定了目标日历（如「写到工作」「放到个人日历」），填对应的日历名称；
+  - 若用户未指定，请参考下方「可写入的系统日历分组」，根据日程性质自动匹配最合适的现有日历名称（如工作/会议/考核/公司活动 ->「工作」，学习/课程/考试 ->「学习」，生活/私人事务 ->「个人」）；
+  - 不要随意归属到第三方购票/出行专用日历（如猫眼、大麦、携程、飞猪、纷玩岛等），除非该日程本身就是对应场景；若无合适匹配或未列出可用日历，填 `null`（客户端将使用用户设定的默认写入日历）。
+- 严禁在未输出 `nomi_action` 代码块时声称「已写入/已添加」；如果正在和用户确认细节，先不要输出 `nomi_action`；如果用户明确反馈此前未写入并要求重新添加，必须重新输出对应的 `nomi_action` 代码块。
 {profile_section}
 ## 相关长期记忆与数据源档案
 {memories_text or "暂无已记录的长期记忆。"}
@@ -148,7 +161,7 @@ def build_stream_system_prompt(
 
 ## 当前位置
 {location_text or "暂无上报的位置信息。"}
-{weather_section}{health_section}{photos_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}{baidu_netdisk_section}{music_section}{icost_section}{skills_section}{skill_tools_section}
+{weather_section}{health_section}{photos_section}{tencent_docs_section}{tencent_map_section}{wecom_section}{mcdonalds_section}{baidu_netdisk_section}{music_section}{vod_section}{icost_section}{skills_section}{skill_tools_section}
 ## 今日简报摘要
 {briefing_text or "今日尚未生成简报。"}
 """

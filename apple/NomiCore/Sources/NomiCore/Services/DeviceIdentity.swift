@@ -33,10 +33,14 @@ public struct DeviceProfile: Sendable, Equatable {
 }
 
 public final class DeviceIdentityStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cachedProfile: DeviceProfile?
     private let service: String
     private let account = "nomi.device.stable_id"
     private let defaultsKey = "nomi.device.stable_id"
     private let uploadPrefix = "nomi.device.last_upload."
+    private let sharingPrefix = "nomi.device.sharing_enabled."
+    private let integrationPrefix = "nomi.device.integration_enabled."
     private let defaults: UserDefaults
 
     public init(
@@ -81,15 +85,57 @@ public final class DeviceIdentityStore: @unchecked Sendable {
         }
     }
 
+    public func setLocalSharingEnabled(_ enabled: Bool, for key: DevicePermissionKey) {
+        defaults.set(enabled, forKey: sharingPrefix + key.rawValue)
+    }
+
+    public func isLocalSharingEnabled(_ key: DevicePermissionKey) -> Bool {
+        let storageKey = sharingPrefix + key.rawValue
+        guard defaults.object(forKey: storageKey) != nil else { return true }
+        return defaults.bool(forKey: storageKey)
+    }
+
+    public func setIntegrationEnabled(_ enabled: Bool, for key: DevicePermissionKey) {
+        defaults.set(enabled, forKey: integrationPrefix + key.rawValue)
+    }
+
+    public func isIntegrationEnabled(_ key: DevicePermissionKey) -> Bool {
+        let storageKey = integrationPrefix + key.rawValue
+        guard defaults.object(forKey: storageKey) != nil else {
+            switch key {
+            case .appleHealth, .photos:
+                return false
+            case .location, .calendar, .reminders:
+                return true
+            }
+        }
+        return defaults.bool(forKey: storageKey)
+    }
+
+    public func clearCachedSyncPreferences() {
+        for key in DevicePermissionKey.allCases {
+            defaults.removeObject(forKey: sharingPrefix + key.rawValue)
+            defaults.removeObject(forKey: integrationPrefix + key.rawValue)
+        }
+    }
+
     @MainActor
     public func currentProfile() -> DeviceProfile {
+        lock.lock()
+        if let existing = cachedProfile {
+            lock.unlock()
+            return existing
+        }
+        lock.unlock()
+
         let id = loadOrCreateDeviceID()
+        let profile: DeviceProfile
         #if os(iOS)
         let model = Self.friendlyIOSModelName()
         let rawName = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let genericNames: Set<String> = ["iPhone", "iPhone Simulator", ""]
         let name = genericNames.contains(rawName) ? model : rawName
-        return DeviceProfile(
+        profile = DeviceProfile(
             deviceID: id,
             deviceName: name,
             deviceType: .iphone,
@@ -99,13 +145,15 @@ public final class DeviceIdentityStore: @unchecked Sendable {
         )
         #else
         let model = Self.friendlyMacModelName()
-        let rawHost = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawHost = ProcessInfo.processInfo.hostName
+            .replacingOccurrences(of: ".local", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         let name = rawHost.isEmpty ? model : rawHost
         let v = ProcessInfo.processInfo.operatingSystemVersion
         let versionStr = v.patchVersion > 0
             ? "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
             : "\(v.majorVersion).\(v.minorVersion)"
-        return DeviceProfile(
+        profile = DeviceProfile(
             deviceID: id,
             deviceName: name,
             deviceType: .mac,
@@ -114,6 +162,11 @@ public final class DeviceIdentityStore: @unchecked Sendable {
             osVersion: versionStr
         )
         #endif
+
+        lock.lock()
+        cachedProfile = profile
+        lock.unlock()
+        return profile
     }
 
     // MARK: - Keychain

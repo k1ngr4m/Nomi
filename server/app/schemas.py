@@ -255,6 +255,12 @@ class CalendarSyncRequest(BaseModel):
 class CalendarSyncResponse(BaseModel):
     synced_count: int
     total_active: int
+    created_count: int = 0
+    updated_count: int = 0
+    deleted_count: int = 0
+    changed_count: int = 0
+    calendar_changed_count: int = 0
+    reminder_changed_count: int = 0
 
 
 class ModelProviderIn(BaseModel):
@@ -1323,3 +1329,143 @@ class MarketplaceSkillOut(BaseModel):
     instructions_preview: str = ""
     installed: bool = False
     installed_skill_id: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# VOD Media Sources & Playback
+# ---------------------------------------------------------------------------
+
+
+class VodSourceCreateIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    base_url: str = Field(..., min_length=8, max_length=500)
+    protocol: str = Field(default="maccms_json", max_length=32)
+    is_enabled: bool = True
+    custom_headers: dict[str, str] = Field(default_factory=dict)
+
+
+class VodSourceUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    base_url: str | None = Field(default=None, min_length=8, max_length=500)
+    is_enabled: bool | None = None
+    sort_order: int | None = None
+    custom_headers: dict[str, str] | None = None
+
+
+class VodSourceOut(BaseModel):
+    id: str
+    name: str
+    base_url: str
+    protocol: str = "maccms_json"
+    is_enabled: bool = True
+    sort_order: int = 0
+    custom_headers: dict[str, str] = Field(default_factory=dict)
+    last_tested_at: datetime | None = None
+    last_test_ok: bool | None = None
+    last_test_message: str = ""
+    created_at: datetime
+    updated_at: datetime
+
+
+class VodSourcesStateOut(BaseModel):
+    sources: list[VodSourceOut] = Field(default_factory=list)
+    enabled_count: int = 0
+
+
+class VodSourceTestIn(BaseModel):
+    base_url: str = Field(..., min_length=8, max_length=500)
+    source_id: str | None = None
+    custom_headers: dict[str, str] = Field(default_factory=dict)
+
+
+class VodSourceTestResponse(BaseModel):
+    ok: bool
+    message: str
+    total_items: int = 0
+    sample_title: str = ""
+    latency_ms: int = 0
+    has_direct_m3u8: bool = False
+
+
+class VodEpisodeOut(BaseModel):
+    index: int
+    name: str
+    url: str
+
+
+class VodPlayLineOut(BaseModel):
+    name: str
+    is_direct_stream: bool = True
+    episodes: list[VodEpisodeOut] = Field(default_factory=list)
+
+
+class VodAlternateSourceOut(BaseModel):
+    source_id: str
+    source_name: str
+    vod_id: str
+    remarks: str = ""
+    playable_line_name: str = ""
+    episode_count: int = 0
+    play_lines: list[VodPlayLineOut] = Field(default_factory=list)
+
+
+class VodMediaCard(BaseModel):
+    id: str
+    source_id: str
+    source_name: str
+    vod_id: str
+    title: str
+    cover_url: str = ""
+    type_name: str = ""
+    year: str = ""
+    area: str = ""
+    remarks: str = ""
+    actor: str = ""
+    director: str = ""
+    blurb: str = ""
+    playable_line_name: str = ""
+    episode_count: int = 0
+    first_episode_name: str = ""
+    first_episode_url: str = ""
+    play_lines: list[VodPlayLineOut] = Field(default_factory=list)
+    alternate_sources: list[VodAlternateSourceOut] = Field(default_factory=list)
+
+
+class VodSearchResponse(BaseModel):
+    query: str
+    items: list[VodMediaCard] = Field(default_factory=list)
+    source_errors: dict[str, str] = Field(default_factory=dict)
+
+
+class VodDetailResponse(BaseModel):
+    item: VodMediaCard
+
+
+class VodWatchHistoryUpsertIn(BaseModel):
+    source_id: str = Field(..., min_length=1, max_length=64)
+    source_name: str = Field(default="", max_length=80)
+    vod_id: str = Field(..., min_length=1, max_length=80)
+    vod_name: str = Field(..., min_length=1, max_length=200)
+    vod_pic: str = Field(default="", max_length=1000)
+    line_name: str = Field(default="", max_length=80)
+    episode_name: str = Field(default="", max_length=120)
+    episode_index: int = Field(default=0, ge=0)
+    episode_url: str = Field(default="", max_length=2000)
+    position_seconds: float = Field(default=0.0, ge=0.0)
+    duration_seconds: float = Field(default=0.0, ge=0.0)
+
+
+class VodWatchHistoryOut(BaseModel):
+    id: str
+    source_id: str
+    source_name: str
+    vod_id: str
+    vod_name: str
+    vod_pic: str = ""
+    line_name: str = ""
+    episode_name: str = ""
+    episode_index: int = 0
+    episode_url: str = ""
+    position_seconds: float = 0.0
+    duration_seconds: float = 0.0
+    updated_at: datetime

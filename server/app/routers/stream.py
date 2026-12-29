@@ -2,16 +2,17 @@ import asyncio
 from collections.abc import AsyncGenerator
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user
+from app.auth import get_current_user, get_current_user_detached
 from app.db.database import get_db
 from app.db.models import User
 from app.schemas import StreamMessageDeleteResponse, StreamMessageOut, StreamSendRequest
 from app.services.stream_events import format_sse_event, stream_event_bus
 from app.services.stream_service import (
     delete_stream_message,
+    get_user_attachment_file,
     list_stream_messages,
     stream_user_turn,
 )
@@ -38,7 +39,7 @@ async def get_messages(
 async def stream_events(
     request: Request,
     client_id: str | None = Query(default=None, max_length=64),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_detached),
 ) -> StreamingResponse:
     async def event_generator() -> AsyncGenerator[str, None]:
         queue = stream_event_bus.subscribe(current_user.id, client_id=client_id)
@@ -89,15 +90,33 @@ async def remove_message(
     return StreamMessageDeleteResponse(deleted=True, id=message_id)
 
 
+@router.get("/attachments/{attachment_id}")
+async def get_attachment_file(
+    attachment_id: str,
+    current_user: User = Depends(get_current_user),
+) -> FileResponse:
+    found = get_user_attachment_file(
+        user_id=current_user.id,
+        attachment_id=attachment_id,
+    )
+    if found is None:
+        raise HTTPException(status_code=404, detail="附件不存在或无权访问")
+    full_path, media_type = found
+    return FileResponse(
+        path=str(full_path),
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
+
+
 @router.post("/send")
 async def send_message(
     payload: StreamSendRequest,
     x_nomi_client_id: str | None = Header(default=None, alias="X-Nomi-Client-Id"),
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_detached),
 ) -> StreamingResponse:
     generator = stream_user_turn(
-        db=db,
+        db=None,
         user_id=current_user.id,
         content=payload.content,
         attachments=payload.attachments,

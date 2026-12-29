@@ -200,10 +200,14 @@ def skill_to_out(row: UserSkill) -> UserSkillOut:
     )
 
 
-def load_builtin_skill_specs() -> list[dict[str, Any]]:
+from functools import lru_cache
+
+
+@lru_cache(maxsize=1)
+def _load_builtin_skill_specs_cached() -> tuple[dict[str, Any], ...]:
     specs: list[dict[str, Any]] = []
     if not BUILTIN_SKILLS_DIR.is_dir():
-        return specs
+        return ()
 
     for skill_dir in sorted(BUILTIN_SKILLS_DIR.iterdir()):
         if not skill_dir.is_dir():
@@ -228,11 +232,22 @@ def load_builtin_skill_specs() -> list[dict[str, Any]]:
                     )
         parsed["references"] = refs
         specs.append(parsed)
-    return specs
+    return tuple(specs)
+
+
+def load_builtin_skill_specs() -> list[dict[str, Any]]:
+    return list(_load_builtin_skill_specs_cached())
+
+
+_synced_official_skills_cache: set[tuple[int, str]] = set()
 
 
 async def ensure_official_skills_synced(db: AsyncSession, user_id: str) -> None:
     """Idempotently sync bundled official skills into `user_skills`, preserving user's toggle state."""
+    cache_key = (id(db.bind), user_id)
+    if cache_key in _synced_official_skills_cache:
+        return
+
     specs = load_builtin_skill_specs()
     if not specs:
         return
@@ -301,6 +316,9 @@ async def ensure_official_skills_synced(db: AsyncSession, user_id: str) -> None:
 
     if dirty:
         await db.commit()
+    if len(_synced_official_skills_cache) > 1000:
+        _synced_official_skills_cache.clear()
+    _synced_official_skills_cache.add(cache_key)
 
 
 async def list_user_skills(

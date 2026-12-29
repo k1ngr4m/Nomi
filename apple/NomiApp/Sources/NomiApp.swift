@@ -1,8 +1,30 @@
 import SwiftUI
 import NomiCore
+#if os(iOS)
+import UIKit
+#endif
+
+#if os(iOS)
+final class NomiIOSAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        // Register BGAppRefreshTask synchronously before launch finishes (required by iOS).
+        BackgroundSyncCoordinator.shared.registerBackgroundTasks()
+        // Activate background delivery & significant-location observers immediately so cold
+        // background launches (HealthKit delivery, significant location change) can upload data.
+        BackgroundSyncCoordinator.shared.configureAndStartObservers()
+        return true
+    }
+}
+#endif
 
 @main
 struct NomiApp: App {
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(NomiIOSAppDelegate.self) private var appDelegate
+    #endif
     @State private var appState = NomiAppState()
     #if os(macOS)
     @State private var macCommands = MacWorkspaceCommandBus()
@@ -31,14 +53,20 @@ struct NomiApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 780)
         .commands {
-            NomiMacCommands(commands: macCommands)
+            NomiMacCommands(commands: macCommands, appState: appState)
         }
         #endif
 
         #if os(macOS)
         Window("设置", id: MacWindowID.settings) {
-            MacSettingsWindowView(state: appState)
-                .preferredColorScheme(appearanceMode.colorScheme)
+            Group {
+                if appState.isAuthenticated {
+                    MacSettingsWindowView(state: appState)
+                } else {
+                    ContentUnavailableView("请先登录 Nomi", systemImage: "lock.shield")
+                }
+            }
+            .preferredColorScheme(appearanceMode.colorScheme)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 840, height: 640)
@@ -49,6 +77,7 @@ struct NomiApp: App {
 #if os(macOS)
 private struct NomiMacCommands: Commands {
     let commands: MacWorkspaceCommandBus
+    let appState: NomiAppState
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
@@ -57,6 +86,7 @@ private struct NomiMacCommands: Commands {
                 openWindow(id: MacWindowID.settings)
             }
             .keyboardShortcut(",", modifiers: .command)
+            .disabled(!appState.isAuthenticated)
         }
 
         CommandMenu("工作区") {
