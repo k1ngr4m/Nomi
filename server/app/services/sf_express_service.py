@@ -36,7 +36,7 @@ import logging
 import re
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal
 from urllib.parse import quote_plus
@@ -51,6 +51,7 @@ from app.llm.router import LLMRouter, ProviderSpec, llm_router
 from app.schemas import (
     SfExpressConfigOut,
     SfExpressConnectResponse,
+    SfExpressEnvProfileOut,
     SfExpressParcelOut,
     SfExpressParcelRefreshResponse,
     SfExpressTestResponse,
@@ -265,13 +266,11 @@ class SfExpressError(Exception):
 
 
 @dataclass
-class SfExpressStoredConfig:
+class SfExpressEnvProfile:
     partner_id: str = ""
     check_word: str = ""
-    environment: SFEnvironment = "production"
     default_check_phone: str = ""
     monthly_card: str = ""
-    is_enabled: bool = False
     connected_at: datetime | None = None
     last_verified_at: datetime | None = None
     last_error: str = ""
@@ -287,6 +286,91 @@ class SfExpressStoredConfig:
     @property
     def is_connected(self) -> bool:
         return bool(self.partner_id and self.check_word)
+
+
+def _default_profiles() -> dict[SFEnvironment, SfExpressEnvProfile]:
+    return {
+        "production": SfExpressEnvProfile(),
+        "sandbox": SfExpressEnvProfile(),
+    }
+
+
+@dataclass
+class SfExpressStoredConfig:
+    environment: SFEnvironment = "production"
+    is_enabled: bool = False
+    profiles: dict[SFEnvironment, SfExpressEnvProfile] = field(
+        default_factory=_default_profiles
+    )
+
+    def profile_for(self, env: SFEnvironment) -> SfExpressEnvProfile:
+        if env not in self.profiles:
+            self.profiles[env] = SfExpressEnvProfile()
+        return self.profiles[env]
+
+    @property
+    def active_profile(self) -> SfExpressEnvProfile:
+        return self.profile_for(self.environment)
+
+    @property
+    def partner_id(self) -> str:
+        return self.active_profile.partner_id
+
+    @property
+    def check_word(self) -> str:
+        return self.active_profile.check_word
+
+    @property
+    def default_check_phone(self) -> str:
+        return self.active_profile.default_check_phone
+
+    @default_check_phone.setter
+    def default_check_phone(self, value: str) -> None:
+        self.active_profile.default_check_phone = value
+
+    @property
+    def monthly_card(self) -> str:
+        return self.active_profile.monthly_card
+
+    @monthly_card.setter
+    def monthly_card(self, value: str) -> None:
+        self.active_profile.monthly_card = value
+
+    @property
+    def connected_at(self) -> datetime | None:
+        return self.active_profile.connected_at
+
+    @property
+    def last_verified_at(self) -> datetime | None:
+        return self.active_profile.last_verified_at
+
+    @last_verified_at.setter
+    def last_verified_at(self, value: datetime | None) -> None:
+        self.active_profile.last_verified_at = value
+
+    @property
+    def last_error(self) -> str:
+        return self.active_profile.last_error
+
+    @last_error.setter
+    def last_error(self, value: str) -> None:
+        self.active_profile.last_error = value
+
+    @property
+    def has_check_word(self) -> bool:
+        return self.active_profile.has_check_word
+
+    @property
+    def has_monthly_card(self) -> bool:
+        return self.active_profile.has_monthly_card
+
+    @property
+    def is_connected(self) -> bool:
+        return self.active_profile.is_connected
+
+    @property
+    def any_connected(self) -> bool:
+        return any(p.is_connected for p in self.profiles.values())
 
 
 # ============================================================================
@@ -685,27 +769,102 @@ async def _count_user_parcels(db: AsyncSession, user_id: str) -> tuple[int, int]
     return int(total_res.scalar() or 0), int(active_res.scalar() or 0)
 
 
+def _env_profile_to_out(
+    env: SFEnvironment, profile: SfExpressEnvProfile
+) -> SfExpressEnvProfileOut:
+    return SfExpressEnvProfileOut(
+        environment=env,
+        is_connected=profile.is_connected,
+        has_check_word=profile.has_check_word,
+        partner_id=profile.partner_id,
+        default_check_phone=profile.default_check_phone,
+        has_monthly_card=profile.has_monthly_card,
+        monthly_card_masked=mask_monthly_card(profile.monthly_card),
+        connected_at=profile.connected_at,
+        last_verified_at=profile.last_verified_at,
+        last_error=profile.last_error,
+    )
+
+
 async def stored_config_to_out(
     db: AsyncSession, user_id: str, cfg: SfExpressStoredConfig
 ) -> SfExpressConfigOut:
     total_count, active_count = await _count_user_parcels(db, user_id)
+    active = cfg.active_profile
     return SfExpressConfigOut(
-        is_connected=cfg.is_connected,
-        is_enabled=cfg.is_enabled and cfg.is_connected,
-        has_check_word=cfg.has_check_word,
-        partner_id=cfg.partner_id,
+        is_connected=active.is_connected,
+        is_enabled=cfg.is_enabled and active.is_connected,
+        has_check_word=active.has_check_word,
+        partner_id=active.partner_id,
         environment=cfg.environment,
-        default_check_phone=cfg.default_check_phone,
-        has_monthly_card=cfg.has_monthly_card,
-        monthly_card_masked=mask_monthly_card(cfg.monthly_card),
+        default_check_phone=active.default_check_phone,
+        has_monthly_card=active.has_monthly_card,
+        monthly_card_masked=mask_monthly_card(active.monthly_card),
         tracked_parcel_count=total_count,
         active_parcel_count=active_count,
-        connected_at=cfg.connected_at,
-        last_verified_at=cfg.last_verified_at,
-        last_error=cfg.last_error,
+        connected_at=active.connected_at,
+        last_verified_at=active.last_verified_at,
+        last_error=active.last_error,
+        profiles={
+            "production": _env_profile_to_out(
+                "production", cfg.profile_for("production")
+            ),
+            "sandbox": _env_profile_to_out("sandbox", cfg.profile_for("sandbox")),
+        },
         console_url=SF_CONSOLE_URL,
         doc_url=SF_DOC_URL,
     )
+
+
+def _decode_env_profile(raw: Any) -> SfExpressEnvProfile:
+    if not isinstance(raw, dict):
+        return SfExpressEnvProfile()
+    check_word = ""
+    decrypt_failed = False
+    cipher_cw = str(raw.get("check_word_encrypted") or "").strip()
+    if cipher_cw:
+        try:
+            check_word = decrypt_secret(cipher_cw)
+        except (InvalidToken, Exception):
+            decrypt_failed = True
+
+    monthly_card = ""
+    cipher_mc = str(raw.get("monthly_card_encrypted") or "").strip()
+    if cipher_mc:
+        try:
+            monthly_card = decrypt_secret(cipher_mc)
+        except (InvalidToken, Exception):
+            monthly_card = ""
+
+    return SfExpressEnvProfile(
+        partner_id=str(raw.get("partner_id") or "").strip(),
+        check_word=check_word,
+        default_check_phone=str(raw.get("default_check_phone") or "").strip(),
+        monthly_card=monthly_card,
+        connected_at=parse_iso_dt(raw.get("connected_at")),
+        last_verified_at=parse_iso_dt(raw.get("last_verified_at")),
+        last_error=(
+            "本地密钥已失效，请重新填写校验码（CheckWord）。"
+            if decrypt_failed
+            else str(raw.get("last_error") or "")
+        ),
+    )
+
+
+def _encode_env_profile(profile: SfExpressEnvProfile) -> dict[str, Any]:
+    return {
+        "partner_id": profile.partner_id,
+        "check_word_encrypted": (
+            encrypt_secret(profile.check_word) if profile.check_word else ""
+        ),
+        "default_check_phone": profile.default_check_phone,
+        "monthly_card_encrypted": (
+            encrypt_secret(profile.monthly_card) if profile.monthly_card else ""
+        ),
+        "connected_at": iso_dt(profile.connected_at),
+        "last_verified_at": iso_dt(profile.last_verified_at),
+        "last_error": profile.last_error,
+    }
 
 
 async def get_sf_express_stored_config(
@@ -728,40 +887,26 @@ async def get_sf_express_stored_config(
     except Exception:
         return SfExpressStoredConfig()
 
-    check_word = ""
-    decrypt_failed = False
-    cipher_cw = str(raw.get("check_word_encrypted") or "").strip()
-    if cipher_cw:
-        try:
-            check_word = decrypt_secret(cipher_cw)
-        except (InvalidToken, Exception):
-            decrypt_failed = True
+    profiles = _default_profiles()
+    raw_profiles = raw.get("profiles")
+    if isinstance(raw_profiles, dict):
+        env_raw = str(
+            raw.get("active_environment") or raw.get("environment") or "production"
+        ).strip().lower()
+        active_env: SFEnvironment = "sandbox" if env_raw == "sandbox" else "production"
+        for env_key in ("production", "sandbox"):
+            profiles[env_key] = _decode_env_profile(raw_profiles.get(env_key))  # type: ignore[index]
+    else:
+        # Backward compatibility with legacy single-environment JSON
+        env_raw = str(raw.get("environment") or "production").strip().lower()
+        active_env = "sandbox" if env_raw == "sandbox" else "production"
+        profiles[active_env] = _decode_env_profile(raw)
 
-    monthly_card = ""
-    cipher_mc = str(raw.get("monthly_card_encrypted") or "").strip()
-    if cipher_mc:
-        try:
-            monthly_card = decrypt_secret(cipher_mc)
-        except (InvalidToken, Exception):
-            monthly_card = ""
-
-    env_raw = str(raw.get("environment") or "production").strip().lower()
-    env: SFEnvironment = "sandbox" if env_raw == "sandbox" else "production"
-
+    any_conn = any(p.is_connected for p in profiles.values())
     return SfExpressStoredConfig(
-        partner_id=str(raw.get("partner_id") or "").strip(),
-        check_word=check_word,
-        environment=env,
-        default_check_phone=str(raw.get("default_check_phone") or "").strip(),
-        monthly_card=monthly_card,
-        is_enabled=bool(raw.get("is_enabled", True)) and bool(check_word),
-        connected_at=parse_iso_dt(raw.get("connected_at")),
-        last_verified_at=parse_iso_dt(raw.get("last_verified_at")),
-        last_error=(
-            "本地密钥已失效，请重新填写校验码（CheckWord）。"
-            if decrypt_failed
-            else str(raw.get("last_error") or "")
-        ),
+        environment=active_env,
+        is_enabled=bool(raw.get("is_enabled", True)) and any_conn,
+        profiles=profiles,
     )
 
 
@@ -769,17 +914,12 @@ async def _save_sf_express_stored_config(
     db: AsyncSession, user_id: str, cfg: SfExpressStoredConfig
 ) -> None:
     payload = {
-        "partner_id": cfg.partner_id,
-        "check_word_encrypted": encrypt_secret(cfg.check_word) if cfg.check_word else "",
-        "environment": cfg.environment,
-        "default_check_phone": cfg.default_check_phone,
-        "monthly_card_encrypted": (
-            encrypt_secret(cfg.monthly_card) if cfg.monthly_card else ""
-        ),
+        "active_environment": cfg.environment,
         "is_enabled": cfg.is_enabled,
-        "connected_at": iso_dt(cfg.connected_at),
-        "last_verified_at": iso_dt(cfg.last_verified_at),
-        "last_error": cfg.last_error,
+        "profiles": {
+            "production": _encode_env_profile(cfg.profile_for("production")),
+            "sandbox": _encode_env_profile(cfg.profile_for("sandbox")),
+        },
     }
     encoded = json.dumps(payload, ensure_ascii=False)
     res = await db.execute(
@@ -824,17 +964,20 @@ async def connect_sf_express(
         clean_partner = sanitize_partner_id(partner_id)
         clean_env = sanitize_environment(environment)
         clean_phone = sanitize_check_phone_list(default_check_phone)
+        target_existing = existing.profile_for(clean_env)
         if check_word.strip():
             clean_check_word = sanitize_check_word(check_word)
-        elif existing.check_word:
-            clean_check_word = existing.check_word
+        elif target_existing.check_word:
+            clean_check_word = target_existing.check_word
         else:
             raise SfExpressError("请输入顺丰开放平台的校验码（CheckWord）。")
 
         if monthly_card.strip():
             clean_monthly_card = sanitize_monthly_card(monthly_card)
         else:
-            clean_monthly_card = existing.monthly_card if existing.is_connected else ""
+            clean_monthly_card = (
+                target_existing.monthly_card if target_existing.is_connected else ""
+            )
     except SfExpressError as exc:
         out = await stored_config_to_out(db, user_id, existing)
         return SfExpressConnectResponse(ok=False, message=str(exc), config=out)
@@ -848,27 +991,27 @@ async def connect_sf_express(
     try:
         await client.fetch_access_token(force_refresh=True)
     except SfExpressError as exc:
-        if existing.is_connected:
-            existing.last_error = str(exc)
+        if target_existing.is_connected:
+            target_existing.last_error = str(exc)
             await _save_sf_express_stored_config(db, user_id, existing)
         out = await stored_config_to_out(db, user_id, existing)
         return SfExpressConnectResponse(ok=False, message=str(exc), config=out)
 
     now = datetime.now(timezone.utc)
-    updated = SfExpressStoredConfig(
+    existing.profiles[clean_env] = SfExpressEnvProfile(
         partner_id=clean_partner,
         check_word=clean_check_word,
-        environment=clean_env,
         default_check_phone=clean_phone,
         monthly_card=clean_monthly_card,
-        is_enabled=True,
-        connected_at=existing.connected_at or now,
+        connected_at=target_existing.connected_at or now,
         last_verified_at=now,
         last_error="",
     )
-    await _save_sf_express_stored_config(db, user_id, updated)
+    existing.environment = clean_env
+    existing.is_enabled = True
+    await _save_sf_express_stored_config(db, user_id, existing)
     env_label = "沙箱环境" if clean_env == "sandbox" else "生产环境"
-    out = await stored_config_to_out(db, user_id, updated)
+    out = await stored_config_to_out(db, user_id, existing)
     return SfExpressConnectResponse(
         ok=True,
         message=f"已连接顺丰速运（{env_label}）",
@@ -886,21 +1029,23 @@ async def update_sf_express_config(
     monthly_card: str | None = None,
 ) -> SfExpressConfigOut:
     cfg = await get_sf_express_stored_config(db, user_id)
-    if not cfg.is_connected:
+    if not cfg.any_connected:
         return await stored_config_to_out(db, user_id, cfg)
 
     changed = False
-    if is_enabled is not None:
-        cfg.is_enabled = bool(is_enabled)
-        changed = True
     if environment is not None:
         cfg.environment = sanitize_environment(environment)
         changed = True
+    if is_enabled is not None:
+        cfg.is_enabled = bool(is_enabled)
+        changed = True
     if default_check_phone is not None:
-        cfg.default_check_phone = sanitize_check_phone_list(default_check_phone)
+        cfg.active_profile.default_check_phone = sanitize_check_phone_list(
+            default_check_phone
+        )
         changed = True
     if monthly_card is not None:
-        cfg.monthly_card = sanitize_monthly_card(monthly_card)
+        cfg.active_profile.monthly_card = sanitize_monthly_card(monthly_card)
         changed = True
 
     if changed:
@@ -908,7 +1053,9 @@ async def update_sf_express_config(
     return await stored_config_to_out(db, user_id, cfg)
 
 
-async def delete_sf_express_config(db: AsyncSession, user_id: str) -> None:
+async def delete_sf_express_config(
+    db: AsyncSession, user_id: str, *, environment: str | None = None
+) -> None:
     res = await db.execute(
         select(AppSetting).where(
             AppSetting.user_id == user_id,
@@ -916,9 +1063,27 @@ async def delete_sf_express_config(db: AsyncSession, user_id: str) -> None:
         )
     )
     row = res.scalar_one_or_none()
-    if row is not None:
+    if row is None:
+        return
+
+    if environment is None or not environment.strip():
         await db.delete(row)
         await db.commit()
+        return
+
+    target_env = sanitize_environment(environment)
+    cfg = await get_sf_express_stored_config(db, user_id)
+    cfg.profiles[target_env] = SfExpressEnvProfile()
+    if not cfg.any_connected:
+        await db.delete(row)
+        await db.commit()
+        return
+
+    if cfg.environment == target_env:
+        other_env: SFEnvironment = "sandbox" if target_env == "production" else "production"
+        if cfg.profile_for(other_env).is_connected:
+            cfg.environment = other_env
+    await _save_sf_express_stored_config(db, user_id, cfg)
 
 
 async def test_sf_express_connection(
@@ -931,20 +1096,21 @@ async def test_sf_express_connection(
 ) -> SfExpressTestResponse:
     existing = await get_sf_express_stored_config(db, user_id)
     try:
-        use_partner = (
-            sanitize_partner_id(partner_id)
-            if partner_id.strip()
-            else existing.partner_id
-        )
-        use_check_word = (
-            sanitize_check_word(check_word)
-            if check_word.strip()
-            else existing.check_word
-        )
         use_env = (
             sanitize_environment(environment)
             if environment is not None
             else existing.environment
+        )
+        target_profile = existing.profile_for(use_env)
+        use_partner = (
+            sanitize_partner_id(partner_id)
+            if partner_id.strip()
+            else target_profile.partner_id
+        )
+        use_check_word = (
+            sanitize_check_word(check_word)
+            if check_word.strip()
+            else target_profile.check_word
         )
     except SfExpressError as exc:
         return SfExpressTestResponse(
@@ -969,8 +1135,8 @@ async def test_sf_express_connection(
     try:
         await client.fetch_access_token(force_refresh=True)
     except SfExpressError as exc:
-        if existing.is_connected and not partner_id.strip() and not check_word.strip():
-            existing.last_error = str(exc)
+        if target_profile.is_connected and not partner_id.strip() and not check_word.strip():
+            target_profile.last_error = str(exc)
             await _save_sf_express_stored_config(db, user_id, existing)
         return SfExpressTestResponse(
             ok=False,
@@ -978,9 +1144,9 @@ async def test_sf_express_connection(
             environment=use_env,
         )
 
-    if existing.is_connected and not partner_id.strip() and not check_word.strip():
-        existing.last_verified_at = datetime.now(timezone.utc)
-        existing.last_error = ""
+    if target_profile.is_connected and not partner_id.strip() and not check_word.strip():
+        target_profile.last_verified_at = datetime.now(timezone.utc)
+        target_profile.last_error = ""
         await _save_sf_express_stored_config(db, user_id, existing)
 
     env_label = "沙箱环境" if use_env == "sandbox" else "生产环境"

@@ -78,10 +78,16 @@ async def write_sf_express_config(
 
 @router.delete("/config", status_code=204)
 async def remove_sf_express_config(
+    environment: str | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    await delete_sf_express_config(db, user_id=current_user.id)
+    try:
+        await delete_sf_express_config(
+            db, user_id=current_user.id, environment=environment
+        )
+    except SfExpressError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/test", response_model=SfExpressTestResponse)

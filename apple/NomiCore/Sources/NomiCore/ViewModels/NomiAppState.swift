@@ -2260,11 +2260,16 @@ public final class NomiAppState {
         }
     }
 
-    public func deleteSFExpressConfig() async {
+    public func deleteSFExpressConfig(environment: SFExpressEnvironment? = nil) async {
         do {
-            try await api.deleteSFExpressConfig()
-            sfExpressConfig = SFExpressConfig()
-            showToast("已断开顺丰速运连接")
+            try await api.deleteSFExpressConfig(environment: environment)
+            if let environment {
+                await refreshSFExpressConfig()
+                showToast("已断开顺丰\(environment.displayName)")
+            } else {
+                sfExpressConfig = SFExpressConfig()
+                showToast("已断开顺丰速运连接")
+            }
         } catch {
             errorBanner = error.localizedDescription
         }

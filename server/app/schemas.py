@@ -654,6 +654,19 @@ class SfExpressParcelOut(BaseModel):
     updated_at: datetime | None = None
 
 
+class SfExpressEnvProfileOut(BaseModel):
+    environment: Literal["production", "sandbox"]
+    is_connected: bool = False
+    has_check_word: bool = False
+    partner_id: str = ""
+    default_check_phone: str = ""
+    has_monthly_card: bool = False
+    monthly_card_masked: str = ""
+    connected_at: datetime | None = None
+    last_verified_at: datetime | None = None
+    last_error: str = ""
+
+
 class SfExpressConfigOut(BaseModel):
     is_connected: bool = False
     is_enabled: bool = False
@@ -668,6 +681,9 @@ class SfExpressConfigOut(BaseModel):
     connected_at: datetime | None = None
     last_verified_at: datetime | None = None
     last_error: str = ""
+    profiles: dict[Literal["production", "sandbox"], SfExpressEnvProfileOut] = Field(
+        default_factory=dict
+    )
     console_url: str = "https://open.sf-express.com/"
     doc_url: str = "https://open.sf-express.com/developSupport/734349"
 

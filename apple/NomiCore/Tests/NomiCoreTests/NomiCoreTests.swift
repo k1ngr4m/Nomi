@@ -1129,6 +1129,28 @@ struct NomiCoreTests {
           "connected_at": "2026-12-29T07:00:00Z",
           "last_verified_at": "2026-12-29T07:05:00Z",
           "last_error": "",
+          "profiles": {
+            "production": {
+              "environment": "production",
+              "is_connected": true,
+              "has_check_word": true,
+              "partner_id": "PROD_PARTNER_02",
+              "default_check_phone": "6666",
+              "has_monthly_card": false,
+              "monthly_card_masked": "",
+              "last_error": ""
+            },
+            "sandbox": {
+              "environment": "sandbox",
+              "is_connected": true,
+              "has_check_word": true,
+              "partner_id": "YXKJ_DEMO_01",
+              "default_check_phone": "1234,5678",
+              "has_monthly_card": true,
+              "monthly_card_masked": "755****4567",
+              "last_error": ""
+            }
+          },
           "console_url": "https://open.sf-express.com/",
           "doc_url": "https://open.sf-express.com/developSupport/734349"
         }
@@ -1143,6 +1165,10 @@ struct NomiCoreTests {
         #expect(config.defaultCheckPhone == "1234,5678")
         #expect(config.monthlyCardMasked == "755****4567")
         #expect(config.activeParcelCount == 1)
+        #expect(config.anyConnected == true)
+        #expect(config.connectedEnvironmentCount == 2)
+        #expect(config.profile(for: .production).partnerId == "PROD_PARTNER_02")
+        #expect(config.profile(for: .sandbox).partnerId == "YXKJ_DEMO_01")
 
         let refreshJSON = """
         {

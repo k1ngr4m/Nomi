@@ -2184,6 +2184,56 @@ public struct SFExpressParcel: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+public struct SFExpressEnvProfile: Codable, Sendable, Equatable {
+    public var environment: SFExpressEnvironment
+    public var isConnected: Bool
+    public var hasCheckWord: Bool
+    public var partnerId: String
+    public var defaultCheckPhone: String
+    public var hasMonthlyCard: Bool
+    public var monthlyCardMasked: String
+    public var connectedAt: Date?
+    public var lastVerifiedAt: Date?
+    public var lastError: String
+
+    enum CodingKeys: String, CodingKey {
+        case environment
+        case isConnected = "is_connected"
+        case hasCheckWord = "has_check_word"
+        case partnerId = "partner_id"
+        case defaultCheckPhone = "default_check_phone"
+        case hasMonthlyCard = "has_monthly_card"
+        case monthlyCardMasked = "monthly_card_masked"
+        case connectedAt = "connected_at"
+        case lastVerifiedAt = "last_verified_at"
+        case lastError = "last_error"
+    }
+
+    public init(
+        environment: SFExpressEnvironment = .production,
+        isConnected: Bool = false,
+        hasCheckWord: Bool = false,
+        partnerId: String = "",
+        defaultCheckPhone: String = "",
+        hasMonthlyCard: Bool = false,
+        monthlyCardMasked: String = "",
+        connectedAt: Date? = nil,
+        lastVerifiedAt: Date? = nil,
+        lastError: String = ""
+    ) {
+        self.environment = environment
+        self.isConnected = isConnected
+        self.hasCheckWord = hasCheckWord
+        self.partnerId = partnerId
+        self.defaultCheckPhone = defaultCheckPhone
+        self.hasMonthlyCard = hasMonthlyCard
+        self.monthlyCardMasked = monthlyCardMasked
+        self.connectedAt = connectedAt
+        self.lastVerifiedAt = lastVerifiedAt
+        self.lastError = lastError
+    }
+}
+
 public struct SFExpressConfig: Codable, Sendable, Equatable {
     public var isConnected: Bool
     public var isEnabled: Bool
@@ -2198,6 +2248,7 @@ public struct SFExpressConfig: Codable, Sendable, Equatable {
     public var connectedAt: Date?
     public var lastVerifiedAt: Date?
     public var lastError: String
+    public var profiles: [String: SFExpressEnvProfile]
     public var consoleURL: String
     public var docURL: String
 
@@ -2215,6 +2266,7 @@ public struct SFExpressConfig: Codable, Sendable, Equatable {
         case connectedAt = "connected_at"
         case lastVerifiedAt = "last_verified_at"
         case lastError = "last_error"
+        case profiles
         case consoleURL = "console_url"
         case docURL = "doc_url"
     }
@@ -2233,6 +2285,7 @@ public struct SFExpressConfig: Codable, Sendable, Equatable {
         connectedAt: Date? = nil,
         lastVerifiedAt: Date? = nil,
         lastError: String = "",
+        profiles: [String: SFExpressEnvProfile] = [:],
         consoleURL: String = "https://open.sf-express.com/",
         docURL: String = "https://open.sf-express.com/developSupport/734349"
     ) {
@@ -2249,8 +2302,58 @@ public struct SFExpressConfig: Codable, Sendable, Equatable {
         self.connectedAt = connectedAt
         self.lastVerifiedAt = lastVerifiedAt
         self.lastError = lastError
+        self.profiles = profiles
         self.consoleURL = consoleURL
         self.docURL = docURL
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        isConnected = try c.decodeIfPresent(Bool.self, forKey: .isConnected) ?? false
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? false
+        hasCheckWord = try c.decodeIfPresent(Bool.self, forKey: .hasCheckWord) ?? false
+        partnerId = try c.decodeIfPresent(String.self, forKey: .partnerId) ?? ""
+        environment = try c.decodeIfPresent(SFExpressEnvironment.self, forKey: .environment) ?? .production
+        defaultCheckPhone = try c.decodeIfPresent(String.self, forKey: .defaultCheckPhone) ?? ""
+        hasMonthlyCard = try c.decodeIfPresent(Bool.self, forKey: .hasMonthlyCard) ?? false
+        monthlyCardMasked = try c.decodeIfPresent(String.self, forKey: .monthlyCardMasked) ?? ""
+        trackedParcelCount = try c.decodeIfPresent(Int.self, forKey: .trackedParcelCount) ?? 0
+        activeParcelCount = try c.decodeIfPresent(Int.self, forKey: .activeParcelCount) ?? 0
+        connectedAt = try c.decodeIfPresent(Date.self, forKey: .connectedAt)
+        lastVerifiedAt = try c.decodeIfPresent(Date.self, forKey: .lastVerifiedAt)
+        lastError = try c.decodeIfPresent(String.self, forKey: .lastError) ?? ""
+        profiles = try c.decodeIfPresent([String: SFExpressEnvProfile].self, forKey: .profiles) ?? [:]
+        consoleURL = try c.decodeIfPresent(String.self, forKey: .consoleURL) ?? "https://open.sf-express.com/"
+        docURL = try c.decodeIfPresent(String.self, forKey: .docURL) ?? "https://open.sf-express.com/developSupport/734349"
+    }
+
+    public func profile(for env: SFExpressEnvironment) -> SFExpressEnvProfile {
+        if let p = profiles[env.rawValue] {
+            return p
+        }
+        if env == environment && isConnected {
+            return SFExpressEnvProfile(
+                environment: env,
+                isConnected: isConnected,
+                hasCheckWord: hasCheckWord,
+                partnerId: partnerId,
+                defaultCheckPhone: defaultCheckPhone,
+                hasMonthlyCard: hasMonthlyCard,
+                monthlyCardMasked: monthlyCardMasked,
+                connectedAt: connectedAt,
+                lastVerifiedAt: lastVerifiedAt,
+                lastError: lastError
+            )
+        }
+        return SFExpressEnvProfile(environment: env)
+    }
+
+    public var anyConnected: Bool {
+        isConnected || profiles.values.contains(where: \.isConnected)
+    }
+
+    public var connectedEnvironmentCount: Int {
+        SFExpressEnvironment.allCases.filter { profile(for: $0).isConnected }.count
     }
 }
 

@@ -126,25 +126,75 @@ async def test_sf_express_config_connect_test_and_isolation(
     assert FAKE_CHECK_WORD not in json.dumps(data)
     assert FAKE_MONTHLY_CARD not in json.dumps(data)
 
-    # Re-saving without re-entering check_word or monthly_card preserves existing secrets
-    edit_resp = await client.post(
+    # Re-saving sandbox without re-entering check_word or monthly_card preserves sandbox secrets
+    edit_sandbox = await client.post(
         "/api/sf-express/connect",
         json={
             "partner_id": FAKE_PARTNER_ID,
             "check_word": "",
-            "environment": "production",
+            "environment": "sandbox",
             "default_check_phone": "9988",
             "monthly_card": "",
         },
     )
-    assert edit_resp.status_code == 200
-    edited = edit_resp.json()
-    assert edited["ok"] is True
-    assert edited["config"]["environment"] == "production"
-    assert edited["config"]["default_check_phone"] == "9988"
-    assert edited["config"]["has_monthly_card"] is True
+    assert edit_sandbox.status_code == 200
+    edited_sb = edit_sandbox.json()
+    assert edited_sb["ok"] is True
+    assert edited_sb["config"]["environment"] == "sandbox"
+    assert edited_sb["config"]["default_check_phone"] == "9988"
+    assert edited_sb["config"]["has_monthly_card"] is True
 
-    # PUT toggle & test endpoint
+    # Connecting production without check_word must NOT inherit sandbox check_word
+    prod_missing_word = await client.post(
+        "/api/sf-express/connect",
+        json={
+            "partner_id": "PROD_PARTNER_02",
+            "check_word": "",
+            "environment": "production",
+        },
+    )
+    assert prod_missing_word.status_code == 200
+    assert prod_missing_word.json()["ok"] is False
+
+    # Connect production with separate credentials; sandbox profile must remain intact
+    prod_word = "ProdSecretWord987654"
+    prod_resp = await client.post(
+        "/api/sf-express/connect",
+        json={
+            "partner_id": "PROD_PARTNER_02",
+            "check_word": prod_word,
+            "environment": "production",
+            "default_check_phone": "6666",
+            "monthly_card": "0109876543",
+        },
+    )
+    assert prod_resp.status_code == 200
+    prod_data = prod_resp.json()
+    assert prod_data["ok"] is True
+    prod_cfg = prod_data["config"]
+    assert prod_cfg["environment"] == "production"
+    assert prod_cfg["partner_id"] == "PROD_PARTNER_02"
+    assert prod_cfg["default_check_phone"] == "6666"
+    assert prod_cfg["monthly_card_masked"] == "010****6543"
+    assert prod_cfg["profiles"]["production"]["is_connected"] is True
+    assert prod_cfg["profiles"]["production"]["partner_id"] == "PROD_PARTNER_02"
+    assert prod_cfg["profiles"]["sandbox"]["is_connected"] is True
+    assert prod_cfg["profiles"]["sandbox"]["partner_id"] == FAKE_PARTNER_ID
+    assert prod_cfg["profiles"]["sandbox"]["default_check_phone"] == "9988"
+    assert prod_word not in json.dumps(prod_data)
+
+    # Switch active environment back to sandbox via PUT without touching credentials
+    switch_resp = await client.put(
+        "/api/sf-express/config",
+        json={"environment": "sandbox"},
+    )
+    assert switch_resp.status_code == 200
+    switched = switch_resp.json()
+    assert switched["environment"] == "sandbox"
+    assert switched["partner_id"] == FAKE_PARTNER_ID
+    assert switched["default_check_phone"] == "9988"
+
+    # PUT toggle & per-environment test endpoint
     put_resp = await client.put(
         "/api/sf-express/config",
         json={"is_enabled": False},
@@ -152,19 +202,32 @@ async def test_sf_express_config_connect_test_and_isolation(
     assert put_resp.status_code == 200
     assert put_resp.json()["is_enabled"] is False
 
-    test_resp = await client.post(
+    test_prod = await client.post(
         "/api/sf-express/test",
-        json={},
+        json={"environment": "production"},
     )
-    assert test_resp.status_code == 200
-    assert test_resp.json()["ok"] is True
-    assert test_resp.json()["environment"] == "production"
+    assert test_prod.status_code == 200
+    assert test_prod.json()["ok"] is True
+    assert test_prod.json()["environment"] == "production"
+    assert calls[-1]["partner_id"] == "PROD_PARTNER_02"
+    assert calls[-1]["check_word"] == prod_word
 
-    # Delete config
+    # Delete only sandbox environment -> production remains connected and becomes active
+    del_sb = await client.delete("/api/sf-express/config?environment=sandbox")
+    assert del_sb.status_code == 204
+    after_sb = (await client.get("/api/sf-express/config")).json()
+    assert after_sb["is_connected"] is True
+    assert after_sb["environment"] == "production"
+    assert after_sb["partner_id"] == "PROD_PARTNER_02"
+    assert after_sb["profiles"]["sandbox"]["is_connected"] is False
+    assert after_sb["profiles"]["production"]["is_connected"] is True
+
+    # Delete all environments
     del_resp = await client.delete("/api/sf-express/config")
     assert del_resp.status_code == 204
     after = await client.get("/api/sf-express/config")
     assert after.json()["is_connected"] is False
+    assert after.json()["profiles"]["production"]["is_connected"] is False
 
 
 @pytest.mark.asyncio

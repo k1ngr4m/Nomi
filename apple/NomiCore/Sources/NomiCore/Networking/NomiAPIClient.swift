@@ -1410,8 +1410,14 @@ public actor NomiAPIClient {
         return try await send(req)
     }
 
-    public func deleteSFExpressConfig() async throws {
-        let req = try makeRequest(path: "/api/sf-express/config", method: "DELETE")
+    public func deleteSFExpressConfig(environment: SFExpressEnvironment? = nil) async throws {
+        let path: String
+        if let environment {
+            path = "/api/sf-express/config?environment=\(environment.rawValue)"
+        } else {
+            path = "/api/sf-express/config"
+        }
+        let req = try makeRequest(path: path, method: "DELETE")
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
             throw NomiAPIError.serverError(statusCode: -1, message: "Invalid HTTP response")

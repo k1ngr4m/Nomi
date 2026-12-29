@@ -9852,6 +9852,7 @@ private struct SFExpressPromptCard: Identifiable {
 private struct SFExpressIntegrationDetailView: View {
     @Bindable var state: NomiAppState
     @State private var showConnectSheet: Bool = false
+    @State private var connectInitialEnv: SFExpressEnvironment = .production
     @State private var showManageSheet: Bool = false
     @State private var isRefreshingParcels: Bool = false
     @State private var pendingDraftAfterConnect: String?
@@ -9878,15 +9879,30 @@ private struct SFExpressIntegrationDetailView: View {
                             .multilineTextAlignment(.center)
                     }
 
-                    if config.isConnected {
+                    if config.anyConnected {
                         HStack(spacing: 6) {
                             Circle()
-                                .fill(config.isEnabled ? Color.green : Color.orange)
+                                .fill(statusDotColor)
                                 .frame(width: 7, height: 7)
                             Text(connectedBadgeText)
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(NomiTheme.inkSecondary)
                         }
+
+                        Picker("当前环境", selection: Binding(
+                            get: { config.environment },
+                            set: { newEnv in
+                                Task { await state.updateSFExpressEnvironment(newEnv) }
+                            }
+                        )) {
+                            ForEach(SFExpressEnvironment.allCases) { env in
+                                let ready = config.profile(for: env).isConnected
+                                Text(ready ? env.displayName : "\(env.displayName) · 未配置")
+                                    .tag(env)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 280)
 
                         HStack(spacing: 10) {
                             Button {
@@ -9902,9 +9918,10 @@ private struct SFExpressIntegrationDetailView: View {
                             .buttonStyle(.plain)
 
                             Button {
+                                connectInitialEnv = config.environment
                                 showConnectSheet = true
                             } label: {
-                                Text("编辑配置")
+                                Text(config.isConnected ? "编辑配置" : "配置\(config.environment.displayName)")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(NomiTheme.canvas)
                                     .padding(.horizontal, 20)
@@ -9925,6 +9942,7 @@ private struct SFExpressIntegrationDetailView: View {
                     } else {
                         Button {
                             pendingDraftAfterConnect = nil
+                            connectInitialEnv = config.environment
                             showConnectSheet = true
                         } label: {
                             Text("连接")
@@ -9948,7 +9966,7 @@ private struct SFExpressIntegrationDetailView: View {
                 )
 
                 // Tracked Parcels Section
-                if config.isConnected && !state.sfExpressParcels.isEmpty {
+                if config.anyConnected && !state.sfExpressParcels.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("追踪包裹（\(state.sfExpressParcels.count)）")
@@ -9958,30 +9976,32 @@ private struct SFExpressIntegrationDetailView: View {
 
                             Spacer()
 
-                            Button {
-                                Task {
-                                    isRefreshingParcels = true
-                                    defer { isRefreshingParcels = false }
-                                    _ = await state.refreshActiveSFExpressParcels()
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    if isRefreshingParcels {
-                                        ProgressView().controlSize(.mini)
-                                    } else {
-                                        Image(systemName: "arrow.clockwise")
+                            if config.isConnected {
+                                Button {
+                                    Task {
+                                        isRefreshingParcels = true
+                                        defer { isRefreshingParcels = false }
+                                        _ = await state.refreshActiveSFExpressParcels()
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        if isRefreshingParcels {
+                                            ProgressView().controlSize(.mini)
+                                        } else {
+                                            Image(systemName: "arrow.clockwise")
+                                                .font(.caption.weight(.semibold))
+                                        }
+                                        Text("刷新在途")
                                             .font(.caption.weight(.semibold))
                                     }
-                                    Text("刷新在途")
-                                        .font(.caption.weight(.semibold))
+                                    .foregroundStyle(NomiTheme.inkPrimary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(NomiTheme.hairline.opacity(0.6), in: Capsule())
                                 }
-                                .foregroundStyle(NomiTheme.inkPrimary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(NomiTheme.hairline.opacity(0.6), in: Capsule())
+                                .buttonStyle(.plain)
+                                .disabled(isRefreshingParcels)
                             }
-                            .buttonStyle(.plain)
-                            .disabled(isRefreshingParcels)
                         }
 
                         VStack(spacing: 10) {
@@ -10010,12 +10030,12 @@ private struct SFExpressIntegrationDetailView: View {
         .integrationDetailHeader(title: "顺丰速运")
         .task {
             await state.refreshSFExpressConfig()
-            if state.sfExpressConfig.isConnected {
+            if state.sfExpressConfig.anyConnected {
                 await state.refreshSFExpressParcelList()
             }
         }
         .sheet(isPresented: $showConnectSheet) {
-            SFExpressConnectSheet(state: state) {
+            SFExpressConnectSheet(state: state, initialEnvironment: connectInitialEnv) {
                 if let draft = pendingDraftAfterConnect {
                     pendingDraftAfterConnect = nil
                     state.openStreamWithDraft(draft)
@@ -10025,8 +10045,9 @@ private struct SFExpressIntegrationDetailView: View {
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showManageSheet) {
-            SFExpressManageSheet(state: state) {
+            SFExpressManageSheet(state: state) { targetEnv in
                 showManageSheet = false
+                connectInitialEnv = targetEnv
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                     showConnectSheet = true
                 }
@@ -10036,9 +10057,17 @@ private struct SFExpressIntegrationDetailView: View {
         }
     }
 
+    private var statusDotColor: Color {
+        if !config.isConnected { return .orange }
+        return config.isEnabled ? .green : .orange
+    }
+
     private var connectedBadgeText: String {
+        if !config.isConnected {
+            return "\(config.environment.displayName) · 未配置"
+        }
         if !config.isEnabled {
-            return "已暂停"
+            return "\(config.environment.displayName) · 已暂停"
         }
         return "\(config.environment.displayName) · 已连接"
     }
@@ -10148,6 +10177,7 @@ private struct SFExpressIntegrationDetailView: View {
                     showManageSheet = true
                 } else {
                     pendingDraftAfterConnect = card.draftPrompt
+                    connectInitialEnv = config.environment
                     showConnectSheet = true
                 }
             } label: {
@@ -10171,30 +10201,51 @@ private struct SFExpressIntegrationDetailView: View {
     }
 }
 
+private struct SFExpressEnvDraft: Equatable {
+    var partnerId: String = ""
+    var checkWord: String = ""
+    var defaultCheckPhone: String = ""
+    var monthlyCard: String = ""
+}
+
 private struct SFExpressConnectSheet: View {
     @Bindable var state: NomiAppState
+    let initialEnvironment: SFExpressEnvironment
     var onConnected: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
-    @State private var partnerId: String = ""
-    @State private var checkWord: String = ""
     @State private var environment: SFExpressEnvironment = .production
-    @State private var defaultCheckPhone: String = ""
-    @State private var monthlyCard: String = ""
+    @State private var drafts: [SFExpressEnvironment: SFExpressEnvDraft] = [:]
     @State private var isSecretVisible: Bool = false
     @State private var isSubmitting: Bool = false
     @State private var isTesting: Bool = false
     @State private var feedbackMessage: String?
     @State private var feedbackIsError: Bool = false
 
-    private var isEditingExisting: Bool {
-        state.sfExpressConfig.isConnected
+    private var activeSavedProfile: SFExpressEnvProfile {
+        state.sfExpressConfig.profile(for: environment)
+    }
+
+    private var currentDraft: SFExpressEnvDraft {
+        drafts[environment] ?? SFExpressEnvDraft()
+    }
+
+    private func binding<Value>(_ keyPath: WritableKeyPath<SFExpressEnvDraft, Value>) -> Binding<Value> {
+        Binding(
+            get: { (drafts[environment] ?? SFExpressEnvDraft())[keyPath: keyPath] },
+            set: { newValue in
+                var draft = drafts[environment] ?? SFExpressEnvDraft()
+                draft[keyPath: keyPath] = newValue
+                drafts[environment] = draft
+            }
+        )
     }
 
     private var canSubmit: Bool {
-        let hasPartner = !partnerId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let hasWord = !checkWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isEditingExisting
+        let hasPartner = !currentDraft.partnerId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasWord = !currentDraft.checkWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || activeSavedProfile.isConnected
         return hasPartner && hasWord && !isSubmitting && !isTesting
     }
 
@@ -10229,29 +10280,47 @@ private struct SFExpressConnectSheet: View {
 
                 HStack(spacing: 12) {
                     sfExpressBadge(size: 44, cornerRadius: 12)
-                    Text(isEditingExisting ? "编辑顺丰速运配置" : "连接顺丰速运")
+                    Text(activeSavedProfile.isConnected ? "编辑顺丰\(environment.displayName)" : "配置顺丰\(environment.displayName)")
                         .font(.title3.weight(.bold))
                         .foregroundStyle(NomiTheme.inkPrimary)
                 }
 
-                // Environment Picker
+                // Environment Picker (production & sandbox stored separately)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("接口环境")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(NomiTheme.inkSecondary)
+                    HStack {
+                        Text("接口环境")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NomiTheme.inkSecondary)
+
+                        Spacer()
+
+                        Text(activeSavedProfile.isConnected ? "已保存" : "未配置")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(activeSavedProfile.isConnected ? Color.green : NomiTheme.inkSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                (activeSavedProfile.isConnected ? Color.green : NomiTheme.hairline).opacity(0.16),
+                                in: Capsule()
+                            )
+                    }
 
                     Picker("接口环境", selection: $environment) {
                         ForEach(SFExpressEnvironment.allCases) { env in
-                            Text(env.displayName).tag(env)
+                            let saved = state.sfExpressConfig.profile(for: env).isConnected
+                            Text(saved ? "\(env.displayName) · 已保存" : env.displayName).tag(env)
                         }
                     }
                     .pickerStyle(.segmented)
+                    .onChange(of: environment) { _, _ in
+                        feedbackMessage = nil
+                    }
                 }
 
                 // Required Credentials
                 VStack(alignment: .leading, spacing: 14) {
                     fieldGroup(label: "顾客编码（Partner ID）") {
-                        TextField("例如 YXKJ_TEST", text: $partnerId)
+                        TextField("例如 YXKJ_TEST", text: binding(\.partnerId))
                             .textFieldStyle(.plain)
                             #if os(iOS)
                             .textInputAutocapitalization(.never)
@@ -10264,13 +10333,13 @@ private struct SFExpressConnectSheet: View {
                             Group {
                                 if isSecretVisible {
                                     TextField(
-                                        isEditingExisting ? "留空保持当前校验码" : "输入开放平台 CheckWord",
-                                        text: $checkWord
+                                        activeSavedProfile.isConnected ? "留空保持该环境当前校验码" : "输入开放平台 CheckWord",
+                                        text: binding(\.checkWord)
                                     )
                                 } else {
                                     SecureField(
-                                        isEditingExisting ? "留空保持当前校验码" : "输入开放平台 CheckWord",
-                                        text: $checkWord
+                                        activeSavedProfile.isConnected ? "留空保持该环境当前校验码" : "输入开放平台 CheckWord",
+                                        text: binding(\.checkWord)
                                     )
                                 }
                             }
@@ -10296,7 +10365,7 @@ private struct SFExpressConnectSheet: View {
                 // Optional Defaults
                 VStack(alignment: .leading, spacing: 14) {
                     fieldGroup(label: "默认手机尾号（选填，4 位数字，多个逗号分隔）") {
-                        TextField("例如 1234,5678", text: $defaultCheckPhone)
+                        TextField("例如 1234,5678", text: binding(\.defaultCheckPhone))
                             .textFieldStyle(.plain)
                             #if os(iOS)
                             .keyboardType(.numbersAndPunctuation)
@@ -10306,10 +10375,10 @@ private struct SFExpressConnectSheet: View {
 
                     fieldGroup(label: "月结卡号（选填）") {
                         TextField(
-                            state.sfExpressConfig.hasMonthlyCard
-                                ? "已配置 \(state.sfExpressConfig.monthlyCardMasked)，重新填写将覆盖"
+                            activeSavedProfile.hasMonthlyCard
+                                ? "已配置 \(activeSavedProfile.monthlyCardMasked)，重新填写将覆盖"
                                 : "无月结卡号可留空",
-                            text: $monthlyCard
+                            text: binding(\.monthlyCard)
                         )
                         .textFieldStyle(.plain)
                         #if os(iOS)
@@ -10369,7 +10438,7 @@ private struct SFExpressConnectSheet: View {
                             ProgressView().controlSize(.small)
                                 .tint(NomiTheme.canvas)
                         }
-                        Text("验证并保存")
+                        Text("保存\(environment.displayName)")
                             .font(.subheadline.weight(.semibold))
                     }
                     .foregroundStyle(NomiTheme.canvas)
@@ -10388,10 +10457,18 @@ private struct SFExpressConnectSheet: View {
             .background(NomiTheme.canvas.opacity(0.96))
         }
         .onAppear {
-            let cfg = state.sfExpressConfig
-            partnerId = cfg.partnerId
-            environment = cfg.environment
-            defaultCheckPhone = cfg.defaultCheckPhone
+            environment = initialEnvironment
+            var loaded: [SFExpressEnvironment: SFExpressEnvDraft] = [:]
+            for env in SFExpressEnvironment.allCases {
+                let p = state.sfExpressConfig.profile(for: env)
+                loaded[env] = SFExpressEnvDraft(
+                    partnerId: p.partnerId,
+                    checkWord: "",
+                    defaultCheckPhone: p.defaultCheckPhone,
+                    monthlyCard: ""
+                )
+            }
+            drafts = loaded
         }
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 540)
@@ -10421,9 +10498,10 @@ private struct SFExpressConnectSheet: View {
         isTesting = true
         feedbackMessage = nil
         defer { isTesting = false }
+        let draft = currentDraft
         let res = await state.testSFExpressConnection(
-            partnerId: partnerId.trimmingCharacters(in: .whitespacesAndNewlines),
-            checkWord: checkWord.trimmingCharacters(in: .whitespacesAndNewlines),
+            partnerId: draft.partnerId.trimmingCharacters(in: .whitespacesAndNewlines),
+            checkWord: draft.checkWord.trimmingCharacters(in: .whitespacesAndNewlines),
             environment: environment
         )
         feedbackIsError = !res.ok
@@ -10434,12 +10512,13 @@ private struct SFExpressConnectSheet: View {
         isSubmitting = true
         feedbackMessage = nil
         defer { isSubmitting = false }
+        let draft = currentDraft
         let res = await state.connectSFExpress(
-            partnerId: partnerId.trimmingCharacters(in: .whitespacesAndNewlines),
-            checkWord: checkWord.trimmingCharacters(in: .whitespacesAndNewlines),
+            partnerId: draft.partnerId.trimmingCharacters(in: .whitespacesAndNewlines),
+            checkWord: draft.checkWord.trimmingCharacters(in: .whitespacesAndNewlines),
             environment: environment,
-            defaultCheckPhone: defaultCheckPhone.trimmingCharacters(in: .whitespacesAndNewlines),
-            monthlyCard: monthlyCard.trimmingCharacters(in: .whitespacesAndNewlines)
+            defaultCheckPhone: draft.defaultCheckPhone.trimmingCharacters(in: .whitespacesAndNewlines),
+            monthlyCard: draft.monthlyCard.trimmingCharacters(in: .whitespacesAndNewlines)
         )
         if res.ok {
             dismiss()
@@ -10453,7 +10532,7 @@ private struct SFExpressConnectSheet: View {
 
 private struct SFExpressManageSheet: View {
     @Bindable var state: NomiAppState
-    var onEditConfig: () -> Void
+    var onEditConfig: (SFExpressEnvironment) -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var isTesting: Bool = false
@@ -10474,18 +10553,18 @@ private struct SFExpressManageSheet: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("顺丰速运")
                                 .font(.headline)
-                            Text(config.partnerId)
+                            Text(config.partnerId.isEmpty ? "\(config.environment.displayName)未配置" : config.partnerId)
                                 .font(.caption.monospaced())
                                 .foregroundStyle(NomiTheme.inkSecondary)
                         }
                         Spacer()
-                        Text(config.isEnabled ? "已开启" : "已暂停")
+                        Text(config.isConnected ? (config.isEnabled ? "已开启" : "已暂停") : "未配置")
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(config.isEnabled ? Color.green : Color.orange)
+                            .foregroundStyle(config.isConnected && config.isEnabled ? Color.green : Color.orange)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .background(
-                                (config.isEnabled ? Color.green : Color.orange).opacity(0.14),
+                                (config.isConnected && config.isEnabled ? Color.green : Color.orange).opacity(0.14),
                                 in: Capsule()
                             )
                     }
@@ -10498,20 +10577,24 @@ private struct SFExpressManageSheet: View {
                         }
                     ))
                     .tint(NomiTheme.accent)
+                    .disabled(!config.isConnected)
 
-                    Picker("接口环境", selection: Binding(
+                    Picker("当前环境", selection: Binding(
                         get: { config.environment },
                         set: { newEnv in
+                            testFeedback = nil
                             Task { await state.updateSFExpressEnvironment(newEnv) }
                         }
                     )) {
                         ForEach(SFExpressEnvironment.allCases) { env in
-                            Text(env.displayName).tag(env)
+                            let ready = config.profile(for: env).isConnected
+                            Text(ready ? "\(env.displayName)（已配置）" : "\(env.displayName)（未配置）").tag(env)
                         }
                     }
                 }
 
-                Section("配置信息") {
+                Section("\(config.environment.displayName)配置") {
+                    LabeledContent("顾客编码", value: config.partnerId.isEmpty ? "未配置" : config.partnerId)
                     LabeledContent("默认手机尾号", value: config.defaultCheckPhone.isEmpty ? "未设置" : config.defaultCheckPhone)
                     LabeledContent("月结卡号", value: config.hasMonthlyCard ? config.monthlyCardMasked : "未设置")
                     LabeledContent("追踪包裹", value: "\(config.trackedParcelCount) 件（在途 \(config.activeParcelCount)）")
@@ -10526,28 +10609,30 @@ private struct SFExpressManageSheet: View {
                 }
 
                 Section {
-                    Button {
-                        Task { await runTest() }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            if isTesting {
-                                ProgressView().controlSize(.small)
-                                Text("正在测试连接...")
-                            } else {
-                                Text("测试连接")
+                    if config.isConnected {
+                        Button {
+                            Task { await runTest() }
+                        } label: {
+                            HStack {
+                                Spacer()
+                                if isTesting {
+                                    ProgressView().controlSize(.small)
+                                    Text("正在测试连接...")
+                                } else {
+                                    Text("测试\(config.environment.displayName)连接")
+                                }
+                                Spacer()
                             }
-                            Spacer()
                         }
+                        .disabled(isTesting)
                     }
-                    .disabled(isTesting)
 
                     Button {
-                        onEditConfig()
+                        onEditConfig(config.environment)
                     } label: {
                         HStack {
                             Spacer()
-                            Text("编辑配置")
+                            Text(config.isConnected ? "编辑\(config.environment.displayName)配置" : "配置\(config.environment.displayName)")
                             Spacer()
                         }
                     }
@@ -10578,15 +10663,29 @@ private struct SFExpressManageSheet: View {
                 isPresented: $showDisconnectConfirm,
                 titleVisibility: .visible
             ) {
-                Button("断开连接", role: .destructive) {
-                    Task {
-                        await state.deleteSFExpressConfig()
-                        dismiss()
+                if config.connectedEnvironmentCount > 1 && config.isConnected {
+                    Button("仅断开\(config.environment.displayName)", role: .destructive) {
+                        Task {
+                            await state.deleteSFExpressConfig(environment: config.environment)
+                        }
+                    }
+                    Button("断开全部环境", role: .destructive) {
+                        Task {
+                            await state.deleteSFExpressConfig(environment: nil)
+                            dismiss()
+                        }
+                    }
+                } else {
+                    Button("断开连接", role: .destructive) {
+                        Task {
+                            await state.deleteSFExpressConfig(environment: nil)
+                            dismiss()
+                        }
                     }
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("断开后将立即删除已加密保存的校验码与月结卡号。")
+                Text("断开后将立即删除对应环境已加密保存的校验码与月结卡号。")
             }
         }
         #if os(macOS)
@@ -10598,7 +10697,7 @@ private struct SFExpressManageSheet: View {
         isTesting = true
         testFeedback = nil
         defer { isTesting = false }
-        let res = await state.testSFExpressConnection()
+        let res = await state.testSFExpressConnection(environment: config.environment)
         testIsError = !res.ok
         testFeedback = res.message
     }
