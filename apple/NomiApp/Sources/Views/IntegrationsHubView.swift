@@ -9902,6 +9902,7 @@ private struct SFExpressIntegrationDetailView: View {
                             }
                         }
                         .pickerStyle(.segmented)
+                        .labelsHidden()
                         .frame(maxWidth: 280)
 
                         HStack(spacing: 10) {
@@ -10312,6 +10313,7 @@ private struct SFExpressConnectSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    .labelsHidden()
                     .onChange(of: environment) { _, _ in
                         feedbackMessage = nil
                     }
@@ -10364,8 +10366,8 @@ private struct SFExpressConnectSheet: View {
 
                 // Optional Defaults
                 VStack(alignment: .leading, spacing: 14) {
-                    fieldGroup(label: "默认手机尾号（选填，4 位数字，多个逗号分隔）") {
-                        TextField("例如 1234,5678", text: binding(\.defaultCheckPhone))
+                    fieldGroup(label: "默认手机号（选填，多个逗号分隔）") {
+                        TextField("例如 13800138000", text: binding(\.defaultCheckPhone))
                             .textFieldStyle(.plain)
                             #if os(iOS)
                             .keyboardType(.numbersAndPunctuation)
@@ -10595,7 +10597,7 @@ private struct SFExpressManageSheet: View {
 
                 Section("\(config.environment.displayName)配置") {
                     LabeledContent("顾客编码", value: config.partnerId.isEmpty ? "未配置" : config.partnerId)
-                    LabeledContent("默认手机尾号", value: config.defaultCheckPhone.isEmpty ? "未设置" : config.defaultCheckPhone)
+                    LabeledContent("默认手机号", value: config.defaultCheckPhone.isEmpty ? "未设置" : config.defaultCheckPhone)
                     LabeledContent("月结卡号", value: config.hasMonthlyCard ? config.monthlyCardMasked : "未设置")
                     LabeledContent("追踪包裹", value: "\(config.trackedParcelCount) 件（在途 \(config.activeParcelCount)）")
                 }

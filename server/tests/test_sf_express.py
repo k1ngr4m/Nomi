@@ -27,7 +27,10 @@ def test_sanitizers_and_digest() -> None:
     assert sfs.sanitize_check_word(f'"{FAKE_CHECK_WORD}"') == FAKE_CHECK_WORD
     assert sfs.sanitize_environment("SANDBOX") == "sandbox"
     assert sfs.sanitize_environment("production") == "production"
-    assert sfs.sanitize_check_phone_list("1234，5678 13800139999") == "1234,5678,9999"
+    assert sfs.sanitize_check_phone_list("1234，5678 13800139999") == "1234,5678,13800139999"
+    assert sfs.sanitize_check_phone_list("+86-17606745824") == "17606745824"
+    assert sfs.extract_phone_last4("1234,17606745824") == "1234,5824"
+    assert sfs.extract_full_phones("1234,17606745824") == ["17606745824"]
     assert sfs.mask_monthly_card(FAKE_MONTHLY_CARD) == "755****4567"
     assert sfs.normalize_waybill_no(" sf 1011603494291 ") == FAKE_WAYBILL_ACTIVE
 
@@ -49,11 +52,25 @@ def test_sanitizers_and_digest() -> None:
 
 def test_intent_detection() -> None:
     assert sfs.is_sf_express_related_turn("帮我查一下 SF1011603494291 到哪了") is True
+    assert sfs.is_sf_express_related_turn("SF1583550484706预计什么时候派送") is True
+    assert sfs.is_sf_express_related_turn("查SF1583550484706") is True
     assert sfs.is_sf_express_related_turn("顺丰从深圳寄到北京多少钱") is True
     assert sfs.is_sf_express_related_turn("我最近的快递更新了吗") is True
     assert sfs.is_sf_express_related_turn("今天天气怎么样") is False
     assert (
         sfs.is_sf_express_related_turn("尾号是 8899", last_turn_used_sf=True) is True
+    )
+    assert (
+        sfs.is_sf_express_related_turn("手机号是17606745824", last_turn_used_sf=True)
+        is True
+    )
+    assert (
+        sfs.is_sf_express_related_turn(
+            "不要用尾号 用完整的",
+            recent_messages=[("user", "SF1583550484706预计什么时候派送")],
+            last_turn_used_sf=False,
+        )
+        is True
     )
 
 
@@ -312,14 +329,14 @@ async def test_sf_express_query_suite_tracking_and_chat_planner(
     monkeypatch.setattr(sfs.SfExpressClient, "fetch_access_token", fake_fetch_token)
     monkeypatch.setattr(sfs.SfExpressClient, "call_service", fake_call_service)
 
-    # Connect first
+    # Connect first with a full default phone number
     conn = await client.post(
         "/api/sf-express/connect",
         json={
             "partner_id": FAKE_PARTNER_ID,
             "check_word": FAKE_CHECK_WORD,
             "environment": "production",
-            "default_check_phone": "4321",
+            "default_check_phone": "17606745824",
         },
     )
     assert conn.status_code == 200
@@ -392,9 +409,22 @@ async def test_sf_express_query_suite_tracking_and_chat_planner(
     assert "顺丰特快" in context_text
     assert "¥23" in context_text
 
-    # Verify default checkPhoneNo was automatically injected
+    # Verify route search receives last 4 digits while promise-time receives full phone number
     route_call = next(payload for code, payload in service_calls if code == sfs.SERVICE_SEARCH_ROUTES)
-    assert route_call["checkPhoneNo"] == "4321"
+    assert route_call["checkPhoneNo"] == "5824"
+    prom_call = next(payload for code, payload in service_calls if code == sfs.SERVICE_SEARCH_PROMITM)
+    assert prom_call["checkType"] == 1
+    assert prom_call["checkNos"] == ["17606745824"]
+
+    # Verify suffix-only config without monthly card rejects promise-time with clear prompt
+    await client.put("/api/sf-express/config", json={"default_check_phone": "5824"})
+    async with session_factory() as db:
+        cfg_suffix = await sfs.get_sf_express_stored_config(db, user_id)
+        with pytest.raises(sfs.SfExpressError, match="完整手机号"):
+            await sfs.query_sf_promise_time(
+                db, user_id, cfg_suffix, waybill_no="SF9999999999999", check_phone_no="5824"
+            )
+    await client.put("/api/sf-express/config", json={"default_check_phone": "17606745824"})
 
     # Verify parcels were automatically saved in tracking book
     parcels_res = await client.get("/api/sf-express/parcels")

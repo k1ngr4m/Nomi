@@ -101,8 +101,11 @@ TOKEN_REFRESH_BUFFER_SECONDS = 300
 # Process-level OAuth2 token cache keyed by (env, partner_id, secret_sha256_prefix)
 _ACCESS_TOKEN_CACHE: dict[tuple[str, str, str], tuple[str, float]] = {}
 
-_WAYBILL_RE = re.compile(r"\bSF\d{10,16}\b", re.IGNORECASE)
+_WAYBILL_RE = re.compile(r"(?<![A-Za-z0-9])SF\d{10,16}(?!\d)", re.IGNORECASE)
 _FOUR_DIGITS_RE = re.compile(r"^\d{4}$")
+_FULL_PHONE_RE = re.compile(r"^\d{7,15}$")
+_INLINE_PHONE_RE = re.compile(r"(?<!\d)\d{7,15}(?!\d)")
+_INLINE_FOUR_DIGITS_RE = re.compile(r"(?<!\d)\d{4}(?!\d)")
 _MONTHLY_CARD_RE = re.compile(r"^[A-Za-z0-9_-]{4,40}$")
 _PARTNER_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,100}$")
 
@@ -155,11 +158,16 @@ _PARCEL_INTENT_KEYWORDS = (
     "物流状态",
     "派送时间",
     "预计派送",
+    "派送",
     "几点派送",
     "几点送到",
     "什么时候送到",
+    "预计送达",
     "几号能到",
     "几天能到",
+    "已签收",
+    "签收了吗",
+    "揽收",
     "快递运费",
     "寄快递多少钱",
     "寄件多少钱",
@@ -207,16 +215,16 @@ _SF_TOOL_SPECS: list[dict[str, Any]] = [
         "description": "查询顺丰运单的实时物流轨迹（EXP_RECE_SEARCH_ROUTES），单次最多 10 个单号，并自动保存到本地包裹追踪列表。",
         "parameters": {
             "tracking_numbers": "必填，字符串数组，顺丰运单号列表（如 ['SF1234567890123']，最多 10 个）",
-            "check_phone_no": "可选，收/寄件人手机号后 4 位（多个可用英文逗号分隔）；未传时自动使用用户已配置的默认手机尾号",
+            "check_phone_no": "可选，收/寄件人手机号或后 4 位（多个可用英文逗号分隔，传入完整手机号时系统会自动取后 4 位）；未传时自动使用用户已配置的默认手机号",
             "labels": "可选，对象映射 {运单号: 备注名}，例如用户提到“查一下我买的耳机 SF123...”时可记录备注",
         },
     },
     {
         "name": "search_promise_time",
-        "description": "查询顺丰运单的预计派送/承诺送达时间（EXP_RECE_SEARCH_PROMITM）。",
+        "description": "查询顺丰运单的预计派送/承诺送达时间（EXP_RECE_SEARCH_PROMITM）。注意：顺丰此接口按电话校验时必须传入完整手机号（如 13800138000），不支持仅传后 4 位。",
         "parameters": {
             "waybill_no": "必填，顺丰运单号",
-            "check_phone_no": "可选，收/寄件人手机号后 4 位；未传时自动使用默认手机尾号或月结卡号",
+            "check_phone_no": "可选，收/寄件人完整手机号（如 13800138000，多个可用英文逗号分隔；切勿截断为后 4 位）；未传时自动使用配置中的完整默认手机号或月结卡号",
         },
     },
     {
@@ -435,7 +443,11 @@ def sanitize_environment(raw: str | None) -> SFEnvironment:
 
 
 def sanitize_check_phone_list(raw: str | None) -> str:
-    """Normalize optional last-4-digit phone verification values (comma separated)."""
+    """Normalize optional phone verification values (full 7-15 digit phone or 4-digit suffix, comma separated).
+
+    Full phone numbers are preserved intact because `EXP_RECE_SEARCH_PROMITM` requires full phone numbers,
+    while `EXP_RECE_SEARCH_ROUTES` extracts the last 4 digits automatically.
+    """
     text = (raw or "").strip()
     if not text:
         return ""
@@ -443,15 +455,46 @@ def sanitize_check_phone_list(raw: str | None) -> str:
     normalized: list[str] = []
     seen: set[str] = set()
     for part in parts:
-        digits = part[-4:] if part.isdigit() and len(part) >= 7 else part
-        if not _FOUR_DIGITS_RE.match(digits):
+        cleaned = re.sub(r"[-()（）+]", "", part)
+        if cleaned.startswith("86") and len(cleaned) == 13:
+            cleaned = cleaned[2:]
+        if not (_FULL_PHONE_RE.match(cleaned) or _FOUR_DIGITS_RE.match(cleaned)):
             raise SfExpressError(
-                f"手机尾号「{part}」格式无效：请填写 4 位数字（多个号码用逗号隔开，如 1234,5678）。"
+                f"手机号「{part}」格式无效：请填写完整手机号（如 13800138000）或 4 位尾号（多个用逗号隔开）。"
             )
-        if digits not in seen:
-            seen.add(digits)
-            normalized.append(digits)
+        if cleaned not in seen:
+            seen.add(cleaned)
+            normalized.append(cleaned)
     return ",".join(normalized[:5])
+
+
+def extract_phone_last4(phone_list_str: str) -> str:
+    """Convert a comma-separated list of full phones / 4-digit suffixes into unique last-4 suffixes for route search."""
+    if not phone_list_str:
+        return ""
+    parts = [p.strip() for p in phone_list_str.split(",") if p.strip()]
+    suffixes: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        suffix = part[-4:] if len(part) >= 4 else part
+        if _FOUR_DIGITS_RE.match(suffix) and suffix not in seen:
+            seen.add(suffix)
+            suffixes.append(suffix)
+    return ",".join(suffixes[:5])
+
+
+def extract_full_phones(phone_list_str: str) -> list[str]:
+    """Return full phone numbers (7-15 digits) suitable for `EXP_RECE_SEARCH_PROMITM` checkNos."""
+    if not phone_list_str:
+        return []
+    result: list[str] = []
+    seen: set[str] = set()
+    for part in phone_list_str.split(","):
+        cleaned = part.strip()
+        if _FULL_PHONE_RE.match(cleaned) and cleaned not in seen:
+            seen.add(cleaned)
+            result.append(cleaned)
+    return result
 
 
 def sanitize_monthly_card(raw: str | None) -> str:
@@ -1323,7 +1366,9 @@ async def query_sf_routes(
             "methodType": "1",
         }
         if effective_phone:
-            msg_data["checkPhoneNo"] = effective_phone
+            route_check_phone = extract_phone_last4(effective_phone)
+            if route_check_phone:
+                msg_data["checkPhoneNo"] = route_check_phone
 
         resp_data = await client.call_service(SERVICE_SEARCH_ROUTES, msg_data)
         route_resps = resp_data.get("routeResps")
@@ -1373,31 +1418,44 @@ async def query_sf_promise_time(
     waybill_no: str,
     check_phone_no: str = "",
 ) -> dict[str, Any]:
-    """Query `EXP_RECE_SEARCH_PROMITM` for promised/estimated delivery time."""
-    clean_no = normalize_waybill_no(waybill_no)
-    phone_str = sanitize_check_phone_list(check_phone_no) if check_phone_no else ""
-    if not phone_str:
-        res = await db.execute(
-            select(SfExpressParcel).where(
-                SfExpressParcel.user_id == user_id,
-                SfExpressParcel.waybill_no == clean_no,
-            )
-        )
-        parcel = res.scalar_one_or_none()
-        if parcel and parcel.check_phone:
-            phone_str = parcel.check_phone
-        else:
-            phone_str = cfg.default_check_phone
+    """Query `EXP_RECE_SEARCH_PROMITM` for promised/estimated delivery time.
 
-    if phone_str:
+    SF Express `EXP_RECE_SEARCH_PROMITM` requires full phone numbers when `checkType == 1`
+    (4-digit suffixes fail verification) or a monthly card when `checkType == 2`.
+    """
+    clean_no = normalize_waybill_no(waybill_no)
+    phone_override = sanitize_check_phone_list(check_phone_no) if check_phone_no else ""
+    candidate_phones: list[str] = []
+    if phone_override:
+        candidate_phones.append(phone_override)
+    res = await db.execute(
+        select(SfExpressParcel).where(
+            SfExpressParcel.user_id == user_id,
+            SfExpressParcel.waybill_no == clean_no,
+        )
+    )
+    parcel = res.scalar_one_or_none()
+    if parcel and parcel.check_phone:
+        candidate_phones.append(parcel.check_phone)
+    if cfg.default_check_phone:
+        candidate_phones.append(cfg.default_check_phone)
+
+    full_phones = extract_full_phones(",".join(candidate_phones))
+    has_only_suffix = bool(candidate_phones) and not full_phones
+
+    if full_phones:
         check_type = 1
-        check_nos = [p for p in phone_str.split(",") if p]
+        check_nos = full_phones
     elif cfg.monthly_card:
         check_type = 2
         check_nos = [cfg.monthly_card]
+    elif has_only_suffix:
+        raise SfExpressError(
+            "顺丰预计派送时间接口（EXP_RECE_SEARCH_PROMITM）需要收/寄件人的完整手机号（不能仅用后 4 位）或月结卡号，请提供完整手机号，或在顺丰设置中填写完整默认手机号。"
+        )
     else:
         raise SfExpressError(
-            "查询预计派送时间需要收/寄件人手机号后 4 位或月结卡号，请提供手机尾号或在顺丰连接器设置中配置默认尾号。"
+            "查询预计派送时间需要收/寄件人的完整手机号或月结卡号，请提供完整手机号，或在顺丰连接器设置中配置默认手机号。"
         )
 
     client = SfExpressClient(
@@ -1419,23 +1477,23 @@ async def query_sf_promise_time(
         or resp_data.get("deliverTm")
         or ""
     ).strip()
+    latest_delivery_tm = str(
+        resp_data.get("latestDeliveryTm")
+        or resp_data.get("latest_delivery_tm")
+        or ""
+    ).strip()
 
-    if promise_tm:
-        res = await db.execute(
-            select(SfExpressParcel).where(
-                SfExpressParcel.user_id == user_id,
-                SfExpressParcel.waybill_no == clean_no,
-            )
-        )
-        row = res.scalar_one_or_none()
-        if row is not None:
-            row.promise_time = promise_tm[:40]
-            row.updated_at = datetime.now(timezone.utc)
-            await db.commit()
+    if promise_tm and parcel is not None:
+        parcel.promise_time = promise_tm[:40]
+        if phone_override and extract_full_phones(phone_override):
+            parcel.check_phone = phone_override[:64]
+        parcel.updated_at = datetime.now(timezone.utc)
+        await db.commit()
 
     return {
         "waybill_no": clean_no,
         "promise_time": promise_tm,
+        "latest_delivery_time": latest_delivery_tm,
         "raw": resp_data,
     }
 
@@ -1696,13 +1754,22 @@ def is_sf_express_related_turn(
     if any(kw in lower for kw in _PARCEL_INTENT_KEYWORDS):
         return True
 
-    if last_turn_used_sf:
+    recent_has_sf = bool(
+        recent_messages
+        and any(
+            _WAYBILL_RE.search(msg)
+            or any(kw in msg.lower() for kw in _SF_STRONG_KEYWORDS)
+            for _, msg in recent_messages[-4:]
+        )
+    )
+    if last_turn_used_sf or recent_has_sf:
         if len(text) <= 80 and (
             any(h in lower for h in _FOLLOWUP_HINTS)
-            or bool(re.search(r"\b\d{4}\b", text))
+            or bool(_INLINE_FOUR_DIGITS_RE.search(text))
+            or bool(_INLINE_PHONE_RE.search(text))
         ):
             return True
-        if recent_messages and len(text) <= 24:
+        if last_turn_used_sf and recent_messages and len(text) <= 24:
             return True
 
     return False
@@ -1742,7 +1809,12 @@ async def _execute_sf_tool(
             db, user_id, cfg, waybill_no=waybill, check_phone_no=phone
         )
         if res.get("promise_time"):
-            return f"运单 {res['waybill_no']} 预计派送时间：{res['promise_time']}", False
+            extra = (
+                f"（最晚派送：{res['latest_delivery_time']}）"
+                if res.get("latest_delivery_time")
+                else ""
+            )
+            return f"运单 {res['waybill_no']} 预计派送时间：{res['promise_time']}{extra}", False
         return (
             f"顺丰暂未返回运单 {res['waybill_no']} 的预计派送时间（可能尚未揽收、已签收或校验信息不匹配）。",
             False,
@@ -1880,9 +1952,9 @@ async def fetch_sf_express_context_for_chat(
     valid_tool_names = {spec["name"] for spec in _SF_TOOL_SPECS}
     env_label = "沙箱环境（返回模拟数据）" if cfg.environment == "sandbox" else "生产环境"
     phone_hint = (
-        f"已配置默认手机尾号：{cfg.default_check_phone}"
+        f"已配置默认手机号：{cfg.default_check_phone}"
         if cfg.default_check_phone
-        else "未配置默认手机尾号"
+        else "未配置默认手机号"
     )
 
     trace_entries: list[dict[str, Any]] = []
@@ -1915,7 +1987,7 @@ async def fetch_sf_express_context_for_chat(
 4. 当用户提供了顺丰运单号（如 SF...）查快递到哪了，调用 `search_routes`；如果用户同时问“大概什么时候送到 / 预计几点派送”，可以同轮或下一轮再调用 `search_promise_time`。
 5. 当用户问“我最近的顺丰快递怎么样了 / 我的包裹更新了吗 / 还有几个快递没到”，调用 `list_tracked_parcels` 且设置 `refresh_active: true`。
 6. 当用户询问两地寄顺丰的价格/运费/时效（如“深圳寄 2kg 到北京多少钱、几天到”），调用 `query_deliver_time_and_price`，注意直辖市省和市均填如 `北京市`、`上海市`。
-7. 如果用户在上一轮查单未果后本轮补充了 4 位手机尾号，请带上该 `check_phone_no` 重新调用对应运单的 `search_routes` 或 `search_promise_time`。
+7. 如果用户在上一轮查单未果后本轮补充了手机号或后 4 位，或再次询问同一运单/要求重试，**必须重新调用对应工具**，严禁因历史对话中曾失败而直接返回 done；特别注意：`search_promise_time` 必须传完整手机号，切勿截断为后 4 位。
 8. 严禁编造运单号、轨迹、派送时间或运费；不要重复调用完全相同的工具和参数。
 
 ## 最近对话
@@ -1987,11 +2059,19 @@ async def fetch_sf_express_context_for_chat(
                 except Exception as exc:
                     output_text = f"工具调用异常：{redact_secrets(str(exc), (cfg.check_word,))}"
                     is_err = True
+                elapsed_ms = int((time.monotonic() - started) * 1000)
+                logger.info(
+                    "SF Express tool=%s env=%s is_error=%s elapsed_ms=%d",
+                    t_name,
+                    cfg.environment,
+                    is_err,
+                    elapsed_ms,
+                )
                 return {
                     "tool": t_name,
                     "arguments": t_args,
                     "is_error": is_err,
-                    "elapsed_ms": int((time.monotonic() - started) * 1000),
+                    "elapsed_ms": elapsed_ms,
                     "output": output_text,
                 }
 
