@@ -92,12 +92,16 @@ def _is_unsupported_temperature_error(status_code: int, raw_body: bytes) -> bool
     return "temperature" in lowered and ("unsupported" in lowered or "not support" in lowered)
 
 
+from app.services.http_client import get_http_client, redact_secrets
+
+
 def _build_http_status_error(resp: httpx.Response, raw_body: bytes) -> httpx.HTTPStatusError:
-    detail = _extract_error_detail(raw_body)
+    detail = redact_secrets(_extract_error_detail(raw_body))
+    safe_url = redact_secrets(str(resp.request.url))
     if detail:
-        message = f"HTTP {resp.status_code} ({resp.request.url}): {detail}"
+        message = f"HTTP {resp.status_code} ({safe_url}): {detail}"
     else:
-        message = f"HTTP {resp.status_code} ({resp.request.url})"
+        message = f"HTTP {resp.status_code} ({safe_url})"
     return httpx.HTTPStatusError(message, request=resp.request, response=resp)
 
 
@@ -189,13 +193,12 @@ class LLMRouter:
             "input": text[:4000],
         }
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                resp = await client.post(url, headers=headers, json=payload)
-                resp.raise_for_status()
-                data = resp.json()
-                return data["data"][0]["embedding"]
+            resp = await get_http_client().post(url, headers=headers, json=payload, timeout=30.0)
+            resp.raise_for_status()
+            data = resp.json()
+            return data["data"][0]["embedding"]
         except Exception as exc:
-            logger.warning("Embedding request failed, falling back to FTS5: %s", exc)
+            logger.warning("Embedding request failed, falling back to FTS5: %s", redact_secrets(str(exc)))
             return None
 
     async def list_models(self, provider: ProviderSpec) -> list[str]:
@@ -203,49 +206,55 @@ class LLMRouter:
         if not provider.api_key.strip():
             return []
 
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            if provider.provider_type == "anthropic":
-                base = provider.base_url.rstrip("/") or "https://api.anthropic.com"
-                url = f"{base}/v1/models" if not base.endswith("/v1") else f"{base}/models"
-                resp = await client.get(
-                    url,
-                    headers={
-                        "x-api-key": provider.api_key,
-                        "anthropic-version": "2023-06-01",
-                    },
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                return sorted(
-                    {str(item["id"]) for item in data.get("data", []) if isinstance(item, dict) and item.get("id")}
-                )
-
-            if provider.provider_type == "gemini":
-                base = provider.base_url.rstrip("/") or "https://generativelanguage.googleapis.com/v1beta"
-                url = f"{base}/models?key={provider.api_key}"
-                resp = await client.get(url)
-                resp.raise_for_status()
-                data = resp.json()
-                models: list[str] = []
-                for item in data.get("models", []):
-                    name = str(item.get("name", ""))
-                    methods = item.get("supportedGenerationMethods", [])
-                    if "generateContent" in methods and name:
-                        models.append(name.removeprefix("models/"))
-                return sorted(set(models))
-
-            # openai_compatible
-            base = provider.base_url.rstrip("/") or "https://api.openai.com/v1"
-            url = f"{base}/models"
+        client = get_http_client()
+        if provider.provider_type == "anthropic":
+            base = provider.base_url.rstrip("/") or "https://api.anthropic.com"
+            url = f"{base}/v1/models" if not base.endswith("/v1") else f"{base}/models"
             resp = await client.get(
                 url,
-                headers={"Authorization": f"Bearer {provider.api_key}"},
+                headers={
+                    "x-api-key": provider.api_key,
+                    "anthropic-version": "2023-06-01",
+                },
+                timeout=20.0,
             )
             resp.raise_for_status()
             data = resp.json()
             return sorted(
                 {str(item["id"]) for item in data.get("data", []) if isinstance(item, dict) and item.get("id")}
             )
+
+        if provider.provider_type == "gemini":
+            base = provider.base_url.rstrip("/") or "https://generativelanguage.googleapis.com/v1beta"
+            url = f"{base}/models"
+            resp = await client.get(
+                url,
+                headers={"x-goog-api-key": provider.api_key},
+                timeout=20.0,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            models: list[str] = []
+            for item in data.get("models", []):
+                name = str(item.get("name", ""))
+                methods = item.get("supportedGenerationMethods", [])
+                if "generateContent" in methods and name:
+                    models.append(name.removeprefix("models/"))
+            return sorted(set(models))
+
+        # openai_compatible
+        base = provider.base_url.rstrip("/") or "https://api.openai.com/v1"
+        url = f"{base}/models"
+        resp = await client.get(
+            url,
+            headers={"Authorization": f"Bearer {provider.api_key}"},
+            timeout=20.0,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        return sorted(
+            {str(item["id"]) for item in data.get("data", []) if isinstance(item, dict) and item.get("id")}
+        )
 
     @staticmethod
     def _format_openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -292,9 +301,11 @@ class LLMRouter:
         if _supports_custom_temperature(provider.chat_model):
             payload["temperature"] = temperature
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            for attempt in range(2):
-                async with client.stream("POST", url, headers=headers, json=payload) as resp:
+        client = get_http_client()
+        for attempt in range(2):
+            async with client.stream(
+                "POST", url, headers=headers, json=payload, timeout=self.timeout
+            ) as resp:
                     if resp.is_error:
                         raw_body = await resp.aread()
                         if (
@@ -390,8 +401,10 @@ class LLMRouter:
         if system_parts:
             payload["system"] = "\n\n".join(system_parts)
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            async with client.stream("POST", url, headers=headers, json=payload) as resp:
+        client = get_http_client()
+        async with client.stream(
+            "POST", url, headers=headers, json=payload, timeout=self.timeout
+        ) as resp:
                 if resp.is_error:
                     raise _build_http_status_error(resp, await resp.aread())
                 async for line in resp.aiter_lines():
@@ -436,7 +449,7 @@ class LLMRouter:
         temperature: float,
     ) -> AsyncGenerator[str, None]:
         base = provider.base_url.rstrip("/") or "https://generativelanguage.googleapis.com/v1beta"
-        url = f"{base}/models/{provider.chat_model}:streamGenerateContent?alt=sse&key={provider.api_key}"
+        url = f"{base}/models/{provider.chat_model}:streamGenerateContent?alt=sse"
         system_parts = [str(m["content"]) for m in messages if m["role"] == "system"]
         contents = []
         for m in messages:
@@ -452,8 +465,14 @@ class LLMRouter:
         if system_parts:
             payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            async with client.stream("POST", url, json=payload) as resp:
+        client = get_http_client()
+        async with client.stream(
+            "POST",
+            url,
+            headers={"x-goog-api-key": provider.api_key, "Content-Type": "application/json"},
+            json=payload,
+            timeout=self.timeout,
+        ) as resp:
                 if resp.is_error:
                     raise _build_http_status_error(resp, await resp.aread())
                 async for line in resp.aiter_lines():

@@ -11,6 +11,7 @@ from email.utils import parsedate_to_datetime
 from html import unescape
 from zoneinfo import ZoneInfo
 
+from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +23,11 @@ from app.schemas import (
     EmailTestResponse,
     SyncedEmailOut,
 )
+from app.services.crypto import decrypt_secret, encrypt_secret
+from app.services.http_client import validate_public_host
+
+if "ID" not in imaplib.Commands:
+    imaplib.Commands["ID"] = ("AUTH", "SELECTED")
 
 logger = logging.getLogger(__name__)
 HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -131,7 +137,6 @@ def _connect_imap(
     # 163/126/yeah.net IMAP servers require RFC 2971 ID command right after login
     if any(dom in host.lower() for dom in ("163.com", "126.com", "yeah.net")):
         try:
-            imaplib.Commands["ID"] = ("AUTH", "SELECTED")
             conn._simple_command("ID", '("name" "Nomi" "version" "0.1.0" "vendor" "Nomi")')
         except Exception:
             pass
@@ -258,6 +263,16 @@ async def upsert_email_account(
             )
         )
         account = res.scalar_one_or_none()
+        if account is None:
+            raise HTTPException(status_code=404, detail="邮箱账号不存在")
+
+    imap_host = payload.imap_host.strip()
+    lower_host = imap_host.lower().rstrip(".")
+    if (
+        lower_host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal")
+        or lower_host.endswith((".local", ".internal", ".localhost"))
+    ):
+        raise HTTPException(status_code=400, detail="不允许配置内网或本地 IMAP 地址")
 
     username = payload.username.strip() or payload.email_address.strip()
     if account is None:
@@ -265,10 +280,10 @@ async def upsert_email_account(
             user_id=user_id,
             name=payload.name.strip(),
             email_address=payload.email_address.strip(),
-            imap_host=payload.imap_host.strip(),
+            imap_host=imap_host,
             imap_port=payload.imap_port,
             username=username,
-            password=payload.password.strip(),
+            password=encrypt_secret(payload.password.strip()),
             use_ssl=payload.use_ssl,
             folder=payload.folder.strip() or "INBOX",
             is_enabled=payload.is_enabled,
@@ -277,11 +292,11 @@ async def upsert_email_account(
     else:
         account.name = payload.name.strip()
         account.email_address = payload.email_address.strip()
-        account.imap_host = payload.imap_host.strip()
+        account.imap_host = imap_host
         account.imap_port = payload.imap_port
         account.username = username
         if payload.password.strip():
-            account.password = payload.password.strip()
+            account.password = encrypt_secret(payload.password.strip())
         account.use_ssl = payload.use_ssl
         account.folder = payload.folder.strip() or "INBOX"
         account.is_enabled = payload.is_enabled
@@ -324,14 +339,19 @@ async def test_email_account(
     acc = res.scalar_one_or_none()
     if acc is None:
         return None
-    if not acc.password.strip():
+    plain_password = decrypt_secret(acc.password)
+    if not plain_password.strip():
         return EmailTestResponse(ok=False, message="尚未配置授权码/密码")
+    try:
+        await validate_public_host(acc.imap_host, acc.imap_port)
+    except ValueError as exc:
+        return EmailTestResponse(ok=False, message=f"IMAP 地址校验失败：{exc}")
     return await asyncio.to_thread(
         _test_imap_sync,
         acc.imap_host,
         acc.imap_port,
         acc.username or acc.email_address,
-        acc.password,
+        plain_password,
         acc.use_ssl,
         acc.folder or "INBOX",
     )
@@ -357,63 +377,80 @@ async def sync_email_accounts(
     fetched_total = 0
     errors: list[str] = []
 
-    for acc in accounts:
-        if not acc.password.strip():
-            acc.last_error = "未配置邮箱授权码/密码"
+    sem = asyncio.Semaphore(5)
+
+    async def _fetch_for_account(acc: EmailAccount) -> tuple[EmailAccount, list[dict] | None, str | None]:
+        plain_password = decrypt_secret(acc.password)
+        if not plain_password.strip():
+            return acc, None, "未配置邮箱授权码/密码"
+        async with sem:
+            try:
+                await validate_public_host(acc.imap_host, acc.imap_port)
+                fetched = await asyncio.to_thread(
+                    _fetch_recent_imap_sync,
+                    acc.imap_host,
+                    acc.imap_port,
+                    acc.username or acc.email_address,
+                    plain_password,
+                    acc.use_ssl,
+                    acc.folder or "INBOX",
+                    limit_per_account,
+                )
+                return acc, fetched, None
+            except Exception as exc:
+                logger.warning("Email sync failed for %s: %s", acc.email_address, exc)
+                return acc, None, str(exc)
+
+    fetch_results = await asyncio.gather(*(_fetch_for_account(acc) for acc in accounts))
+
+    for acc, fetched, err in fetch_results:
+        if err is not None or fetched is None:
+            acc.last_error = err or "同步失败"
             errors.append(f"{acc.name}: {acc.last_error}")
+            await db.commit()
             continue
-        try:
-            fetched = await asyncio.to_thread(
-                _fetch_recent_imap_sync,
-                acc.imap_host,
-                acc.imap_port,
-                acc.username or acc.email_address,
-                acc.password,
-                acc.use_ssl,
-                acc.folder or "INBOX",
-                limit_per_account,
+
+        now = datetime.now(timezone.utc)
+        uids = [item["message_uid"] for item in fetched if item.get("message_uid")]
+        existing_by_uid: dict[str, SyncedEmail] = {}
+        if uids:
+            ex_res = await db.execute(
+                select(SyncedEmail).where(
+                    SyncedEmail.account_id == acc.id,
+                    SyncedEmail.message_uid.in_(uids),
+                )
             )
-            now = datetime.now(timezone.utc)
-            for item in fetched:
-                ex_res = await db.execute(
-                    select(SyncedEmail).where(
-                        SyncedEmail.account_id == acc.id,
-                        SyncedEmail.message_uid == item["message_uid"],
+            existing_by_uid = {row.message_uid: row for row in ex_res.scalars().all()}
+
+        for item in fetched:
+            existing = existing_by_uid.get(item["message_uid"])
+            if existing is None:
+                db.add(
+                    SyncedEmail(
+                        user_id=acc.user_id,
+                        account_id=acc.id,
+                        message_uid=item["message_uid"],
+                        subject=item["subject"],
+                        sender=item["sender"],
+                        received_at=item["received_at"],
+                        snippet=item["snippet"],
+                        is_unread=item["is_unread"],
+                        synced_at=now,
                     )
                 )
-                existing = ex_res.scalar_one_or_none()
-                if existing is None:
-                    db.add(
-                        SyncedEmail(
-                            user_id=acc.user_id,
-                            account_id=acc.id,
-                            message_uid=item["message_uid"],
-                            subject=item["subject"],
-                            sender=item["sender"],
-                            received_at=item["received_at"],
-                            snippet=item["snippet"],
-                            is_unread=item["is_unread"],
-                            synced_at=now,
-                        )
-                    )
-                else:
-                    existing.user_id = acc.user_id
-                    existing.subject = item["subject"]
-                    existing.sender = item["sender"]
-                    existing.received_at = item["received_at"]
-                    existing.snippet = item["snippet"]
-                    existing.is_unread = item["is_unread"]
-                    existing.synced_at = now
-            acc.last_synced_at = now
-            acc.last_error = ""
-            synced_accounts += 1
-            fetched_total += len(fetched)
-        except Exception as exc:
-            logger.warning("Email sync failed for %s: %s", acc.email_address, exc)
-            acc.last_error = str(exc)
-            errors.append(f"{acc.name}: {exc}")
-
-    await db.commit()
+            else:
+                existing.user_id = acc.user_id
+                existing.subject = item["subject"]
+                existing.sender = item["sender"]
+                existing.received_at = item["received_at"]
+                existing.snippet = item["snippet"]
+                existing.is_unread = item["is_unread"]
+                existing.synced_at = now
+        acc.last_synced_at = now
+        acc.last_error = ""
+        synced_accounts += 1
+        fetched_total += len(fetched)
+        await db.commit()
     return EmailSyncResponse(
         synced_accounts=synced_accounts,
         fetched_emails=fetched_total,

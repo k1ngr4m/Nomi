@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -8,6 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Briefing, StreamMessage
@@ -131,6 +133,30 @@ def briefing_to_out(b: Briefing) -> BriefingOut:
         is_read=b.is_read,
         generated_at=b.generated_at,
     )
+
+
+_briefing_gen_locks: dict[tuple[str, str, str], asyncio.Lock] = {}
+
+
+def _get_briefing_lock(user_id: str, day_str: str, period: str) -> asyncio.Lock:
+    if len(_briefing_gen_locks) > 512:
+        for k in list(_briefing_gen_locks.keys()):
+            if not _briefing_gen_locks[k].locked():
+                _briefing_gen_locks.pop(k, None)
+    key = (user_id, day_str, period)
+    lock = _briefing_gen_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _briefing_gen_locks[key] = lock
+    return lock
+
+
+def _event_local_dt(dt: datetime | None, tz: ZoneInfo | timezone) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc).astimezone(tz)
+    return dt.astimezone(tz)
 
 
 def _local_now(tz_name: str) -> datetime:
@@ -340,15 +366,17 @@ def _build_fallback_cards(
         )
 
         # Card 2: Tomorrow schedule preview
+        tz = now_local.tzinfo or timezone.utc
         tomorrow_events = [
             ev
             for ev in calendar_events
-            if ev.start_at is not None and ev.start_at.strftime("%Y-%m-%d") == tomorrow_str
+            if ev.start_at is not None
+            and (_event_local_dt(ev.start_at, tz).strftime("%Y-%m-%d") == tomorrow_str)  # type: ignore[union-attr]
         ]
         if tomorrow_events or calendar_events:
             target_list = tomorrow_events or calendar_events[:3]
             preview_lines = "\n".join(
-                f"· {ev.start_at.strftime('%H:%M') + ' ' if ev.start_at else ''}{ev.title}"
+                f"· {_event_local_dt(ev.start_at, tz).strftime('%H:%M') + ' ' if ev.start_at else ''}{ev.title}"  # type: ignore[union-attr]
                 for ev in target_list[:4]
             )
             cards.append(
@@ -382,9 +410,10 @@ def _build_fallback_cards(
             )
     else:
         # Morning Card 1: Schedule & Reminders
+        tz = now_local.tzinfo or timezone.utc
         if events:
             cal_lines = "、".join(
-                f"{ev.start_at.strftime('%H:%M') + ' ' if ev.start_at else ''}{ev.title}"
+                f"{_event_local_dt(ev.start_at, tz).strftime('%H:%M') + ' ' if ev.start_at else ''}{ev.title}"  # type: ignore[union-attr]
                 for ev in calendar_events[:3]
             )
             rem_lines = "、".join(r.title for r in reminders[:3])
@@ -587,6 +616,33 @@ async def generate_today_briefing(
     now_local = _local_now(prefs.timezone)
     day_str = target_date or now_local.strftime("%Y-%m-%d")
 
+    lock = _get_briefing_lock(user_id, day_str, norm_period)
+    async with lock:
+        return await _generate_today_briefing_locked(
+            db=db,
+            user_id=user_id,
+            norm_period=norm_period,
+            prefs=prefs,
+            now_local=now_local,
+            day_str=day_str,
+            force=force,
+            provider_id=provider_id,
+            router=router,
+        )
+
+
+async def _generate_today_briefing_locked(
+    db: AsyncSession,
+    user_id: str,
+    norm_period: BriefingPeriodLiteral,
+    prefs: Any,
+    now_local: datetime,
+    day_str: str,
+    force: bool,
+    provider_id: str | None,
+    router: LLMRouter,
+) -> BriefingOut:
+
     existing_res = await db.execute(
         select(Briefing).where(
             Briefing.user_id == user_id,
@@ -652,13 +708,14 @@ async def generate_today_briefing(
             briefing_preferences_prompt=prefs.briefing_preferences_prompt,
         )
         try:
+            from app.services.connector_common import extract_json_value
+
             raw = await router.complete_chat(
                 provider,
                 [{"role": "user", "content": prompt}],
                 temperature=0.4,
             )
-            match = re.search(r"\{[\s\S]*\}", raw)
-            parsed = json.loads(match.group(0)) if match else {}
+            parsed = extract_json_value(raw, dict) or {}
             title = str(parsed.get("title") or title).strip()[:120]
             raw_highlights = parsed.get("highlights")
             if isinstance(raw_highlights, list):
@@ -708,8 +765,9 @@ async def generate_today_briefing(
                 )
         else:
             if events:
+                tz = now_local.tzinfo or timezone.utc
                 highlights = highlights or [
-                    f"{ev.start_at.strftime('%H:%M') + ' ' if ev.start_at else ''}{ev.title}"
+                    f"{_event_local_dt(ev.start_at, tz).strftime('%H:%M') + ' ' if ev.start_at else ''}{ev.title}"  # type: ignore[union-attr]
                     for ev in events[:3]
                 ]
                 summary_markdown = (
@@ -759,7 +817,25 @@ async def generate_today_briefing(
         existing.is_read = False
         existing.generated_at = now
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        retry_res = await db.execute(
+            select(Briefing).where(
+                Briefing.user_id == user_id,
+                Briefing.briefing_date == day_str,
+                Briefing.period == norm_period,
+            )
+        )
+        existing = retry_res.scalar_one()
+        existing.title = title
+        existing.summary_markdown = summary_markdown
+        existing.highlights_json = json.dumps(highlights, ensure_ascii=False)
+        existing.cards_json = cards_json_str
+        existing.is_read = False
+        existing.generated_at = now
+        await db.commit()
     await db.refresh(existing)
 
     if prefs.push_webhook_url:

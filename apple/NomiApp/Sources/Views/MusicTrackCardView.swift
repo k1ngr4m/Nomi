@@ -21,10 +21,52 @@ final class MusicPlaybackController {
     private var player: AVPlayer?
     private var timeObserverToken: Any?
     private var endObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+    private var routeChangeObserver: NSObjectProtocol?
     private var statusObservation: NSKeyValueObservation?
     private var loadTask: Task<Void, Never>?
 
-    private init() {}
+    private init() {
+        #if os(iOS)
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let type = rawType.flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if type == .began {
+                    self.player?.pause()
+                    self.isPlaying = false
+                }
+            }
+        }
+        routeChangeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let rawReason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            let reason = rawReason.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if reason == .oldDeviceUnavailable {
+                    self.player?.pause()
+                    self.isPlaying = false
+                }
+            }
+        }
+        #endif
+    }
+
+    func pauseIfPlaying() {
+        if isPlaying {
+            player?.pause()
+            isPlaying = false
+        }
+    }
 
     func togglePlayback(for track: MusicTrackCard, state: NomiAppState) {
         if loadingTrackID == track.id {
@@ -109,7 +151,7 @@ final class MusicPlaybackController {
             let parsed = LrcLyricParser.parse(lyric: res.lyric, tlyric: res.tlyric)
             lyricsByTrackID[track.id] = parsed
         } catch {
-            lyricsByTrackID[track.id] = []
+            // Do not permanently cache empty lyrics on transient network error so retry remains possible
         }
     }
 
@@ -119,6 +161,9 @@ final class MusicPlaybackController {
         startAt: Double?
     ) {
         stopCurrent()
+        #if os(macOS)
+        MacVodWindowPresenter.shared.closeFloatingWindow()
+        #endif
         errorByTrackID[track.id] = nil
         loadingTrackID = track.id
         let needLyric = lyricsByTrackID[track.id] == nil

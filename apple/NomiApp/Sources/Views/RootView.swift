@@ -7,8 +7,6 @@ struct RootView: View {
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
     #endif
-    @State private var showMemories: Bool = false
-    @State private var showSettings: Bool = false
 
     var body: some View {
         Group {
@@ -24,16 +22,16 @@ struct RootView: View {
                 #endif
             }
         }
-        .sheet(isPresented: $showMemories) {
-            MemoryDrawerView(state: state)
-        }
-        #if !os(macOS)
-        .sheet(isPresented: $showSettings) {
-            SettingsView(state: state)
-        }
-        #endif
         .task {
             await state.bootstrap()
+        }
+        .onChange(of: state.isAuthenticated) { _, isAuthed in
+            if !isAuthed {
+                MusicPlaybackController.shared.stopCurrent()
+                #if os(macOS)
+                MacVodWindowPresenter.shared.closeFloatingWindow()
+                #endif
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
@@ -41,10 +39,6 @@ struct RootView: View {
             } else if newPhase == .background {
                 state.handleAppEnteredBackground()
             }
-        }
-        .onChange(of: state.navigateToStreamTrigger) { _, _ in
-            showSettings = false
-            showMemories = false
         }
     }
 

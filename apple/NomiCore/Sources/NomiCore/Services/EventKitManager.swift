@@ -3,12 +3,41 @@ import Foundation
 import EventKit
 #endif
 
+private final class EventKitObserverTokenBox: @unchecked Sendable {
+    var token: NSObjectProtocol?
+}
+
 public actor EventKitManager {
     #if canImport(EventKit)
     private let store = EKEventStore()
+    private let observerBox = EventKitObserverTokenBox()
     #endif
 
     public init() {}
+
+    public func startChangeObserver(onChanged: @escaping @Sendable () async -> Void) {
+        #if canImport(EventKit)
+        guard observerBox.token == nil else { return }
+        observerBox.token = NotificationCenter.default.addObserver(
+            forName: .EKEventStoreChanged,
+            object: nil,
+            queue: nil
+        ) { _ in
+            Task {
+                await onChanged()
+            }
+        }
+        #endif
+    }
+
+    public func stopChangeObserver() {
+        #if canImport(EventKit)
+        if let token = observerBox.token {
+            NotificationCenter.default.removeObserver(token)
+            observerBox.token = nil
+        }
+        #endif
+    }
 
     public func authorizationStates() -> (calendar: DeviceSystemAuthStatus, reminders: DeviceSystemAuthStatus) {
         #if canImport(EventKit)
@@ -54,9 +83,9 @@ public actor EventKitManager {
     #if canImport(EventKit)
     private static func mapEKStatus(_ status: EKAuthorizationStatus) -> DeviceSystemAuthStatus {
         switch status {
-        case .fullAccess, .writeOnly:
+        case .fullAccess:
             return .authorized
-        case .denied:
+        case .writeOnly, .denied:
             return .denied
         case .restricted:
             return .restricted
@@ -252,8 +281,8 @@ public actor EventKitManager {
             }
 
             let completedPred = store.predicateForCompletedReminders(
-                withCompletionDateStarting: nil,
-                ending: nil,
+                withCompletionDateStarting: windowStartDate,
+                ending: now,
                 calendars: nil
             )
             let completedMapped: (samples: [CompletedReminderSamplePayload], counts: [String: Int]) = await withCheckedContinuation { cont in
@@ -288,10 +317,12 @@ public actor EventKitManager {
                 )
             }
 
+            var upcomingReminderCount = 0
             for payload in incompleteMapped.payloads {
                 allEvents.append(payload)
-                if upcomingOnly.filter({ $0.kind == "reminder" }).count < 30 {
+                if upcomingReminderCount < 30 {
                     upcomingOnly.append(payload)
+                    upcomingReminderCount += 1
                 }
             }
             completedSamples = completedMapped.samples
@@ -315,39 +346,301 @@ public actor EventKitManager {
         #endif
     }
 
-    public func executeAction(_ action: NomiClientAction) async throws {
+    public func fetchWritableCalendars() -> [WritableSystemCalendar] {
+        #if canImport(EventKit)
+        let status = EKEventStore.authorizationStatus(for: .event)
+        guard status == .fullAccess || status == .writeOnly else { return [] }
+        let defaultID = store.defaultCalendarForNewEvents?.calendarIdentifier
+        return store.calendars(for: .event)
+            .filter { $0.allowsContentModifications }
+            .map { cal in
+                WritableSystemCalendar(
+                    id: cal.calendarIdentifier,
+                    title: cal.title,
+                    sourceTitle: cal.source?.title ?? "",
+                    isSystemDefault: cal.calendarIdentifier == defaultID
+                )
+            }
+            .sorted { lhs, rhs in
+                if lhs.sourceTitle != rhs.sourceTitle {
+                    return lhs.sourceTitle.localizedStandardCompare(rhs.sourceTitle) == .orderedAscending
+                }
+                return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+            }
+        #else
+        return []
+        #endif
+    }
+
+    public struct BatchActionExecutionResult: Sendable {
+        public let succeededActionIDs: [String]
+        public let succeededTitles: [String]
+        public let targetCalendars: Set<String>
+        public let firstErrorMessage: String?
+
+        public init(
+            succeededActionIDs: [String],
+            succeededTitles: [String],
+            targetCalendars: Set<String>,
+            firstErrorMessage: String?
+        ) {
+            self.succeededActionIDs = succeededActionIDs
+            self.succeededTitles = succeededTitles
+            self.targetCalendars = targetCalendars
+            self.firstErrorMessage = firstErrorMessage
+        }
+    }
+
+    public func executeActionsBatch(
+        _ actions: [NomiClientAction],
+        preferredCalendarID: String? = nil,
+        preferredCalendarTitle: String? = nil
+    ) async -> BatchActionExecutionResult {
+        #if canImport(EventKit)
+        let needsCalendar = actions.contains { $0.action == "create_calendar_event" }
+        let needsReminder = actions.contains { $0.action == "create_reminder" }
+
+        var calendarGranted = false
+        var reminderGranted = false
+        var firstError: String?
+
+        if needsCalendar {
+            do {
+                calendarGranted = try await store.requestFullAccessToEvents()
+                if !calendarGranted {
+                    firstError = "未获得系统日历写入权限"
+                }
+            } catch {
+                firstError = error.localizedDescription
+            }
+        }
+
+        if needsReminder {
+            do {
+                reminderGranted = try await store.requestFullAccessToReminders()
+                if !reminderGranted && firstError == nil {
+                    firstError = "未获得提醒事项写入权限"
+                }
+            } catch {
+                if firstError == nil {
+                    firstError = error.localizedDescription
+                }
+            }
+        }
+
+        var stagedIDs: [String] = []
+        var stagedTitles: [String] = []
+        var targetCalendars: Set<String> = []
+
+        for action in actions {
+            do {
+                if action.action == "create_calendar_event" {
+                    guard calendarGranted else { continue }
+                    let targetCal = try stageCalendarEvent(
+                        action,
+                        preferredCalendarID: preferredCalendarID,
+                        preferredCalendarTitle: preferredCalendarTitle,
+                        commit: false
+                    )
+                    stagedIDs.append(action.id)
+                    stagedTitles.append(action.title)
+                    if let targetCal, !targetCal.isEmpty {
+                        targetCalendars.insert(targetCal)
+                    }
+                } else if action.action == "create_reminder" {
+                    guard reminderGranted else { continue }
+                    let targetList = try stageReminder(action, commit: false)
+                    stagedIDs.append(action.id)
+                    stagedTitles.append(action.title)
+                    if let targetList, !targetList.isEmpty {
+                        targetCalendars.insert(targetList)
+                    }
+                }
+            } catch {
+                if firstError == nil {
+                    firstError = error.localizedDescription
+                }
+            }
+        }
+
+        if !stagedIDs.isEmpty {
+            do {
+                try store.commit()
+            } catch {
+                store.reset()
+                return BatchActionExecutionResult(
+                    succeededActionIDs: [],
+                    succeededTitles: [],
+                    targetCalendars: [],
+                    firstErrorMessage: error.localizedDescription
+                )
+            }
+        }
+
+        return BatchActionExecutionResult(
+            succeededActionIDs: stagedIDs,
+            succeededTitles: stagedTitles,
+            targetCalendars: targetCalendars,
+            firstErrorMessage: firstError
+        )
+        #else
+        return BatchActionExecutionResult(
+            succeededActionIDs: [],
+            succeededTitles: [],
+            targetCalendars: [],
+            firstErrorMessage: "当前平台不支持系统日历写入"
+        )
+        #endif
+    }
+
+    @discardableResult
+    public func executeAction(
+        _ action: NomiClientAction,
+        preferredCalendarID: String? = nil,
+        preferredCalendarTitle: String? = nil
+    ) async throws -> String? {
         #if canImport(EventKit)
         if action.action == "create_calendar_event" {
             let granted = try await store.requestFullAccessToEvents()
             guard granted else {
                 throw NSError(domain: "NomiEventKit", code: 1, userInfo: [NSLocalizedDescriptionKey: "未获得系统日历写入权限"])
             }
-            let event = EKEvent(eventStore: store)
-            event.title = action.title
-            event.notes = action.notes
-            let start = action.startAt.flatMap { NomiJSON.parseISO8601($0) } ?? Date().addingTimeInterval(3600)
-            let end = action.endAt.flatMap { NomiJSON.parseISO8601($0) } ?? start.addingTimeInterval(3600)
-            event.startDate = start
-            event.endDate = end
-            event.calendar = store.defaultCalendarForNewEvents
-            try store.save(event, span: .thisEvent)
+            return try stageCalendarEvent(
+                action,
+                preferredCalendarID: preferredCalendarID,
+                preferredCalendarTitle: preferredCalendarTitle,
+                commit: true
+            )
         } else if action.action == "create_reminder" {
             let granted = try await store.requestFullAccessToReminders()
             guard granted else {
                 throw NSError(domain: "NomiEventKit", code: 2, userInfo: [NSLocalizedDescriptionKey: "未获得提醒事项写入权限"])
             }
-            let reminder = EKReminder(eventStore: store)
-            reminder.title = action.title
-            reminder.notes = action.notes
-            if let startStr = action.startAt, let dueDate = NomiJSON.parseISO8601(startStr) {
-                reminder.dueDateComponents = Calendar.current.dateComponents(
-                    [.year, .month, .day, .hour, .minute],
-                    from: dueDate
-                )
-            }
-            reminder.calendar = store.defaultCalendarForNewReminders()
-            try store.save(reminder, commit: true)
+            return try stageReminder(action, commit: true)
         }
+        return nil
+        #else
+        return nil
         #endif
+    }
+
+    #if canImport(EventKit)
+    private func stageCalendarEvent(
+        _ action: NomiClientAction,
+        preferredCalendarID: String?,
+        preferredCalendarTitle: String?,
+        commit: Bool
+    ) throws -> String? {
+        let event = EKEvent(eventStore: store)
+        event.title = action.title
+        event.notes = action.notes
+        let start = action.startAt.flatMap { NomiJSON.parseISO8601($0) } ?? Date().addingTimeInterval(3600)
+        let isAllDay = action.isAllDay ?? Self.looksLikeAllDay(startAt: action.startAt, endAt: action.endAt)
+        if isAllDay {
+            event.isAllDay = true
+            event.startDate = start
+            let parsedEnd = action.endAt.flatMap { NomiJSON.parseISO8601($0) }
+            event.endDate = Self.normalizedAllDayEndDate(start: start, parsedEnd: parsedEnd)
+        } else {
+            let parsedEnd = action.endAt.flatMap { NomiJSON.parseISO8601($0) }
+            let end = (parsedEnd != nil && parsedEnd! > start) ? parsedEnd! : start.addingTimeInterval(3600)
+            event.startDate = start
+            event.endDate = end
+        }
+        let targetCalendar = resolveTargetCalendar(
+            requestedName: action.calendarName,
+            preferredID: preferredCalendarID,
+            preferredTitle: preferredCalendarTitle
+        )
+        event.calendar = targetCalendar
+        try store.save(event, span: .thisEvent, commit: commit)
+        return targetCalendar?.title
+    }
+
+    private func stageReminder(_ action: NomiClientAction, commit: Bool) throws -> String? {
+        let reminder = EKReminder(eventStore: store)
+        reminder.title = action.title
+        reminder.notes = action.notes
+        if let startStr = action.startAt, let dueDate = NomiJSON.parseISO8601(startStr) {
+            reminder.dueDateComponents = Calendar.current.dateComponents(
+                [.year, .month, .day, .hour, .minute],
+                from: dueDate
+            )
+        }
+        let targetList = store.defaultCalendarForNewReminders()
+        reminder.calendar = targetList
+        try store.save(reminder, commit: commit)
+        return targetList?.title
+    }
+    #endif
+
+    internal static func normalizedAllDayEndDate(
+        start: Date,
+        parsedEnd: Date?,
+        calendar: Calendar = .current
+    ) -> Date {
+        guard let end = parsedEnd, end > start else {
+            return start
+        }
+        let comps = calendar.dateComponents([.hour, .minute, .second], from: end)
+        if comps.hour == 0 && comps.minute == 0 && comps.second == 0 {
+            let adjusted = end.addingTimeInterval(-1)
+            return adjusted >= start ? adjusted : start
+        }
+        return end
+    }
+
+    #if canImport(EventKit)
+    private func resolveTargetCalendar(
+        requestedName: String?,
+        preferredID: String?,
+        preferredTitle: String?
+    ) -> EKCalendar? {
+        let writable = store.calendars(for: .event).filter { $0.allowsContentModifications }
+
+        if let rawRequested = requestedName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawRequested.isEmpty {
+            let normalized = rawRequested.lowercased()
+            if let exact = writable.first(where: {
+                $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalized
+            }) {
+                return exact
+            }
+            if let fuzzy = writable.first(where: {
+                let candidate = $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return candidate.contains(normalized) || normalized.contains(candidate)
+            }) {
+                return fuzzy
+            }
+        }
+
+        if let preferredID = preferredID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !preferredID.isEmpty,
+           let byID = writable.first(where: { $0.calendarIdentifier == preferredID }) {
+            return byID
+        }
+
+        if let preferredTitle = preferredTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !preferredTitle.isEmpty {
+            let normalized = preferredTitle.lowercased()
+            if let byTitle = writable.first(where: {
+                $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalized
+            }) {
+                return byTitle
+            }
+        }
+
+        return store.defaultCalendarForNewEvents
+    }
+    #endif
+
+    private static func looksLikeAllDay(startAt: String?, endAt: String?) -> Bool {
+        guard let startStr = startAt?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !startStr.isEmpty else { return false }
+        let startIsMidnight = startStr.contains("T00:00:00") || !startStr.contains("T")
+        guard startIsMidnight else { return false }
+        guard let endStr = endAt?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !endStr.isEmpty else { return true }
+        return endStr.contains("T00:00:00") || endStr.contains("T23:59") || !endStr.contains("T")
     }
 }

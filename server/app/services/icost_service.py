@@ -499,7 +499,31 @@ async def set_icost_enabled(
     )
 
 
+_icost_sync_locks: dict[str, asyncio.Lock] = {}
+
+
+def _get_icost_sync_lock(user_id: str) -> asyncio.Lock:
+    if len(_icost_sync_locks) > 512:
+        for uid in list(_icost_sync_locks.keys()):
+            if not _icost_sync_locks[uid].locked():
+                _icost_sync_locks.pop(uid, None)
+    lock = _icost_sync_locks.get(user_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _icost_sync_locks[user_id] = lock
+    return lock
+
+
 async def sync_icost_snapshot(
+    db: AsyncSession,
+    user_id: str,
+    payload: ICostSyncRequest,
+) -> ICostStateOut:
+    async with _get_icost_sync_lock(user_id):
+        return await _sync_icost_snapshot_locked(db, user_id, payload)
+
+
+async def _sync_icost_snapshot_locked(
     db: AsyncSession,
     user_id: str,
     payload: ICostSyncRequest,
@@ -519,6 +543,24 @@ async def sync_icost_snapshot(
         cfg["is_enabled"] = True
         cfg["updated_at"] = now_utc.isoformat()
         await _set_setting(db, user_id, ICOST_CONFIG_KEY, cfg)
+
+    # Guard against accidental cloud wipe if local Realm reader glitches and sends empty records
+    if not payload.records:
+        existing_probe = await db.execute(
+            select(ICostRecord.id).where(ICostRecord.user_id == user_id).limit(1)
+        )
+        if existing_probe.scalar_one_or_none() is not None:
+            logger.warning(
+                "Ignored empty iCost snapshot for user %s to protect existing cloud records",
+                user_id,
+            )
+            sync_broker.notify_sync_finished(user_id)
+            return await _build_state_out(
+                db,
+                user_id=user_id,
+                tz_name=payload.timezone or "Asia/Shanghai",
+                include_sync_token=False,
+            )
 
     # Full-replace normalized records inside one transaction for consistency
     await db.execute(delete(ICostRecord).where(ICostRecord.user_id == user_id))
@@ -651,7 +693,12 @@ def is_icost_query(
     if any(kw in text for kw in _ICOST_STRONG_KEYWORDS):
         return True
     # Pattern like "3月花了多少", "上个月花了几块", "今年买了什么"
-    if re.search(r"(花了|花销|花费|支出|消费|收入|账单|开销|多少钱)", text):
+    if re.search(r"(花了|花销|花费|支出|消费|收入|账单|开销)", text):
+        return True
+    if "多少钱" in text and not re.search(
+        r"(麦当劳|汉堡|套餐|打车|滴滴|机票|高铁|火车|地铁|公交|门票|酒店|房价|股价|汇率|iphone|macbook|官方|原价)",
+        text,
+    ):
         return True
     if last_turn_used_icost and any(h in text for h in _ICOST_FOLLOWUP_HINTS):
         return True

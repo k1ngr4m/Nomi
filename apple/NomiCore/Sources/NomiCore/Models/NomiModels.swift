@@ -15,6 +15,8 @@ public struct NomiClientAction: Codable, Sendable, Equatable, Identifiable {
     public let title: String
     public let startAt: String?
     public let endAt: String?
+    public let isAllDay: Bool?
+    public let calendarName: String?
     public let notes: String?
     public let album: String?
     public let mediaType: String?
@@ -27,6 +29,8 @@ public struct NomiClientAction: Codable, Sendable, Equatable, Identifiable {
         case title
         case startAt = "start_at"
         case endAt = "end_at"
+        case isAllDay = "is_all_day"
+        case calendarName = "calendar_name"
         case notes
         case album
         case mediaType = "media_type"
@@ -40,6 +44,8 @@ public struct NomiClientAction: Codable, Sendable, Equatable, Identifiable {
         title: String,
         startAt: String? = nil,
         endAt: String? = nil,
+        isAllDay: Bool? = nil,
+        calendarName: String? = nil,
         notes: String? = nil,
         album: String? = nil,
         mediaType: String? = nil,
@@ -51,6 +57,8 @@ public struct NomiClientAction: Codable, Sendable, Equatable, Identifiable {
         self.title = title
         self.startAt = startAt
         self.endAt = endAt
+        self.isAllDay = isAllDay
+        self.calendarName = calendarName
         self.notes = notes
         self.album = album
         self.mediaType = mediaType
@@ -157,6 +165,25 @@ public struct MessageAttachmentSummary: Codable, Sendable, Identifiable, Equatab
     }
 }
 
+public struct WritableSystemCalendar: Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let title: String
+    public let sourceTitle: String
+    public let isSystemDefault: Bool
+
+    public init(
+        id: String,
+        title: String,
+        sourceTitle: String,
+        isSystemDefault: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.sourceTitle = sourceTitle
+        self.isSystemDefault = isSystemDefault
+    }
+}
+
 public struct UsedSkillSummary: Codable, Sendable, Equatable, Identifiable {
     public var id: String { slug }
     public let slug: String
@@ -255,6 +282,7 @@ public struct MessageMetadata: Codable, Sendable, Equatable {
     public var usedSkills: [UsedSkillSummary]?
     public var artifacts: [GeneratedArtifact]?
     public var musicTracks: [MusicTrackCard]?
+    public var vodItems: [VodMediaCard]?
     public var replyTo: ReplyToSummary?
 
     enum CodingKeys: String, CodingKey {
@@ -264,6 +292,7 @@ public struct MessageMetadata: Codable, Sendable, Equatable {
         case usedSkills = "used_skills"
         case artifacts
         case musicTracks = "music_tracks"
+        case vodItems = "vod_items"
         case replyTo = "reply_to"
     }
 
@@ -274,6 +303,7 @@ public struct MessageMetadata: Codable, Sendable, Equatable {
         usedSkills: [UsedSkillSummary]? = nil,
         artifacts: [GeneratedArtifact]? = nil,
         musicTracks: [MusicTrackCard]? = nil,
+        vodItems: [VodMediaCard]? = nil,
         replyTo: ReplyToSummary? = nil
     ) {
         self.clientActions = clientActions
@@ -282,6 +312,7 @@ public struct MessageMetadata: Codable, Sendable, Equatable {
         self.usedSkills = usedSkills
         self.artifacts = artifacts
         self.musicTracks = musicTracks
+        self.vodItems = vodItems
         self.replyTo = replyTo
     }
 }
@@ -801,6 +832,61 @@ public struct SyncedEventPayload: Codable, Sendable, Equatable, Identifiable {
         self.isAllDay = isAllDay
         self.isCompleted = isCompleted
         self.calendarName = calendarName
+    }
+}
+
+public struct CalendarSyncResult: Codable, Sendable, Equatable {
+    public let syncedCount: Int
+    public let totalActive: Int
+    public let createdCount: Int
+    public let updatedCount: Int
+    public let deletedCount: Int
+    public let changedCount: Int
+    public let calendarChangedCount: Int
+    public let reminderChangedCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case syncedCount = "synced_count"
+        case totalActive = "total_active"
+        case createdCount = "created_count"
+        case updatedCount = "updated_count"
+        case deletedCount = "deleted_count"
+        case changedCount = "changed_count"
+        case calendarChangedCount = "calendar_changed_count"
+        case reminderChangedCount = "reminder_changed_count"
+    }
+
+    public init(
+        syncedCount: Int = 0,
+        totalActive: Int = 0,
+        createdCount: Int = 0,
+        updatedCount: Int = 0,
+        deletedCount: Int = 0,
+        changedCount: Int? = nil,
+        calendarChangedCount: Int = 0,
+        reminderChangedCount: Int = 0
+    ) {
+        self.syncedCount = syncedCount
+        self.totalActive = totalActive
+        self.createdCount = createdCount
+        self.updatedCount = updatedCount
+        self.deletedCount = deletedCount
+        self.changedCount = changedCount ?? (createdCount + updatedCount + deletedCount)
+        self.calendarChangedCount = calendarChangedCount
+        self.reminderChangedCount = reminderChangedCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        syncedCount = try c.decodeIfPresent(Int.self, forKey: .syncedCount) ?? 0
+        totalActive = try c.decodeIfPresent(Int.self, forKey: .totalActive) ?? 0
+        createdCount = try c.decodeIfPresent(Int.self, forKey: .createdCount) ?? 0
+        updatedCount = try c.decodeIfPresent(Int.self, forKey: .updatedCount) ?? 0
+        deletedCount = try c.decodeIfPresent(Int.self, forKey: .deletedCount) ?? 0
+        let fallbackChanged = createdCount + updatedCount + deletedCount
+        changedCount = try c.decodeIfPresent(Int.self, forKey: .changedCount) ?? fallbackChanged
+        calendarChangedCount = try c.decodeIfPresent(Int.self, forKey: .calendarChangedCount) ?? 0
+        reminderChangedCount = try c.decodeIfPresent(Int.self, forKey: .reminderChangedCount) ?? 0
     }
 }
 
@@ -3188,8 +3274,10 @@ public struct NomiSkill: Codable, Sendable, Equatable, Identifiable {
         self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? slug
         self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
         self.icon = try c.decodeIfPresent(String.self, forKey: .icon) ?? "wand.and.stars"
-        self.category = try c.decodeIfPresent(SkillCategory.self, forKey: .category) ?? .custom
-        self.sourceType = try c.decodeIfPresent(SkillSourceType.self, forKey: .sourceType) ?? .custom
+        let rawCat = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
+        self.category = SkillCategory(rawValue: rawCat) ?? .custom
+        let rawSource = try c.decodeIfPresent(String.self, forKey: .sourceType) ?? ""
+        self.sourceType = SkillSourceType(rawValue: rawSource) ?? .custom
         self.sourceURL = try c.decodeIfPresent(String.self, forKey: .sourceURL) ?? ""
         self.author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
         self.version = try c.decodeIfPresent(String.self, forKey: .version) ?? "1.0.0"
@@ -3655,126 +3743,313 @@ public struct LrcLyricLine: Sendable, Identifiable, Equatable {
         self.translation = translation
     }
 }
+// Note: LrcLyricParser moved to Services/LrcLyricParser.swift
 
-public enum LrcLyricParser {
-    private static let tagPattern = #"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]"#
+// MARK: - VOD Media Sources & Playback
 
-    /// Parse standard LRC lyrics (plus optional translated LRC `tlyric`) into sorted lines.
-    /// Falls back to plain untimed lines when no LRC timestamps exist.
-    public static func parse(lyric: String, tlyric: String = "") -> [LrcLyricLine] {
-        let trimmed = lyric.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
+public struct VodSourceConfig: Codable, Sendable, Identifiable, Equatable, Hashable {
+    public let id: String
+    public var name: String
+    public var baseURL: String
+    public var protocolType: String
+    public var isEnabled: Bool
+    public var sortOrder: Int
+    public var customHeaders: [String: String]
+    public var lastTestedAt: Date?
+    public var lastTestOK: Bool?
+    public var lastTestMessage: String
+    public let createdAt: Date
+    public var updatedAt: Date
 
-        let primaryTimed = extractTimedEntries(from: trimmed)
-        if primaryTimed.isEmpty {
-            let plainLines = trimmed
-                .components(separatedBy: .newlines)
-                .map { stripMetadataTags($0).trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-            return plainLines.enumerated().map { idx, line in
-                LrcLyricLine(id: idx, time: nil, text: line)
-            }
-        }
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case baseURL = "base_url"
+        case protocolType = "protocol"
+        case isEnabled = "is_enabled"
+        case sortOrder = "sort_order"
+        case customHeaders = "custom_headers"
+        case lastTestedAt = "last_tested_at"
+        case lastTestOK = "last_test_ok"
+        case lastTestMessage = "last_test_message"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+}
 
-        let transTimed = extractTimedEntries(from: tlyric)
-        var transByCentisecond: [Int: String] = [:]
-        for entry in transTimed where !entry.text.isEmpty && entry.text != "//" {
-            let bucket = Int((entry.time * 100).rounded())
-            transByCentisecond[bucket] = entry.text
-        }
+public struct VodSourcesState: Codable, Sendable, Equatable {
+    public var sources: [VodSourceConfig]
+    public var enabledCount: Int
 
-        let sorted = primaryTimed
-            .filter { !$0.text.isEmpty }
-            .sorted { lhs, rhs in
-                if lhs.time == rhs.time {
-                    return lhs.order < rhs.order
-                }
-                return lhs.time < rhs.time
-            }
-
-        return sorted.enumerated().map { idx, item in
-            let bucket = Int((item.time * 100).rounded())
-            let matchedTrans = transByCentisecond[bucket]
-                ?? transByCentisecond[bucket - 1]
-                ?? transByCentisecond[bucket + 1]
-            let cleanTrans = (matchedTrans != nil && matchedTrans != item.text) ? matchedTrans : nil
-            return LrcLyricLine(id: idx, time: item.time, text: item.text, translation: cleanTrans)
-        }
+    enum CodingKeys: String, CodingKey {
+        case sources
+        case enabledCount = "enabled_count"
     }
 
-    /// Return the active line index for a playback position in seconds.
-    public static func activeLineIndex(in lines: [LrcLyricLine], at currentTime: Double) -> Int? {
-        guard !lines.isEmpty else { return nil }
-        var active: Int? = nil
-        let probe = max(0, currentTime) + 0.08
-        for (idx, line) in lines.enumerated() {
-            guard let t = line.time else { continue }
-            if t <= probe {
-                active = idx
-            } else {
-                break
-            }
-        }
-        return active
+    public init(sources: [VodSourceConfig] = [], enabledCount: Int = 0) {
+        self.sources = sources
+        self.enabledCount = enabledCount
+    }
+}
+
+public struct VodSourceTestResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let totalItems: Int
+    public let sampleTitle: String
+    public let latencyMs: Int
+    public let hasDirectM3U8: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case message
+        case totalItems = "total_items"
+        case sampleTitle = "sample_title"
+        case latencyMs = "latency_ms"
+        case hasDirectM3U8 = "has_direct_m3u8"
+    }
+}
+
+public struct VodEpisode: Codable, Sendable, Identifiable, Equatable, Hashable {
+    public let index: Int
+    public let name: String
+    public let url: String
+
+    public var id: String { "\(index):\(url)" }
+
+    public init(index: Int, name: String, url: String) {
+        self.index = index
+        self.name = name
+        self.url = url
+    }
+}
+
+public struct VodPlayLine: Codable, Sendable, Identifiable, Equatable, Hashable {
+    public let name: String
+    public let isDirectStream: Bool
+    public let episodes: [VodEpisode]
+
+    public var id: String { name }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case isDirectStream = "is_direct_stream"
+        case episodes
     }
 
-    private struct TimedEntry {
-        let time: Double
-        let text: String
-        let order: Int
+    public init(name: String, isDirectStream: Bool = true, episodes: [VodEpisode] = []) {
+        self.name = name
+        self.isDirectStream = isDirectStream
+        self.episodes = episodes
+    }
+}
+
+public struct VodAlternateSource: Codable, Sendable, Identifiable, Equatable, Hashable {
+    public let sourceID: String
+    public let sourceName: String
+    public let vodID: String
+    public let remarks: String
+    public let playableLineName: String
+    public let episodeCount: Int
+    public let playLines: [VodPlayLine]
+
+    public var id: String { "\(sourceID):\(vodID)" }
+
+    enum CodingKeys: String, CodingKey {
+        case sourceID = "source_id"
+        case sourceName = "source_name"
+        case vodID = "vod_id"
+        case remarks
+        case playableLineName = "playable_line_name"
+        case episodeCount = "episode_count"
+        case playLines = "play_lines"
+    }
+}
+
+public struct VodMediaCard: Codable, Sendable, Identifiable, Equatable, Hashable {
+    public let id: String
+    public let sourceID: String
+    public let sourceName: String
+    public let vodID: String
+    public let title: String
+    public let coverURL: String
+    public let typeName: String
+    public let year: String
+    public let area: String
+    public let remarks: String
+    public let actor: String
+    public let director: String
+    public let blurb: String
+    public let playableLineName: String
+    public let episodeCount: Int
+    public let firstEpisodeName: String
+    public let firstEpisodeURL: String
+    public let playLines: [VodPlayLine]
+    public let alternateSources: [VodAlternateSource]
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case sourceID = "source_id"
+        case sourceName = "source_name"
+        case vodID = "vod_id"
+        case title
+        case coverURL = "cover_url"
+        case typeName = "type_name"
+        case year
+        case area
+        case remarks
+        case actor
+        case director
+        case blurb
+        case playableLineName = "playable_line_name"
+        case episodeCount = "episode_count"
+        case firstEpisodeName = "first_episode_name"
+        case firstEpisodeURL = "first_episode_url"
+        case playLines = "play_lines"
+        case alternateSources = "alternate_sources"
     }
 
-    private static func extractTimedEntries(from raw: String) -> [TimedEntry] {
-        guard !raw.isEmpty,
-              let regex = try? NSRegularExpression(pattern: tagPattern)
-        else { return [] }
+    public init(
+        id: String,
+        sourceID: String,
+        sourceName: String,
+        vodID: String,
+        title: String,
+        coverURL: String = "",
+        typeName: String = "",
+        year: String = "",
+        area: String = "",
+        remarks: String = "",
+        actor: String = "",
+        director: String = "",
+        blurb: String = "",
+        playableLineName: String = "",
+        episodeCount: Int = 0,
+        firstEpisodeName: String = "",
+        firstEpisodeURL: String = "",
+        playLines: [VodPlayLine] = [],
+        alternateSources: [VodAlternateSource] = []
+    ) {
+        self.id = id
+        self.sourceID = sourceID
+        self.sourceName = sourceName
+        self.vodID = vodID
+        self.title = title
+        self.coverURL = coverURL
+        self.typeName = typeName
+        self.year = year
+        self.area = area
+        self.remarks = remarks
+        self.actor = actor
+        self.director = director
+        self.blurb = blurb
+        self.playableLineName = playableLineName
+        self.episodeCount = episodeCount
+        self.firstEpisodeName = firstEpisodeName
+        self.firstEpisodeURL = firstEpisodeURL
+        self.playLines = playLines
+        self.alternateSources = alternateSources
+    }
+}
 
-        var entries: [TimedEntry] = []
-        var counter = 0
+public struct VodSearchResult: Codable, Sendable, Equatable {
+    public let query: String
+    public let items: [VodMediaCard]
+    public let sourceErrors: [String: String]
 
-        for rawLine in raw.components(separatedBy: .newlines) {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !line.isEmpty else { continue }
-            let nsLine = line as NSString
-            let matches = regex.matches(in: line, range: NSRange(location: 0, length: nsLine.length))
-            guard !matches.isEmpty else { continue }
+    enum CodingKeys: String, CodingKey {
+        case query
+        case items
+        case sourceErrors = "source_errors"
+    }
+}
 
-            var timestamps: [Double] = []
-            var lastEnd = 0
-            for match in matches {
-                let minStr = nsLine.substring(with: match.range(at: 1))
-                let secStr = nsLine.substring(with: match.range(at: 2))
-                let fracRange = match.range(at: 3)
-                let fracStr = fracRange.location != NSNotFound ? nsLine.substring(with: fracRange) : "0"
+public struct VodDetailResult: Codable, Sendable, Equatable {
+    public let item: VodMediaCard
+}
 
-                let minutes = Double(minStr) ?? 0
-                let seconds = Double(secStr) ?? 0
-                let fracValue: Double
-                switch fracStr.count {
-                case 1: fracValue = (Double(fracStr) ?? 0) / 10.0
-                case 2: fracValue = (Double(fracStr) ?? 0) / 100.0
-                default: fracValue = (Double(fracStr) ?? 0) / 1000.0
-                }
-                timestamps.append(minutes * 60.0 + seconds + fracValue)
-                lastEnd = max(lastEnd, match.range.location + match.range.length)
-            }
+public struct VodWatchHistoryItem: Codable, Sendable, Identifiable, Equatable, Hashable {
+    public let id: String
+    public let sourceID: String
+    public let sourceName: String
+    public let vodID: String
+    public let vodName: String
+    public let vodPic: String
+    public let lineName: String
+    public let episodeName: String
+    public let episodeIndex: Int
+    public let episodeURL: String
+    public let positionSeconds: Double
+    public let durationSeconds: Double
+    public let updatedAt: Date
 
-            let lyricBody = nsLine.substring(from: min(lastEnd, nsLine.length))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+    enum CodingKeys: String, CodingKey {
+        case id
+        case sourceID = "source_id"
+        case sourceName = "source_name"
+        case vodID = "vod_id"
+        case vodName = "vod_name"
+        case vodPic = "vod_pic"
+        case lineName = "line_name"
+        case episodeName = "episode_name"
+        case episodeIndex = "episode_index"
+        case episodeURL = "episode_url"
+        case positionSeconds = "position_seconds"
+        case durationSeconds = "duration_seconds"
+        case updatedAt = "updated_at"
+    }
+}
 
-            for ts in timestamps {
-                entries.append(TimedEntry(time: ts, text: lyricBody, order: counter))
-                counter += 1
-            }
-        }
-        return entries
+public struct VodWatchHistoryUpsertPayload: Encodable, Sendable {
+    public let sourceID: String
+    public let sourceName: String
+    public let vodID: String
+    public let vodName: String
+    public let vodPic: String
+    public let lineName: String
+    public let episodeName: String
+    public let episodeIndex: Int
+    public let episodeURL: String
+    public let positionSeconds: Double
+    public let durationSeconds: Double
+
+    enum CodingKeys: String, CodingKey {
+        case sourceID = "source_id"
+        case sourceName = "source_name"
+        case vodID = "vod_id"
+        case vodName = "vod_name"
+        case vodPic = "vod_pic"
+        case lineName = "line_name"
+        case episodeName = "episode_name"
+        case episodeIndex = "episode_index"
+        case episodeURL = "episode_url"
+        case positionSeconds = "position_seconds"
+        case durationSeconds = "duration_seconds"
     }
 
-    private static func stripMetadataTags(_ line: String) -> String {
-        line.replacingOccurrences(
-            of: #"^\[(ti|ar|al|by|offset|kana|total|hash|sign|qq|id):[^\]]*\]"#,
-            with: "",
-            options: [.regularExpression, .caseInsensitive]
-        )
+    public init(
+        sourceID: String,
+        sourceName: String,
+        vodID: String,
+        vodName: String,
+        vodPic: String,
+        lineName: String,
+        episodeName: String,
+        episodeIndex: Int,
+        episodeURL: String,
+        positionSeconds: Double,
+        durationSeconds: Double
+    ) {
+        self.sourceID = sourceID
+        self.sourceName = sourceName
+        self.vodID = vodID
+        self.vodName = vodName
+        self.vodPic = vodPic
+        self.lineName = lineName
+        self.episodeName = episodeName
+        self.episodeIndex = episodeIndex
+        self.episodeURL = episodeURL
+        self.positionSeconds = positionSeconds
+        self.durationSeconds = durationSeconds
     }
 }

@@ -940,4 +940,175 @@ struct NomiCoreTests {
         #expect(meta.musicTracks?.first?.name == "晴天")
         #expect(meta.musicTracks?.first?.platform.logoAssetName == "LogoNeteaseMusic")
     }
+
+    @Test("CalendarSyncResult decodes incremental stats and formats toast messages")
+    @MainActor
+    func testCalendarSyncIncrementalToast() throws {
+        let json = """
+        {
+          "synced_count": 53,
+          "total_active": 53,
+          "created_count": 1,
+          "updated_count": 2,
+          "deleted_count": 0,
+          "changed_count": 3,
+          "calendar_changed_count": 2,
+          "reminder_changed_count": 1
+        }
+        """.data(using: .utf8)!
+        let deltaResult = try NomiJSON.makeDecoder().decode(CalendarSyncResult.self, from: json)
+        #expect(deltaResult.changedCount == 3)
+        #expect(deltaResult.calendarChangedCount == 2)
+        #expect(deltaResult.reminderChangedCount == 1)
+
+        // Auto sync with changes pops incremental count
+        #expect(
+            NomiAppState.calendarSyncToastMessage(result: deltaResult, scope: .all, isManual: false)
+                == "已增量同步 3 条系统日程与提醒"
+        )
+        #expect(
+            NomiAppState.calendarSyncToastMessage(result: deltaResult, scope: .calendar, isManual: true)
+                == "已增量同步 2 条日历日程"
+        )
+        #expect(
+            NomiAppState.calendarSyncToastMessage(result: deltaResult, scope: .reminders, isManual: true)
+                == "已增量同步 1 条待办提醒"
+        )
+        #expect(
+            NomiAppState.calendarSyncToastMessage(result: deltaResult, scope: .all, isManual: true, silent: true)
+                == nil
+        )
+
+        // Zero changes: auto sync stays silent, manual sync reports up-to-date
+        let noChange = CalendarSyncResult(syncedCount: 53, totalActive: 53)
+        #expect(NomiAppState.calendarSyncToastMessage(result: noChange, scope: .all, isManual: false) == nil)
+        #expect(
+            NomiAppState.calendarSyncToastMessage(result: noChange, scope: .all, isManual: true)
+                == "系统日程与提醒已是最新"
+        )
+        #expect(
+            NomiAppState.calendarSyncToastMessage(result: noChange, scope: .calendar, isManual: true)
+                == "日历已是最新"
+        )
+        #expect(
+            NomiAppState.calendarSyncToastMessage(result: noChange, scope: .reminders, isManual: true)
+                == "待办提醒已是最新"
+        )
+    }
+
+    @Test("BackgroundSyncPolicy enforces per-source cooldowns across triggers")
+    func testBackgroundSyncPolicyCooldowns() {
+        let policy = BackgroundSyncPolicy()
+        let base = Date(timeIntervalSince1970: 1_766_000_000)
+
+        // Never uploaded -> always due
+        #expect(policy.shouldSync(key: .appleHealth, trigger: .bgAppRefresh, lastUploadedAt: nil, now: base) == true)
+        #expect(policy.shouldSync(key: .photos, trigger: .bgAppRefresh, lastUploadedAt: nil, now: base) == true)
+
+        // HealthKit immediate delivery (sleep/workout/weight) uses 2m cooldown vs 15m standard cooldown
+        #expect(
+            policy.shouldSync(
+                key: .appleHealth,
+                trigger: .healthImmediateDelivery,
+                lastUploadedAt: base,
+                now: base.addingTimeInterval(90)
+            ) == false
+        )
+        #expect(
+            policy.shouldSync(
+                key: .appleHealth,
+                trigger: .healthImmediateDelivery,
+                lastUploadedAt: base,
+                now: base.addingTimeInterval(130)
+            ) == true
+        )
+        #expect(
+            policy.shouldSync(
+                key: .appleHealth,
+                trigger: .healthDelivery,
+                lastUploadedAt: base,
+                now: base.addingTimeInterval(10 * 60)
+            ) == false
+        )
+        #expect(
+            policy.shouldSync(
+                key: .appleHealth,
+                trigger: .healthDelivery,
+                lastUploadedAt: base,
+                now: base.addingTimeInterval(16 * 60)
+            ) == true
+        )
+
+        // Significant location uses 3m cooldown; periodic uses 30m
+        #expect(
+            policy.shouldSync(
+                key: .location,
+                trigger: .significantLocation,
+                lastUploadedAt: base,
+                now: base.addingTimeInterval(4 * 60)
+            ) == true
+        )
+        #expect(
+            policy.shouldSync(
+                key: .location,
+                trigger: .macPeriodic,
+                lastUploadedAt: base,
+                now: base.addingTimeInterval(10 * 60)
+            ) == false
+        )
+
+        // EventKit change uses 1m cooldown; Photos change uses 5m cooldown
+        #expect(
+            policy.shouldSync(
+                key: .calendar,
+                trigger: .eventStoreChanged,
+                lastUploadedAt: base,
+                now: base.addingTimeInterval(65)
+            ) == true
+        )
+        #expect(
+            policy.shouldSync(
+                key: .photos,
+                trigger: .photoLibraryChanged,
+                lastUploadedAt: base,
+                now: base.addingTimeInterval(3 * 60)
+            ) == false
+        )
+        #expect(
+            policy.shouldSync(
+                key: .photos,
+                trigger: .photoLibraryChanged,
+                lastUploadedAt: base,
+                now: base.addingTimeInterval(6 * 60)
+            ) == true
+        )
+    }
+
+    @Test("DeviceIdentityStore persists and clears local background sync preferences")
+    func testDeviceIdentitySyncPreferencesPersistence() throws {
+        let suiteName = "com.kingram.nomi.tests.bg.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = DeviceIdentityStore(service: suiteName, defaults: defaults)
+        // Defaults before explicit persistence
+        #expect(store.isLocalSharingEnabled(.location) == true)
+        #expect(store.isLocalSharingEnabled(.calendar) == true)
+        #expect(store.isIntegrationEnabled(.appleHealth) == false)
+        #expect(store.isIntegrationEnabled(.photos) == false)
+        #expect(store.isIntegrationEnabled(.calendar) == true)
+
+        store.setLocalSharingEnabled(false, for: .location)
+        store.setIntegrationEnabled(true, for: .appleHealth)
+        store.setIntegrationEnabled(true, for: .photos)
+
+        #expect(store.isLocalSharingEnabled(.location) == false)
+        #expect(store.isIntegrationEnabled(.appleHealth) == true)
+        #expect(store.isIntegrationEnabled(.photos) == true)
+
+        store.clearCachedSyncPreferences()
+        #expect(store.isLocalSharingEnabled(.location) == true)
+        #expect(store.isIntegrationEnabled(.appleHealth) == false)
+        #expect(store.isIntegrationEnabled(.photos) == false)
+    }
 }

@@ -369,13 +369,34 @@ struct IntegrationsHubView: View {
                     let matchingMusicSpecs = MusicIntegrationSpec.presets.filter { spec in
                         q.isEmpty || spec.matchesSearch(q)
                     }
+                    let showVod = q.isEmpty
+                        || "vod影视电影电视剧动漫综艺视频播放m3u8点播资源".contains(q)
+                        || "vod".contains(q)
 
-                    if !matchingMusicSpecs.isEmpty {
+                    if !matchingMusicSpecs.isEmpty || showVod {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("影音娱乐")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(NomiTheme.inkSecondary)
                                 .padding(.leading, 4)
+
+                            if showVod {
+                                NavigationLink {
+                                    VodHubDetailView(state: state)
+                                } label: {
+                                    integrationRowContent(
+                                        title: "VOD 影视源",
+                                        subtitle: "搜索并播放自定义影视源",
+                                        iconName: "play.tv.fill",
+                                        iconColors: [
+                                            Color(red: 0.22, green: 0.42, blue: 0.92),
+                                            Color(red: 0.48, green: 0.24, blue: 0.86)
+                                        ],
+                                        isConnected: state.enabledVodSourceCount > 0
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
 
                             ForEach(matchingMusicSpecs) { spec in
                                 let cfg = state.musicConfig(for: spec.platform)
@@ -2377,40 +2398,6 @@ struct AppleHealthIntegrationFlowSheet: View {
 
 // MARK: - Tencent Docs Connector (MCP)
 
-private struct TencentDocsCornerFold: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let fold = rect.width * 0.28
-        path.move(to: CGPoint(x: rect.maxX - fold, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + fold))
-        path.closeSubpath()
-        return path
-    }
-}
-
-private struct TencentDocsGlyph: Shape {
-    func path(in rect: CGRect) -> Path {
-        let w = rect.width
-        let h = rect.height
-        var path = Path()
-        // Stylized tilted "T" / paper-plane mark inspired by Tencent Docs
-        path.move(to: CGPoint(x: w * 0.16, y: h * 0.34))
-        path.addLine(to: CGPoint(x: w * 0.56, y: h * 0.37))
-        path.addLine(to: CGPoint(x: w * 0.61, y: h * 0.17))
-        path.addLine(to: CGPoint(x: w * 0.72, y: h * 0.39))
-        path.addLine(to: CGPoint(x: w * 0.85, y: h * 0.42))
-        path.addLine(to: CGPoint(x: w * 0.80, y: h * 0.54))
-        path.addLine(to: CGPoint(x: w * 0.56, y: h * 0.51))
-        path.addLine(to: CGPoint(x: w * 0.49, y: h * 0.83))
-        path.addLine(to: CGPoint(x: w * 0.37, y: h * 0.83))
-        path.addLine(to: CGPoint(x: w * 0.43, y: h * 0.50))
-        path.addLine(to: CGPoint(x: w * 0.22, y: h * 0.45))
-        path.closeSubpath()
-        return path
-    }
-}
-
 private func tencentDocsBadge(size: CGFloat, cornerRadius: CGFloat) -> some View {
     officialLogoBadge("LogoTencentDocs", size: size, cornerRadius: cornerRadius)
 }
@@ -3090,34 +3077,6 @@ private struct TencentDocsManageSheet: View {
 }
 
 // MARK: - Tencent Map Connector (MCP)
-
-private struct TencentMapCompassTopRight: Shape {
-    func path(in rect: CGRect) -> Path {
-        let w = rect.width
-        let h = rect.height
-        var path = Path()
-        // Sharp red-orange top-right compass needle blade
-        path.move(to: CGPoint(x: w * 0.80, y: h * 0.19))
-        path.addLine(to: CGPoint(x: w * 0.42, y: h * 0.43))
-        path.addLine(to: CGPoint(x: w * 0.59, y: h * 0.60))
-        path.closeSubpath()
-        return path
-    }
-}
-
-private struct TencentMapCompassBottomLeft: Shape {
-    func path(in rect: CGRect) -> Path {
-        let w = rect.width
-        let h = rect.height
-        var path = Path()
-        // Vibrant blue bottom-left compass needle blade
-        path.move(to: CGPoint(x: w * 0.20, y: h * 0.81))
-        path.addLine(to: CGPoint(x: w * 0.58, y: h * 0.57))
-        path.addLine(to: CGPoint(x: w * 0.41, y: h * 0.40))
-        path.closeSubpath()
-        return path
-    }
-}
 
 private func tencentMapBadge(size: CGFloat, cornerRadius: CGFloat) -> some View {
     officialLogoBadge("LogoTencentMap", size: size, cornerRadius: cornerRadius)
@@ -4577,6 +4536,40 @@ private struct CalendarIntegrationDetailView: View {
                         .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
                 )
 
+                if isAuthorized && !state.writableSystemCalendars.isEmpty {
+                    HStack(spacing: 12) {
+                        Text("默认写入日历")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(NomiTheme.inkPrimary)
+
+                        Spacer(minLength: 12)
+
+                        Picker(
+                            "默认写入日历",
+                            selection: Binding(
+                                get: { state.defaultWriteCalendarID },
+                                set: { state.setDefaultWriteCalendar(id: $0) }
+                            )
+                        ) {
+                            Text("跟随系统默认").tag("")
+                            ForEach(state.writableSystemCalendars) { cal in
+                                Text(cal.sourceTitle.isEmpty ? cal.title : "\(cal.title) · \(cal.sourceTitle)")
+                                    .tag(cal.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .tint(NomiTheme.inkPrimary)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(NomiTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(NomiTheme.hairline.opacity(0.7), lineWidth: 0.6)
+                    )
+                }
+
                 // "为你推荐" Prompt Cards Section
                 VStack(alignment: .leading, spacing: 12) {
                     Text("为你推荐")
@@ -5722,10 +5715,13 @@ private struct WeComQRCodeView: View {
     let content: String
     let size: CGFloat
 
+    private static let sharedCIContext = CIContext()
+    @State private var renderedImage: Image?
+
     var body: some View {
         Group {
-            if let image = generateQRCodeImage(from: content) {
-                image
+            if let renderedImage {
+                renderedImage
                     .interpolation(.none)
                     .resizable()
                     .scaledToFit()
@@ -5741,17 +5737,19 @@ private struct WeComQRCodeView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(Color.black.opacity(0.08), lineWidth: 0.8)
         )
+        .task(id: content) {
+            renderedImage = generateQRCodeImage(from: content)
+        }
     }
 
     private func generateQRCodeImage(from text: String) -> Image? {
         guard !text.isEmpty, let data = text.data(using: .utf8) else { return nil }
-        let context = CIContext()
         let filter = CIFilter.qrCodeGenerator()
         filter.setValue(data, forKey: "inputMessage")
         filter.setValue("M", forKey: "inputCorrectionLevel")
         guard let outputImage = filter.outputImage else { return nil }
         let scaled = outputImage.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
-        guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+        guard let cgImage = Self.sharedCIContext.createCGImage(scaled, from: scaled.extent) else { return nil }
         #if canImport(UIKit)
         return Image(uiImage: UIImage(cgImage: cgImage))
         #elseif canImport(AppKit)
@@ -6535,29 +6533,6 @@ private struct McDonaldsPromptCard: Identifiable {
             draftPrompt: "帮我查一下我麦当劳卡包里有哪些优惠券，汇总有效期和使用条件。"
         )
     ]
-}
-
-private struct GoldenArchesShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let w = rect.width
-        let h = rect.height
-
-        // Left arch
-        path.move(to: CGPoint(x: w * 0.14, y: h * 0.88))
-        path.addCurve(
-            to: CGPoint(x: w * 0.50, y: h * 0.80),
-            control1: CGPoint(x: w * 0.17, y: h * 0.04),
-            control2: CGPoint(x: w * 0.45, y: h * 0.04)
-        )
-        // Right arch
-        path.addCurve(
-            to: CGPoint(x: w * 0.86, y: h * 0.88),
-            control1: CGPoint(x: w * 0.55, y: h * 0.04),
-            control2: CGPoint(x: w * 0.83, y: h * 0.04)
-        )
-        return path
-    }
 }
 
 private func mcdonaldsBadge(size: CGFloat, cornerRadius: CGFloat) -> some View {

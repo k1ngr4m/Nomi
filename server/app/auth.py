@@ -2,7 +2,7 @@ from fastapi import Depends, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.database import get_db
+from app.db.database import get_db, get_session_factory
 from app.db.models import User, UserSession
 from app.services.auth_service import resolve_session_user, resolve_shortcut_user
 
@@ -33,6 +33,34 @@ async def get_current_user(
     session_pair: tuple[User, UserSession] = Depends(get_current_session),
 ) -> User:
     return session_pair[0]
+
+
+async def get_current_user_detached(
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
+) -> User:
+    """Authenticate using a short-lived DB session that is immediately closed before returning.
+
+    Use this on long-lived StreamingResponse/SSE routes so database pool connections
+    are never pinned for the duration of an open SSE stream.
+    """
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="未登录或登录凭证缺失",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    factory = get_session_factory()
+    async with factory() as db:
+        resolved = await resolve_session_user(db, credentials.credentials)
+        if resolved is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="登录已失效，请重新登录",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        user = resolved[0]
+        db.expunge(user)
+        return user
 
 
 async def get_current_user_or_shortcut(

@@ -304,11 +304,10 @@ class BaiduNetdiskStoredConfig:
 # ============================================================================
 
 
-def _get_fernet() -> Fernet:
-    secret = get_settings().access_token or "nomi-dev-token"
-    digest = hashlib.sha256(f"nomi-baidu-netdisk-token-v1:{secret}".encode("utf-8")).digest()
-    key = base64.urlsafe_b64encode(digest)
-    return Fernet(key)
+def _get_fernet():
+    from app.services.crypto import build_multi_fernet
+
+    return build_multi_fernet("nomi-baidu-netdisk-token-v1")
 
 
 def encrypt_token(plain: str) -> str:

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.models import AppSetting, ModelProvider
 from app.llm.router import LLMRouter, ProviderSpec, llm_router
+from app.services.crypto import decrypt_secret, encrypt_secret
+from app.services.http_client import validate_public_url_static
 from app.schemas import (
     FetchModelsRequest,
     FetchModelsResponse,
@@ -53,13 +56,14 @@ def mask_api_key(key: str) -> str:
 
 
 def provider_to_out(p: ModelProvider) -> ModelProviderOut:
+    plain_key = decrypt_secret(p.api_key)
     return ModelProviderOut(
         id=p.id,
         name=p.name,
         provider_type=p.provider_type,  # type: ignore[arg-type]
         base_url=p.base_url,
-        api_key_masked=mask_api_key(p.api_key),
-        has_api_key=bool(p.api_key.strip()),
+        api_key_masked=mask_api_key(plain_key),
+        has_api_key=bool(plain_key.strip()),
         chat_model=p.chat_model,
         embedding_model=p.embedding_model,
         is_default=p.is_default,
@@ -81,13 +85,6 @@ async def upsert_provider(
     payload: ModelProviderIn,
     provider_id: str | None = None,
 ) -> ModelProviderOut:
-    if payload.is_default:
-        await db.execute(
-            update(ModelProvider)
-            .where(ModelProvider.user_id == user_id)
-            .values(is_default=False)
-        )
-
     provider: ModelProvider | None = None
     if provider_id:
         result = await db.execute(
@@ -97,6 +94,15 @@ async def upsert_provider(
             )
         )
         provider = result.scalar_one_or_none()
+        if provider is None:
+            raise HTTPException(status_code=404, detail="模型提供商不存在")
+
+    if payload.is_default:
+        await db.execute(
+            update(ModelProvider)
+            .where(ModelProvider.user_id == user_id)
+            .values(is_default=False)
+        )
 
     if provider is None:
         provider = ModelProvider(
@@ -104,7 +110,7 @@ async def upsert_provider(
             name=payload.name,
             provider_type=payload.provider_type,
             base_url=payload.base_url,
-            api_key=payload.api_key,
+            api_key=encrypt_secret(payload.api_key),
             chat_model=payload.chat_model,
             embedding_model=payload.embedding_model,
             is_default=payload.is_default,
@@ -115,7 +121,7 @@ async def upsert_provider(
         provider.provider_type = payload.provider_type
         provider.base_url = payload.base_url
         if payload.api_key:
-            provider.api_key = payload.api_key
+            provider.api_key = encrypt_secret(payload.api_key)
         provider.chat_model = payload.chat_model
         provider.embedding_model = payload.embedding_model
         provider.is_default = payload.is_default
@@ -160,10 +166,13 @@ async def fetch_provider_models(
         saved = res.scalar_one_or_none()
         if saved is not None:
             provider_type = saved.provider_type  # type: ignore[assignment]
+            saved_base = saved.base_url.strip().rstrip("/")
+            req_base = base_url.rstrip("/")
             if not base_url:
                 base_url = saved.base_url
-            if not api_key:
-                api_key = saved.api_key
+            # Only fall back to stored API key when targeting the same saved base_url
+            if not api_key and (not req_base or req_base == saved_base):
+                api_key = decrypt_secret(saved.api_key)
 
     fetch_error: str | None = None
     if api_key:
@@ -210,14 +219,16 @@ async def resolve_provider_spec(
         )
         provider = res.scalar_one_or_none()
 
-    if provider is not None and provider.api_key.strip():
-        return ProviderSpec(
-            provider_type=provider.provider_type,
-            base_url=provider.base_url,
-            api_key=provider.api_key,
-            chat_model=provider.chat_model,
-            embedding_model=provider.embedding_model,
-        )
+    if provider is not None:
+        plain_key = decrypt_secret(provider.api_key)
+        if plain_key.strip():
+            return ProviderSpec(
+                provider_type=provider.provider_type,
+                base_url=provider.base_url,
+                api_key=plain_key,
+                chat_model=provider.chat_model,
+                embedding_model=provider.embedding_model,
+            )
 
     cfg = get_settings()
     if cfg.default_api_key.strip():
@@ -267,6 +278,11 @@ async def update_preferences(
     current = await get_preferences(db, user_id)
     updated_data = current.model_dump()
     for field, value in patch.model_dump(exclude_none=True).items():
+        if field == "push_webhook_url" and isinstance(value, str) and value.strip():
+            try:
+                validate_public_url_static(value.strip())
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=f"推送 Webhook 地址无效：{exc}") from exc
         updated_data[field] = value
     result_model = UserPreferencesOut(**updated_data)
 

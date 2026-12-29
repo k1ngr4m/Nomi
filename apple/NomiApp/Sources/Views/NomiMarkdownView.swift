@@ -6,13 +6,86 @@ import UIKit
 import AppKit
 #endif
 
+private final class MarkdownBlockCacheBox: NSObject {
+    let blocks: [MarkdownBlock]
+    init(_ blocks: [MarkdownBlock]) { self.blocks = blocks }
+}
+
+private final class MarkdownInlineCacheBox: NSObject {
+    let attributed: AttributedString
+    init(_ attributed: AttributedString) { self.attributed = attributed }
+}
+
+@MainActor
+private enum NomiMarkdownCache {
+    static let blocks: NSCache<NSString, MarkdownBlockCacheBox> = {
+        let c = NSCache<NSString, MarkdownBlockCacheBox>()
+        c.countLimit = 240
+        return c
+    }()
+
+    static let inline: NSCache<NSString, MarkdownInlineCacheBox> = {
+        let c = NSCache<NSString, MarkdownInlineCacheBox>()
+        c.countLimit = 600
+        return c
+    }()
+}
+
 struct NomiMarkdownView: View {
     let markdown: String
     var isCompact: Bool = false
 
     private var blocks: [MarkdownBlock] {
-        MarkdownBlockParser.parse(markdown)
+        let key = markdown as NSString
+        if let cached = NomiMarkdownCache.blocks.object(forKey: key) {
+            return cached.blocks
+        }
+        let parsed = MarkdownBlockParser.parse(markdown)
+        if markdown.count <= 24_000 {
+            NomiMarkdownCache.blocks.setObject(MarkdownBlockCacheBox(parsed), forKey: key)
+        }
+        return parsed
     }
+
+    var body: some View {
+        MarkdownBlockListView(blocks: blocks, isCompact: isCompact)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(macOS)
+            .textSelection(.enabled)
+            #endif
+    }
+
+    // MARK: - Inline Markdown Styling
+
+    static func styledInlineMarkdown(_ text: String) -> AttributedString {
+        let key = text as NSString
+        if let cached = NomiMarkdownCache.inline.object(forKey: key) {
+            return cached.attributed
+        }
+        var attributed = MarkdownInlineParser.parseInline(text)
+
+        for run in attributed.runs {
+            let range = run.range
+            if let intent = run.inlinePresentationIntent, intent.contains(.code) {
+                attributed[range].font = .system(.callout, design: .monospaced)
+                attributed[range].foregroundColor = NomiTheme.accent
+                attributed[range].backgroundColor = NomiTheme.surface
+            }
+            if run.link != nil {
+                attributed[range].foregroundColor = NomiTheme.accent
+                attributed[range].underlineStyle = .single
+            }
+        }
+        if text.count <= 4_000 {
+            NomiMarkdownCache.inline.setObject(MarkdownInlineCacheBox(attributed), forKey: key)
+        }
+        return attributed
+    }
+}
+
+private struct MarkdownBlockListView: View {
+    let blocks: [MarkdownBlock]
+    let isCompact: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: isCompact ? 8 : 11) {
@@ -20,10 +93,6 @@ struct NomiMarkdownView: View {
                 blockView(block, isFirst: index == 0)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        #if os(macOS)
-        .textSelection(.enabled)
-        #endif
     }
 
     @ViewBuilder
@@ -33,7 +102,7 @@ struct NomiMarkdownView: View {
             headingView(level: level, text: text, isFirst: isFirst)
 
         case let .paragraph(text):
-            Text(Self.styledInlineMarkdown(text))
+            Text(NomiMarkdownView.styledInlineMarkdown(text))
                 .font(.body)
                 .lineSpacing(isCompact ? 4 : 5)
                 .foregroundStyle(NomiTheme.inkPrimary)
@@ -83,7 +152,7 @@ struct NomiMarkdownView: View {
             topPad = isFirst ? 0 : 2
         }
 
-        return Text(Self.styledInlineMarkdown(text))
+        return Text(NomiMarkdownView.styledInlineMarkdown(text))
             .font(font)
             .foregroundStyle(NomiTheme.inkPrimary)
             .fixedSize(horizontal: false, vertical: true)
@@ -96,13 +165,9 @@ struct NomiMarkdownView: View {
                 .fill(NomiTheme.accent)
                 .frame(width: 3)
 
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(innerBlocks.enumerated()), id: \.offset) { idx, inner in
-                    AnyView(blockView(inner, isFirst: idx == 0))
-                }
-            }
-            .foregroundStyle(NomiTheme.inkSecondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            MarkdownBlockListView(blocks: innerBlocks, isCompact: true)
+                .foregroundStyle(NomiTheme.inkSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 12)
@@ -133,7 +198,7 @@ struct NomiMarkdownView: View {
                             .frame(width: 14, alignment: .center)
                     }
 
-                    Text(Self.styledInlineMarkdown(item.text))
+                    Text(NomiMarkdownView.styledInlineMarkdown(item.text))
                         .font(.body)
                         .lineSpacing(isCompact ? 3 : 4)
                         .strikethrough(item.isTask && item.isChecked, color: NomiTheme.inkSecondary)
@@ -168,26 +233,6 @@ struct NomiMarkdownView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(NomiTheme.hairline, lineWidth: 0.7)
         )
-    }
-
-    // MARK: - Inline Markdown Styling
-
-    static func styledInlineMarkdown(_ text: String) -> AttributedString {
-        var attributed = MarkdownInlineParser.parseInline(text)
-
-        for run in attributed.runs {
-            let range = run.range
-            if let intent = run.inlinePresentationIntent, intent.contains(.code) {
-                attributed[range].font = .system(.callout, design: .monospaced)
-                attributed[range].foregroundColor = NomiTheme.accent
-                attributed[range].backgroundColor = NomiTheme.surface
-            }
-            if run.link != nil {
-                attributed[range].foregroundColor = NomiTheme.accent
-                attributed[range].underlineStyle = .single
-            }
-        }
-        return attributed
     }
 }
 

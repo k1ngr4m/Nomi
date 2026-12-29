@@ -35,7 +35,106 @@ async def test_calendar_sync_and_briefing_generation(client: AsyncClient) -> Non
         },
     )
     assert sync_res.status_code == 200
-    assert sync_res.json()["synced_count"] == 2
+    body = sync_res.json()
+    assert body["synced_count"] == 2
+    assert body["created_count"] == 2
+    assert body["updated_count"] == 0
+    assert body["deleted_count"] == 0
+    assert body["changed_count"] == 2
+    assert body["calendar_changed_count"] == 1
+    assert body["reminder_changed_count"] == 1
+
+    # Re-syncing identical events (even with +08:00 equivalent timezone) reports 0 changes
+    tz_sh = timezone(timedelta(hours=8))
+    resync_same = await client.post(
+        "/api/calendar/sync",
+        json={
+            "replace_missing": True,
+            "events": [
+                {
+                    "external_id": "ek-event-1",
+                    "kind": "calendar",
+                    "title": "Nomi 架构评审会",
+                    "location": "线上会议",
+                    "start_at": (now + timedelta(hours=2)).astimezone(tz_sh).isoformat(),
+                    "end_at": (now + timedelta(hours=3)).astimezone(tz_sh).isoformat(),
+                    "calendar_name": "工作",
+                },
+                {
+                    "external_id": "ek-rem-1",
+                    "kind": "reminder",
+                    "title": "买手冲咖啡豆",
+                    "is_completed": False,
+                    "calendar_name": "个人",
+                },
+            ],
+        },
+    )
+    assert resync_same.status_code == 200
+    same_body = resync_same.json()
+    assert same_body["changed_count"] == 0
+    assert same_body["calendar_changed_count"] == 0
+    assert same_body["reminder_changed_count"] == 0
+
+    # Update 1 calendar event, add 1 reminder, delete 1 reminder -> 3 changes (1 cal + 2 rem)
+    resync_delta = await client.post(
+        "/api/calendar/sync",
+        json={
+            "replace_missing": True,
+            "events": [
+                {
+                    "external_id": "ek-event-1",
+                    "kind": "calendar",
+                    "title": "Nomi 架构评审会（已改期）",
+                    "location": "线上会议",
+                    "start_at": (now + timedelta(hours=2)).isoformat(),
+                    "end_at": (now + timedelta(hours=3)).isoformat(),
+                    "calendar_name": "工作",
+                },
+                {
+                    "external_id": "ek-rem-2",
+                    "kind": "reminder",
+                    "title": "取快递",
+                    "is_completed": False,
+                    "calendar_name": "个人",
+                },
+            ],
+        },
+    )
+    assert resync_delta.status_code == 200
+    delta_body = resync_delta.json()
+    assert delta_body["created_count"] == 1
+    assert delta_body["updated_count"] == 1
+    assert delta_body["deleted_count"] == 1
+    assert delta_body["changed_count"] == 3
+    assert delta_body["calendar_changed_count"] == 1
+    assert delta_body["reminder_changed_count"] == 2
+
+    # Restore original events for the briefing assertions below
+    await client.post(
+        "/api/calendar/sync",
+        json={
+            "replace_missing": True,
+            "events": [
+                {
+                    "external_id": "ek-event-1",
+                    "kind": "calendar",
+                    "title": "Nomi 架构评审会",
+                    "location": "线上会议",
+                    "start_at": (now + timedelta(hours=2)).isoformat(),
+                    "end_at": (now + timedelta(hours=3)).isoformat(),
+                    "calendar_name": "工作",
+                },
+                {
+                    "external_id": "ek-rem-1",
+                    "kind": "reminder",
+                    "title": "买手冲咖啡豆",
+                    "is_completed": False,
+                    "calendar_name": "个人",
+                },
+            ],
+        },
+    )
 
     upcoming = await client.get("/api/calendar/upcoming")
     assert upcoming.status_code == 200

@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     )
 
     access_token: str = "nomi-dev-token"
+    encryption_key: str = ""
+    cors_origins: str = ""
     database_url: str = "sqlite+aiosqlite:///./data/nomi.db"
     timezone: str = "Asia/Shanghai"
     briefing_hour: int = 8

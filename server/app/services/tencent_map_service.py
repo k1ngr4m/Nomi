@@ -41,6 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.db.models import AppSetting
 from app.llm.router import LLMRouter, ProviderSpec, llm_router
+from app.services.http_client import redact_secrets
 from app.schemas import (
     LocationSnapshotOut,
     TencentMapConfigOut,
@@ -283,11 +284,10 @@ class TencentMapStoredConfig:
 # ============================================================================
 
 
-def _get_fernet() -> Fernet:
-    secret = get_settings().access_token or "nomi-dev-token"
-    digest = hashlib.sha256(f"nomi-tencent-map-key-v1:{secret}".encode("utf-8")).digest()
-    key = base64.urlsafe_b64encode(digest)
-    return Fernet(key)
+def _get_fernet():
+    from app.services.crypto import build_multi_fernet
+
+    return build_multi_fernet("nomi-tencent-map-key-v1")
 
 
 def encrypt_api_key(plain: str) -> str:
@@ -576,7 +576,8 @@ async def verify_tencent_map_ws_key(api_key: str, timeout: float = 12.0) -> None
             except httpx.TimeoutException as exc:
                 raise TencentMapError("连接腾讯位置服务超时，请稍后重试。") from exc
             except Exception as exc:
-                raise TencentMapError(f"无法连接腾讯位置服务：{exc}") from exc
+                safe_msg = redact_secrets(str(exc), (api_key,))
+                raise TencentMapError(f"无法连接腾讯位置服务：{safe_msg}") from exc
 
             if resp.status_code >= 500:
                 last_err = TencentMapError(
@@ -734,7 +735,8 @@ class TencentMapMCPClient:
         except httpx.TimeoutException as exc:
             raise TencentMapError("连接腾讯地图 MCP 服务超时，请稍后重试。") from exc
         except Exception as exc:
-            raise TencentMapError(f"无法连接腾讯地图 MCP 服务：{exc}") from exc
+            safe_msg = redact_secrets(str(exc), (self.api_key,))
+            raise TencentMapError(f"无法连接腾讯地图 MCP 服务：{safe_msg}") from exc
 
         sid = resp.headers.get("mcp-session-id")
         if sid:
@@ -1283,7 +1285,9 @@ async def fetch_tencent_map_context_for_chat(
                 if not isinstance(raw_calls, list) or not raw_calls:
                     break
 
-                executed_any = False
+                from app.services.connector_common import execute_concurrent_calls
+
+                pending_calls: list[tuple[str, dict[str, Any]]] = []
                 for call in raw_calls[:MAX_CALLS_PER_ROUND]:
                     if not isinstance(call, dict):
                         continue
@@ -1298,50 +1302,58 @@ async def fetch_tencent_map_context_for_chat(
                     if dedup_key in seen_calls:
                         continue
                     seen_calls.add(dedup_key)
-                    executed_any = True
+                    pending_calls.append((tool_name, args))
 
+                if not pending_calls:
+                    break
+
+                async def _exec_tmap_call(
+                    item: tuple[str, dict[str, Any]]
+                ) -> dict[str, Any]:
+                    t_name, t_args = item
                     started = time.monotonic()
                     try:
-                        output_text, is_err = await client.call_tool(tool_name, args)
+                        output_text, is_err = await client.call_tool(t_name, t_args)
                     except TencentMapError as exc:
                         if exc.is_auth_error:
                             raise
-                        output_text = str(exc)
+                        output_text = redact_secrets(str(exc), (api_key,))
                         is_err = True
                     except Exception as exc:
-                        output_text = f"工具调用异常：{exc}"
+                        output_text = f"工具调用异常：{redact_secrets(str(exc), (api_key,))}"
                         is_err = True
-
                     elapsed_ms = int((time.monotonic() - started) * 1000)
-                    trace_entries.append(
-                        {
-                            "tool": tool_name,
-                            "arguments": args,
-                            "is_error": is_err,
-                            "elapsed_ms": elapsed_ms,
-                            "output": output_text,
-                        }
-                    )
+                    return {
+                        "tool": t_name,
+                        "arguments": t_args,
+                        "is_error": is_err,
+                        "elapsed_ms": elapsed_ms,
+                        "output": output_text,
+                    }
 
-                if not executed_any:
-                    break
+                round_results = await execute_concurrent_calls(
+                    pending_calls, _exec_tmap_call, max_concurrency=MAX_CALLS_PER_ROUND
+                )
+                trace_entries.extend(round_results)
 
     except TencentMapError as exc:
-        logger.warning("Tencent Map MCP error for user %s: %s", user_id, exc)
+        safe_err = redact_secrets(str(exc), (api_key,))
+        logger.warning("Tencent Map MCP error for user %s: %s", user_id, safe_err)
         if exc.is_auth_error:
-            cfg.last_error = str(exc)
+            cfg.last_error = safe_err
             await _save_tencent_map_stored_config(db, user_id, cfg)
             return (
-                f"腾讯地图连接器 Key 鉴权失败或已失效（{exc}）。请礼貌告知用户前往「应用与集成 → 腾讯地图」检查并重新验证 Key。",
+                f"腾讯地图连接器 Key 鉴权失败或已失效（{safe_err}）。请礼貌告知用户前往「应用与集成 → 腾讯地图」检查并重新验证 Key。",
                 [],
             )
         if not trace_entries:
             return (
-                f"本次调用腾讯地图服务失败：{exc}。请如实告知用户当前无法查询腾讯地图，切勿编造地点、路线或距离信息。",
+                f"本次调用腾讯地图服务失败：{safe_err}。请如实告知用户当前无法查询腾讯地图，切勿编造地点、路线或距离信息。",
                 [],
             )
     except Exception as exc:
-        logger.warning("Unexpected Tencent Map error for user %s: %s", user_id, exc)
+        safe_err = redact_secrets(str(exc), (api_key,))
+        logger.warning("Unexpected Tencent Map error for user %s: %s", user_id, safe_err)
         if not trace_entries:
             return "", []
 

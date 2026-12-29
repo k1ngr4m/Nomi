@@ -41,8 +41,49 @@ private final class PhotoContinuationGuard: @unchecked Sendable {
     }
 }
 
+#if os(iOS)
+private final class PhotoLibraryChangeProxy: NSObject, PHPhotoLibraryChangeObserver, @unchecked Sendable {
+    private let onChanged: @Sendable () async -> Void
+
+    init(onChanged: @escaping @Sendable () async -> Void) {
+        self.onChanged = onChanged
+        super.init()
+    }
+
+    func photoLibraryDidChange(_ changeInstance: PHChange) {
+        Task {
+            await onChanged()
+        }
+    }
+}
+#endif
+
 public actor PhotoLibraryManager {
+    #if os(iOS)
+    private var changeProxy: PhotoLibraryChangeProxy?
+    #endif
+
     public init() {}
+
+    public func startChangeObserver(onChanged: @escaping @Sendable () async -> Void) {
+        #if os(iOS)
+        guard changeProxy == nil else { return }
+        let auth = Self.mapStatus(PHPhotoLibrary.authorizationStatus(for: .readWrite))
+        guard auth.isConnected else { return }
+        let proxy = PhotoLibraryChangeProxy(onChanged: onChanged)
+        changeProxy = proxy
+        PHPhotoLibrary.shared().register(proxy)
+        #endif
+    }
+
+    public func stopChangeObserver() {
+        #if os(iOS)
+        if let proxy = changeProxy {
+            PHPhotoLibrary.shared().unregisterChangeObserver(proxy)
+            changeProxy = nil
+        }
+        #endif
+    }
 
     public nonisolated var isAvailable: Bool {
         #if os(iOS)
@@ -99,11 +140,15 @@ public actor PhotoLibraryManager {
         )
         let screenshots = PHAsset.fetchAssets(with: shotOptions)
 
-        let dateOptions = PHFetchOptions()
-        dateOptions.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
-        let allAssets = PHAsset.fetchAssets(with: dateOptions)
-        let earliestDate = allAssets.firstObject?.creationDate
-        let latestDate = allAssets.lastObject?.creationDate
+        let earliestOptions = PHFetchOptions()
+        earliestOptions.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
+        earliestOptions.fetchLimit = 1
+        let earliestDate = PHAsset.fetchAssets(with: earliestOptions).firstObject?.creationDate
+
+        let latestOptions = PHFetchOptions()
+        latestOptions.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        latestOptions.fetchLimit = 1
+        let latestDate = PHAsset.fetchAssets(with: latestOptions).firstObject?.creationDate
 
         var albums: [PhotoAlbumSummary] = []
         var seenTitles: Set<String> = []
@@ -274,19 +319,39 @@ public actor PhotoLibraryManager {
             height: max(60, targetSize.height * 2)
         )
         let guardBox = PhotoContinuationGuard()
-        return await withCheckedContinuation { continuation in
-            PHImageManager.default().requestImage(
-                for: asset,
-                targetSize: pixelSize,
-                contentMode: .aspectFill,
-                options: options
-            ) { image, info in
-                let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                if isDegraded { return }
-                guard guardBox.tryClaim() else { return }
-                let jpeg = image?.jpegData(compressionQuality: 0.78)
-                continuation.resume(returning: jpeg)
+        final class RequestIDBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var id: PHImageRequestID = PHInvalidImageRequestID
+            func set(_ newID: PHImageRequestID) {
+                lock.lock(); id = newID; lock.unlock()
             }
+            func cancel() {
+                lock.lock(); let current = id; id = PHInvalidImageRequestID; lock.unlock()
+                if current != PHInvalidImageRequestID {
+                    PHImageManager.default().cancelImageRequest(current)
+                }
+            }
+        }
+        let reqBox = RequestIDBox()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let reqID = PHImageManager.default().requestImage(
+                    for: asset,
+                    targetSize: pixelSize,
+                    contentMode: .aspectFill,
+                    options: options
+                ) { image, info in
+                    let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                    let isCancelled = (info?[PHImageCancelledKey] as? Bool) ?? false
+                    if isDegraded && !isCancelled { return }
+                    guard guardBox.tryClaim() else { return }
+                    let jpeg = isCancelled ? nil : image?.jpegData(compressionQuality: 0.78)
+                    continuation.resume(returning: jpeg)
+                }
+                reqBox.set(reqID)
+            }
+        } onCancel: {
+            reqBox.cancel()
         }
         #else
         return nil
@@ -311,29 +376,49 @@ public actor PhotoLibraryManager {
 
         let targetSize = CGSize(width: maxDimension, height: maxDimension)
         let guardBox = PhotoContinuationGuard()
-
-        let jpegData: Data = try await withCheckedThrowingContinuation { continuation in
-            PHImageManager.default().requestImage(
-                for: asset,
-                targetSize: targetSize,
-                contentMode: .aspectFit,
-                options: options
-            ) { image, info in
-                let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                if isDegraded { return }
-                guard guardBox.tryClaim() else { return }
-                if let image, let data = image.jpegData(compressionQuality: 0.82) {
-                    continuation.resume(returning: data)
-                } else {
-                    let errMsg = (info?[PHImageErrorKey] as? Error)?.localizedDescription ?? "无法导出照片数据"
-                    continuation.resume(throwing: PhotoLibraryServiceError.exportFailed(errMsg))
+        final class AttachmentReqIDBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var id: PHImageRequestID = PHInvalidImageRequestID
+            func set(_ newID: PHImageRequestID) {
+                lock.lock(); id = newID; lock.unlock()
+            }
+            func cancel() {
+                lock.lock(); let current = id; id = PHInvalidImageRequestID; lock.unlock()
+                if current != PHInvalidImageRequestID {
+                    PHImageManager.default().cancelImageRequest(current)
                 }
             }
         }
+        let reqBox = AttachmentReqIDBox()
 
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let dateStamp = formatter.string(from: asset.creationDate ?? Date())
+        let jpegData: Data = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let reqID = PHImageManager.default().requestImage(
+                    for: asset,
+                    targetSize: targetSize,
+                    contentMode: .aspectFit,
+                    options: options
+                ) { image, info in
+                    let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                    let isCancelled = (info?[PHImageCancelledKey] as? Bool) ?? false
+                    if isDegraded && !isCancelled { return }
+                    guard guardBox.tryClaim() else { return }
+                    if isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                    } else if let image, let data = image.jpegData(compressionQuality: 0.82) {
+                        continuation.resume(returning: data)
+                    } else {
+                        let errMsg = (info?[PHImageErrorKey] as? Error)?.localizedDescription ?? "无法导出照片数据"
+                        continuation.resume(throwing: PhotoLibraryServiceError.exportFailed(errMsg))
+                    }
+                }
+                reqBox.set(reqID)
+            }
+        } onCancel: {
+            reqBox.cancel()
+        }
+
+        let dateStamp = Self.formatFilenameStamp(asset.creationDate ?? Date())
         let filename = "IMG-\(dateStamp).jpg"
 
         return StreamAttachmentInput(
@@ -383,6 +468,22 @@ public actor PhotoLibraryManager {
         @unknown default:
             return .notDetermined
         }
+    }
+
+    private static func formatFilenameStamp(_ date: Date) -> String {
+        let key = "com.nomi.PhotoLibraryManager.filenameDF"
+        let dict = Thread.current.threadDictionary
+        let df: DateFormatter
+        if let cached = dict[key] as? DateFormatter {
+            df = cached
+        } else {
+            let created = DateFormatter()
+            created.locale = Locale(identifier: "en_US_POSIX")
+            created.dateFormat = "yyyyMMdd-HHmmss"
+            dict[key] = created
+            df = created
+        }
+        return df.string(from: date)
     }
 
     private static func findCollection(matching query: String) -> PHAssetCollection? {

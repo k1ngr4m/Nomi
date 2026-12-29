@@ -1,7 +1,7 @@
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from uuid import uuid4
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
     AsyncEngine,
@@ -32,11 +32,25 @@ def _ensure_sqlite_dir(database_url: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
 
 
+def _configure_sqlite_pragmas(dbapi_conn, _connection_record) -> None:
+    cursor = dbapi_conn.cursor()
+    try:
+        cursor.execute("PRAGMA busy_timeout=10000")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA temp_store=MEMORY")
+        cursor.execute("PRAGMA foreign_keys=ON")
+    finally:
+        cursor.close()
+
+
 def init_engine(database_url: str | None = None) -> AsyncEngine:
     global _engine, _session_factory
     url = database_url or get_settings().database_url
     _ensure_sqlite_dir(url)
-    _engine = create_async_engine(url, echo=False, future=True)
+    engine = create_async_engine(url, echo=False, future=True)
+    if engine.dialect.name == "sqlite":
+        event.listen(engine.sync_engine, "connect", _configure_sqlite_pragmas)
+    _engine = engine
     _session_factory = async_sessionmaker(
         bind=_engine,
         class_=AsyncSession,
@@ -44,6 +58,14 @@ def init_engine(database_url: str | None = None) -> AsyncEngine:
         autoflush=False,
     )
     return _engine
+
+
+async def dispose_engine() -> None:
+    global _engine, _session_factory
+    if _engine is not None:
+        await _engine.dispose()
+    _engine = None
+    _session_factory = None
 
 
 def get_engine() -> AsyncEngine:
@@ -288,6 +310,14 @@ async def init_db(database_url: str | None = None) -> None:
         if engine.dialect.name == "sqlite":
             # Enable WAL for concurrent reads/writes and create FTS5 table for memory search
             await conn.execute(text("PRAGMA journal_mode=WAL"))
+            for idx_sql in (
+                "CREATE INDEX IF NOT EXISTS ix_stream_messages_user_created ON stream_messages (user_id, created_at)",
+                "CREATE INDEX IF NOT EXISTS ix_memory_items_user_active_kind ON memory_items (user_id, is_active, memory_kind)",
+                "CREATE INDEX IF NOT EXISTS ix_synced_emails_user_received ON synced_emails (user_id, received_at)",
+                "CREATE INDEX IF NOT EXISTS ix_location_snapshots_user_recorded ON location_snapshots (user_id, recorded_at)",
+                "CREATE INDEX IF NOT EXISTS ix_icost_records_user_ts ON icost_records (user_id, timestamp_ms)",
+            ):
+                await conn.execute(text(idx_sql))
             await conn.execute(
                 text(
                     """

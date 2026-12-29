@@ -667,7 +667,7 @@ struct MemoryNoteDetailView: View {
                                     }
                                     Button {
                                         copyText(item.content)
-                                        state.toastMessage = "已复制记忆内容"
+                                        state.showToast("已复制记忆内容")
                                     } label: {
                                         Label("复制内容", systemImage: "doc.on.doc")
                                     }
@@ -722,7 +722,7 @@ struct MemoryNoteDetailView: View {
 
                                         Button {
                                             copyText(item.content)
-                                            state.toastMessage = "已复制记忆内容"
+                                            state.showToast("已复制记忆内容")
                                         } label: {
                                             Label("复制内容", systemImage: "doc.on.doc")
                                         }
@@ -837,7 +837,7 @@ struct MemoryNoteDetailView: View {
                                 }
                                 Button {
                                     copyText(item.content)
-                                    state.toastMessage = "已复制记忆内容"
+                                    state.showToast("已复制记忆内容")
                                 } label: {
                                     Label("复制内容", systemImage: "doc.on.doc")
                                 }

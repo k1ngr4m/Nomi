@@ -21,6 +21,7 @@ class ActiveTurnSnapshot:
     used_skills: list[dict[str, Any]] = field(default_factory=list)
     artifacts: list[dict[str, Any]] = field(default_factory=list)
     music_tracks: list[dict[str, Any]] = field(default_factory=list)
+    vod_items: list[dict[str, Any]] = field(default_factory=list)
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -29,6 +30,7 @@ class ActiveTurnSnapshot:
             "used_skills": self.used_skills,
             "artifacts": self.artifacts,
             "music_tracks": self.music_tracks,
+            "vod_items": self.vod_items,
             "created_at": self.created_at.isoformat(),
         }
 
@@ -42,15 +44,22 @@ class _Subscriber:
 class StreamEventBus:
     """In-memory per-user pub/sub bus for real-time cross-device stream sync."""
 
+    MAX_SUBSCRIBERS_PER_USER = 12
+
     def __init__(self) -> None:
         self._subscribers: dict[str, list[_Subscriber]] = {}
         self._active_turns: dict[str, dict[str, ActiveTurnSnapshot]] = {}
 
     def subscribe(self, user_id: str, client_id: str | None = None) -> asyncio.Queue[str]:
         queue: asyncio.Queue[str] = asyncio.Queue(maxsize=512)
-        self._subscribers.setdefault(user_id, []).append(
-            _Subscriber(client_id=client_id, queue=queue)
-        )
+        subs = self._subscribers.setdefault(user_id, [])
+        # Evict any stale subscriber sharing the same client_id on reconnect
+        if client_id:
+            subs[:] = [s for s in subs if s.client_id != client_id]
+        # Cap total concurrent subscribers per user by evicting oldest
+        while len(subs) >= self.MAX_SUBSCRIBERS_PER_USER:
+            subs.pop(0)
+        subs.append(_Subscriber(client_id=client_id, queue=queue))
         return queue
 
     def unsubscribe(self, user_id: str, queue: asyncio.Queue[str]) -> None:
@@ -80,9 +89,16 @@ class StreamEventBus:
             try:
                 sub.queue.put_nowait(frame)
             except asyncio.QueueFull:
+                # Drain stale backlog and enqueue a resync signal rather than silently dropping mid-stream frames
+                while not sub.queue.empty():
+                    try:
+                        sub.queue.get_nowait()
+                    except Exception:
+                        break
                 try:
-                    sub.queue.get_nowait()
-                    sub.queue.put_nowait(frame)
+                    sub.queue.put_nowait(
+                        format_sse_event("resync_required", {"reason": "slow_consumer"})
+                    )
                 except Exception:
                     pass
 
@@ -126,6 +142,13 @@ class StreamEventBus:
         snap = self._active_turns.get(user_id, {}).get(turn_id)
         if snap is not None:
             snap.music_tracks = list(tracks)
+
+    def set_turn_vod_items(
+        self, user_id: str, turn_id: str, items: list[dict[str, Any]]
+    ) -> None:
+        snap = self._active_turns.get(user_id, {}).get(turn_id)
+        if snap is not None:
+            snap.vod_items = list(items)
 
     def finish_turn(self, user_id: str, turn_id: str) -> None:
         turns = self._active_turns.get(user_id)

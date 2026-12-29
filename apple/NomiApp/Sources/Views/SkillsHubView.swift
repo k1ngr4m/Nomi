@@ -472,8 +472,8 @@ struct SkillsHubView: View {
 }
 
 private struct IdentifiableImportPreview: Identifiable {
-    let id = UUID()
     let preview: SkillImportPreview
+    var id: String { "\(preview.slug)-\(preview.displayName)" }
 }
 
 // MARK: - Skill Detail View (Today-Inspired Minimal Cards + Expandable SKILL.md)

@@ -627,16 +627,42 @@ async def search_memories(
         return []
 
     fts_ids: set[str] = set()
-    clean_tokens = re.findall(r"[\w\u4e00-\u9fff]+", query)
+    clean_tokens = re.findall(r"[A-Za-z0-9_]{2,}|[\u4e00-\u9fff]+", query)
+    cjk_stop = {
+        "什么", "怎么", "哪些", "这个", "那个", "一下", "我们", "你们", "他们", "可以",
+        "帮我", "请问", "平时", "喜欢", "最近", "今天", "明天", "昨天", "有没有", "是不是",
+    }
+    search_terms: list[str] = []
+    seen_terms: set[str] = set()
+    for tok in clean_tokens:
+        low = tok.lower()
+        if re.fullmatch(r"[\u4e00-\u9fff]+", tok):
+            if len(tok) <= 4 and tok not in cjk_stop and low not in seen_terms:
+                seen_terms.add(low)
+                search_terms.append(tok)
+            if len(tok) >= 2:
+                for i in range(len(tok) - 1):
+                    bg = tok[i : i + 2]
+                    if bg not in cjk_stop and bg not in seen_terms:
+                        seen_terms.add(bg)
+                        search_terms.append(bg)
+                        if len(search_terms) >= 24:
+                            break
+        elif low not in seen_terms:
+            seen_terms.add(low)
+            search_terms.append(low)
+
     if clean_tokens and db.bind and db.bind.dialect.name == "sqlite":
         fts_expr = " OR ".join(f'"{t}"' for t in clean_tokens[:8])
         try:
             fts_res = await db.execute(
                 text(
-                    "SELECT memory_id FROM memory_items_fts "
-                    "WHERE memory_items_fts MATCH :expr LIMIT 40"
+                    "SELECT f.memory_id FROM memory_items_fts f "
+                    "JOIN memory_items m ON m.id = f.memory_id "
+                    "WHERE m.user_id = :uid AND m.is_active = 1 "
+                    "AND memory_items_fts MATCH :expr LIMIT 40"
                 ),
-                {"expr": fts_expr},
+                {"expr": fts_expr, "uid": user_id},
             )
             fts_ids = {row[0] for row in fts_res.fetchall()}
         except Exception as exc:
@@ -651,18 +677,17 @@ async def search_memories(
         title_lower = (item.title or "").lower()
         content_lower = item.content.lower()
         folder_lower = (folder_names.get(item.folder_id or "") or "").lower()
+        haystack = f"{title_lower} {folder_lower} {content_lower}"
         score = item.importance * 0.15
         matched = False
         if item.id in fts_ids:
             score += 1.5
             matched = True
-        if any(
-            tok.lower() in title_lower or tok.lower() in content_lower or tok.lower() in folder_lower
-            for tok in clean_tokens
-        ):
-            score += 1.2
+        term_hits = sum(1 for tok in search_terms if tok.lower() in haystack)
+        if term_hits > 0:
+            score += min(2.4, 0.8 + term_hits * 0.45)
             matched = True
-        elif q_lower in title_lower or q_lower in content_lower or q_lower in folder_lower:
+        elif q_lower and q_lower in haystack:
             score += 1.2
             matched = True
 
@@ -749,11 +774,10 @@ async def extract_memories_from_turn(
         },
     ]
     try:
+        from app.services.connector_common import extract_json_value
+
         raw = await router.complete_chat(provider, messages, temperature=0.1)
-        match = re.search(r"\[[\s\S]*\]", raw)
-        if not match:
-            return []
-        parsed = json.loads(match.group(0))
+        parsed = extract_json_value(raw, list)
         if not isinstance(parsed, list):
             return []
     except Exception as exc:
@@ -778,42 +802,48 @@ async def extract_memories_from_turn(
         matched_folder_id: str | None = None
         if isinstance(raw_folder, str) and raw_folder.strip():
             matched_folder_id = folder_lookup.get(raw_folder.strip().lower())
-        importance = int(entry.get("importance", 3))
+        try:
+            importance = int(entry.get("importance", 3))
+        except (TypeError, ValueError):
+            importance = 3
         importance = max(1, min(5, importance))
 
         target_id = str(entry.get("target_id") or "").strip()
-        if action == "update" and target_id and target_id in existing_by_id:
-            updated = await update_memory(
+        try:
+            if action == "update" and target_id and target_id in existing_by_id:
+                updated = await update_memory(
+                    db,
+                    user_id=user_id,
+                    memory_id=target_id,
+                    patch=MemoryUpdateRequest(
+                        category=cat,  # type: ignore[arg-type]
+                        folder_id=matched_folder_id,
+                        title=title or None,
+                        content=content,
+                        importance=importance,
+                    ),
+                    provider=provider,
+                    router=router,
+                )
+                if updated is not None:
+                    saved.append(updated)
+                    continue
+
+            mem = await create_memory(
                 db,
                 user_id=user_id,
-                memory_id=target_id,
-                patch=MemoryUpdateRequest(
+                payload=MemoryCreateRequest(
                     category=cat,  # type: ignore[arg-type]
                     folder_id=matched_folder_id,
-                    title=title or None,
+                    title=title,
                     content=content,
                     importance=importance,
                 ),
+                source_message_id=source_message_id,
                 provider=provider,
                 router=router,
             )
-            if updated is not None:
-                saved.append(updated)
-                continue
-
-        mem = await create_memory(
-            db,
-            user_id=user_id,
-            payload=MemoryCreateRequest(
-                category=cat,  # type: ignore[arg-type]
-                folder_id=matched_folder_id,
-                title=title,
-                content=content,
-                importance=importance,
-            ),
-            source_message_id=source_message_id,
-            provider=provider,
-            router=router,
-        )
-        saved.append(mem)
+            saved.append(mem)
+        except Exception as exc:
+            logger.warning("Failed to persist extracted memory item: %s", exc)
     return saved

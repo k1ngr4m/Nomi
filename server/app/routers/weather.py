@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
@@ -11,6 +11,7 @@ from app.schemas import (
     QWeatherTestResponse,
 )
 from app.services.weather_service import (
+    QWeatherError,
     delete_qweather_config,
     get_qweather_config,
     test_qweather_connection,
@@ -37,7 +38,10 @@ async def write_weather_config(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> QWeatherConfigOut:
-    return await update_qweather_config(db, user_id=current_user.id, patch=payload)
+    try:
+        return await update_qweather_config(db, user_id=current_user.id, patch=payload)
+    except QWeatherError as exc:
+        raise HTTPException(status_code=exc.status or 400, detail=str(exc)) from exc
 
 
 @router.delete("/config", status_code=204)
