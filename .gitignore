@@ -15,4 +15,8 @@ server/data/
 **/xcuserdata/
 *.xcuserstate
 DerivedData/
+buildServer.json
 .DS_Store
+
+# IDE
+.openidea/
